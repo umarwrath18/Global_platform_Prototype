@@ -73,9 +73,9 @@ describe('MerchantServer', () => {
     expect(res.body.errors.map((e: any) => e.field)).toEqual(['legalName', 'registrationNumber', 'primaryContact.name', 'primaryContact.email', 'primaryContact.phone']);
   });
 
-  it('only lets Sales/Ops create merchants and applications', async () => {
+  it('only lets Customer Support create merchants and applications', async () => {
     expect((await call('POST', '/api/merchants', {}, 'risk')).body).toMatchObject({ code: 'ROLE_NOT_PERMITTED' });
-    expect((await call('POST', '/api/merchants/GM-100108/applications', { country: 'MY' }, 'cs')).status).toBe(403);
+    expect((await call('POST', '/api/merchants/GM-100108/applications', { country: 'MY' }, 'finops')).status).toBe(403);
   });
 
   it('prefills shared information and keeps one open application per country', async () => {
@@ -239,7 +239,7 @@ describe('MerchantServer', () => {
     // The IPN callback URL is required before go-live; CS can set it during readiness.
     expect((await call('POST', `/api/applications/${id}/readiness`, { action: 'confirm_go_live' }, 'cs')).body).toMatchObject({ code: 'IPN_REQUIRED' });
     expect((await call('POST', `/api/applications/${id}/readiness`, { action: 'set_ipn', url: 'http://lumihome.example/ipn' }, 'cs')).status).toBe(422);
-    expect((await call('POST', `/api/applications/${id}/readiness`, { action: 'set_ipn', url: 'https://lumihome.example/ipn' }, 'sales')).status).toBe(403);
+    expect((await call('POST', `/api/applications/${id}/readiness`, { action: 'set_ipn', url: 'https://lumihome.example/ipn' }, 'risk')).status).toBe(403);
     const set = (await call<CountryApplication>('POST', `/api/applications/${id}/readiness`, { action: 'set_ipn', url: 'https://lumihome.example/ipn' }, 'cs')).body;
     expect(set.data.transaction.ipnCallbackUrl).toBe('https://lumihome.example/ipn');
     expect(set.history.map((h) => h.action)).toContain('IPN callback URL set');
@@ -248,6 +248,30 @@ describe('MerchantServer', () => {
     expect(countries()).toContain('MY:active');
     // Other countries are untouched.
     expect(countries()).toContain('VN:failed');
+  });
+
+  it('needs a different Customer Support person to confirm go-live than the one who submitted the application', async () => {
+    server = new MerchantServer({ storage, now: () => now, auth, goLiveFourEyes: true });
+    const id = 'APP-2026-0012';
+    await call('POST', `/api/applications/${id}/review`, { decision: 'approve', evidenceReviewed: true }, 'risk');
+    await call('POST', `/api/applications/${id}/readiness`, { action: 'start_configuration' }, 'cs');
+    await completeProductConfig(call, id, () => ((now += 31_000), currentCode(auth, token)));
+    for (const key of ['settlement_account', 'merchant_portal']) await call('POST', `/api/applications/${id}/readiness`, { action: 'set_item', stage: 'configuration', key, done: true }, 'cs');
+    await call('POST', `/api/applications/${id}/readiness`, { action: 'generate_keys' }, 'cs');
+    await call('POST', `/api/applications/${id}/readiness`, { action: 'start_integration' }, 'cs');
+    for (const key of ['docs_shared', 'sandbox_tests', 'webhook_verified']) await call('POST', `/api/applications/${id}/readiness`, { action: 'set_item', stage: 'integration', key, done: true }, 'cs');
+    await call('POST', `/api/applications/${id}/readiness`, { action: 'request_go_live' }, 'cs');
+    for (const key of ['live_transaction', 'settlement_test', 'merchant_signoff']) await call('POST', `/api/applications/${id}/readiness`, { action: 'set_item', stage: 'go_live', key, done: true }, 'cs');
+    await call('POST', `/api/applications/${id}/readiness`, { action: 'set_ipn', url: 'https://lumihome.example/ipn' }, 'cs');
+    // Sarah Lim (login 123) submitted it.
+    const db = JSON.parse(storage.getItem('mobi.gp.merchantdb')!);
+    db.applications.find((a: any) => a.id === id).preparedBy = { userId: 'U-1', name: 'Sarah Lim' };
+    storage.setItem('mobi.gp.merchantdb', JSON.stringify(db));
+    expect((await call('POST', `/api/applications/${id}/readiness`, { action: 'confirm_go_live' }, 'cs')).body).toMatchObject({
+      code: 'SAME_PERSON', message: 'Sarah Lim prepared and submitted this application, so a different Customer Support colleague must confirm go-live.',
+    });
+    token = await signIn(auth, 'MOBI-CS');
+    expect((await call<CountryApplication>('POST', `/api/applications/${id}/readiness`, { action: 'confirm_go_live' }, 'cs')).body.status).toBe('operational');
   });
 
   it('keeps rejected applications and starts a new one on retry', async () => {
@@ -324,8 +348,8 @@ describe('MerchantServer', () => {
     const lifecycle = (id: string, action: string, role: StaffRole, reason = 'Chargeback ratio above threshold') =>
       call<GlobalMerchant>('POST', `/api/merchants/${id}/lifecycle`, { action, reason }, role);
 
-    it('lets Sales/Ops or Risk suspend and only Risk reactivate, with a recorded reason', async () => {
-      expect((await lifecycle('GM-100101', 'suspend', 'cs')).status).toBe(403);
+    it('lets Customer Support or Risk suspend and only Risk reactivate, with a recorded reason', async () => {
+      expect((await lifecycle('GM-100101', 'suspend', 'finops')).status).toBe(403);
       expect((await lifecycle('GM-100101', 'suspend', 'sales', 'no')).status).toBe(400);
       // A merchant with no operational country cannot be suspended.
       expect((await lifecycle('GM-100103', 'suspend', 'risk')).body).toMatchObject({ code: 'INVALID_TRANSITION' });
@@ -337,7 +361,7 @@ describe('MerchantServer', () => {
       expect((await lifecycle('GM-100101', 'reactivate', 'risk', 'Reviewed and cleared')).body).toMatchObject({ lifecycleStatus: 'active', lifecycleReason: null });
 
       const events = (await call<MerchantDetail>('GET', '/api/merchants/GM-100101')).body.lifecycleEvents;
-      expect(events.map((e) => `${e.action}:${e.role}`)).toEqual(['reactivated:risk', 'suspended:sales']);
+      expect(events.map((e) => `${e.action}:${e.role}`)).toEqual(['reactivated:risk', 'suspended:cs']);
     });
 
     it('blocks new countries and go-live while suspended, but lets existing applications continue review', async () => {

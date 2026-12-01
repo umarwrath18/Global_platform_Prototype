@@ -17,10 +17,10 @@
     <li><span>3</span>Application</li>
   </ol>
 
-  @if (roles.role() !== 'sales') {
+  @if (roles.role() !== 'cs') {
     <div class="alert warning compact" role="status">
       <app-icon name="info" />
-      <div>Only Sales / Operations can start country applications. Switch your view to Sales / Operations to continue.</div>
+      <div>Only Customer Support can start country applications. Switch your view to Customer Support to continue.</div>
     </div>
   }
 

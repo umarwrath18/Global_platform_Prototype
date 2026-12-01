@@ -62,7 +62,7 @@ export class SubMerchantsPanel {
   protected readonly busy = signal<string | null>(null);
   protected readonly error = signal<string | null>(null);
 
-  /** Countries where the parent has an application and Sales / Operations may create sub-merchants. */
+  /** Countries where the parent has an application and Customer Support may create sub-merchants. */
   protected readonly countries = computed(() =>
     [...new Set(this.applications().filter((a) => a.status !== 'rejected').map((a) => a.country))].filter((c) => subMerchantRoutes(ONBOARDING_COUNTRIES[c]).opsInitiated),
   );
@@ -70,12 +70,12 @@ export class SubMerchantsPanel {
   /** Why "Add sub-merchant" isn't available right now, phrased as what to do next. */
   protected readonly blockedReason = computed(() => {
     const m = this.merchant();
-    if (this.roles.role() !== 'sales') return 'Sales / Operations add sub-merchants. Switch "View as" to Sales / Ops to add one.';
+    if (this.roles.role() !== 'cs') return 'Customer Support adds sub-merchants here. Switch "View as" to Customer Support to add one.';
     if (m.lifecycleStatus === 'suspended') return `${m.legalName} is suspended, so it can't add sub-merchants. Risk must reactivate it first.`;
     if (this.countries().length) return null;
     const applied = [...new Set(this.applications().filter((a) => a.status !== 'rejected').map((a) => a.country))];
     if (!applied.length) return `Start a country application for ${m.legalName} first. Sub-merchants are added in countries where the parent has applied.`;
-    return `The country rules for ${applied.map(countryName).join(', ')} don't allow Sales / Operations to create sub-merchants.`;
+    return `The country rules for ${applied.map(countryName).join(', ')} don't allow Customer Support to create sub-merchants.`;
   });
 
   constructor() {

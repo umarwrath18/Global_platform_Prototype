@@ -286,7 +286,7 @@ export class TransactionSheet {
     }
   }
 
-  /** Sales slip / payment advice for staff to resend to a merchant (Sales / Ops, CS). */
+  /** Sales slip / payment advice for staff to resend to a merchant (Customer Support, CS). */
   protected async download(t: TxnDetail) {
     if (!t.document || this.downloading()) return;
     this.downloading.set(true);

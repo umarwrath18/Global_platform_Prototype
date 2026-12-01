@@ -144,7 +144,7 @@ describe('Payment-method deactivation and re-authentication', () => {
   describe('rules', () => {
     it('is for Ops after onboarding only, needs a reason and a date from tomorrow, and asks for a code after the checks', async () => {
       const finops = await signIn(auth, 'TANJUNG-ADMIN');
-      expect((await call<any>('POST', '/api/applications/APP-2026-0001/deactivations', { methodCode: 'fpx', flow: 'payin', when: 'immediate', reason: 'x' }, 'finops', () => finops)).body).toMatchObject({ code: 'ROLE_NOT_PERMITTED', message: 'Only Ops can deactivate payment methods.' });
+      expect((await call<any>('POST', '/api/applications/APP-2026-0001/deactivations', { methodCode: 'fpx', flow: 'payin', when: 'immediate', reason: 'x' }, 'finops', () => finops)).body).toMatchObject({ code: 'ROLE_NOT_PERMITTED', message: 'Only Customer Support can deactivate payment methods.' });
       const invalid = await deactivate('APP-2026-0001', { methodCode: 'fpx', when: 'scheduled', effectiveDate: today(), reason: '' }, false);
       expect(invalid.body.errors.map((e: any) => e.message)).toEqual(['Choose a date from tomorrow.', 'Enter a reason for the deactivation.']);
       expect((await deactivate('APP-2026-0001', { methodCode: 'fpx', when: 'immediate' }, false)).body.code).toBe('MFA_CODE_REQUIRED');

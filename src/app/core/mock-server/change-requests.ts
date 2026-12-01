@@ -116,7 +116,7 @@ export function profileEvent(db: MerchantDb, e: ProfileEvent) {
  * optional; when it differs from the current MCC it must be available in every country applied for.
  */
 export function requestProfileChange(ctx: ChangeContext, merchantId: string, body: any): ChangeRequest {
-  requireRole(ctx, 'sales', 'Only Sales / Operations can request profile changes.');
+  requireRole(ctx, 'cs', 'Only Customer Support can request profile changes.');
   const m = findMerchant(ctx.db, merchantId);
   if (!merchantRiskApproved(ctx.db, m.id)) fail(409, 'INVALID_TRANSITION', { message: `${m.legalName} hasn't been approved by Risk yet, so its profile can be edited directly.` });
   if (body?.section !== 'identity') fail(422, 'VALIDATION_FAILED', { message: 'Profile change requests cover the legal identity and MCC. Contact details can be edited directly.' });
@@ -146,7 +146,7 @@ export function requestProfileChange(ctx: ChangeContext, merchantId: string, bod
 
 /** Requests a change to an approved country's business, bank, director or document details. */
 export function requestCountryChange(ctx: ChangeContext, applicationId: string, body: any): ChangeRequest {
-  requireRole(ctx, 'sales', 'Only Sales / Operations can request country changes.');
+  requireRole(ctx, 'cs', 'Only Customer Support can request country changes.');
   const app = ctx.db.applications.find((a) => a.id === applicationId) ?? fail(404, 'NOT_FOUND', { message: `No application ${applicationId}.` });
   const m = findMerchant(ctx.db, app.merchantId);
   if (app.status === 'draft' || app.status === 'returned') fail(409, 'INVALID_TRANSITION', { message: 'This application is still editable; change it directly.' });
@@ -223,13 +223,13 @@ export function decideChange(ctx: ChangeContext, id: string, body: any): ChangeR
   } else {
     ctx.recordApp(app!, decision === 'approve' ? `${CHANGE_SECTION_LABEL[r.section]} changed – ${r.id} approved by Risk` : `Change rejected by Risk – ${CHANGE_SECTION_LABEL[r.section]} (${r.id})`, comment || undefined);
   }
-  ctx.notify('change_decided', m, app, ['sales'], `Change ${verb}: ${m.legalName} · ${CHANGE_SECTION_LABEL[r.section]}`, `Risk ${verb} ${r.id}${app ? ` for ${app.id}` : ''}.${comment ? ` ${comment}` : ''}`);
+  ctx.notify('change_decided', m, app, ['cs'], `Change ${verb}: ${m.legalName} · ${CHANGE_SECTION_LABEL[r.section]}`, `Risk ${verb} ${r.id}${app ? ` for ${app.id}` : ''}.${comment ? ` ${comment}` : ''}`);
   return toChangeView(r);
 }
 
 /** The requester withdraws their own pending request. Nothing changes. */
 export function withdrawChange(ctx: ChangeContext, id: string): ChangeRequest {
-  requireRole(ctx, 'sales', 'Only Sales / Operations can withdraw change requests.');
+  requireRole(ctx, 'cs', 'Only Customer Support can withdraw change requests.');
   const r = (ctx.db.changeRequests ?? []).find((x) => x.id === id) ?? fail(404, 'NOT_FOUND', { message: `No change request ${id}.` });
   if (r.status !== 'pending') fail(409, 'INVALID_TRANSITION', { message: `Change request ${r.id} has already been ${r.status}.` });
   if (r.requestedById !== ctx.caller.userId) fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only the person who made the request can withdraw it.' });
@@ -303,7 +303,7 @@ export function approvalsFor(db: MerchantDb, role: StaffRole, extra: ApprovalIte
     items.push({
       kind: 'sub_merchant', id: e.id, title: `New sub-merchant · ${countryName(e.country ?? '')}`, merchantId: e.gmid, merchantName: name(e.gmid), applicationId: null, country: e.country ?? null,
       summary: `${e.displayName}${e.legalEntity ? ` (separate legal entity: ${e.legalEntity.legalName}, ${e.legalEntity.registrationNumber})` : ' (trades under the parent)'}`,
-      requestedBy: e.submittedBy ?? e.createdBy, requestedRole: 'sales', requestedAt: e.submittedAt, status: e.status === 'pending_risk_review' ? 'pending' : e.status === 'rejected' ? 'rejected' : 'approved',
+      requestedBy: e.submittedBy ?? e.createdBy, requestedRole: e.submittedRole ?? 'cs', requestedAt: e.submittedAt, status: e.status === 'pending_risk_review' ? 'pending' : e.status === 'rejected' ? 'rejected' : 'approved',
       approverTeam: 'risk', decidedAt: e.decidedAt ?? null, link: ['/merchants', e.gmid], query: { sub: e.id },
     });
   }
@@ -315,9 +315,10 @@ export function approvalsFor(db: MerchantDb, role: StaffRole, extra: ApprovalIte
     const mine = (i: ApprovalItem) => i.approverTeam === role;
     return { pending: pendingOf(mine), recent: recentOf(mine), heading: role === 'risk' ? 'Waiting for Risk' : 'Waiting for FinOps', canDecide: true, all };
   }
-  if (role === 'sales') {
-    const ours = (i: ApprovalItem) => i.requestedRole === 'sales';
-    return { pending: pendingOf(ours), recent: recentOf(ours), heading: 'Requests from Sales / Operations', canDecide: false, all };
+  if (role === 'cs') {
+    // Customer Support (which took over Sales / Operations) follows its own requests, and merchant ones.
+    const ours = (i: ApprovalItem) => i.requestedRole === 'cs' || i.requestedRole === 'sales' || i.requestedRole === 'merchant';
+    return { pending: pendingOf(ours), recent: recentOf(ours), heading: 'Requests from Customer Support and merchants', canDecide: false, all };
   }
   return { pending: pendingOf(() => true), recent: recentOf(() => true), heading: 'All pending approvals', canDecide: false, all };
 }

@@ -36,7 +36,9 @@ export class StaffRoleService {
   readonly canSwitch = computed(() => this.team() === 'admin');
   readonly role = computed<StaffRole>(() => {
     const t = this.team();
-    return t === 'sales' || t === 'risk' || t === 'cs' || t === 'finops' ? t : this.state();
+    // Customer Support took over Sales / Operations: an old 'sales' team works as Customer Support.
+    if (t === 'sales') return 'cs';
+    return t === 'risk' || t === 'cs' || t === 'finops' ? t : this.state();
   });
   readonly securityRole = computed<SecurityRole | null>(() => {
     const t = this.team();
@@ -73,9 +75,9 @@ export class StaffRoleService {
   private read(): StaffRole {
     try {
       const v = localStorage.getItem(ROLE_KEY);
-      return v === 'risk' || v === 'cs' || v === 'finops' ? v : 'sales';
+      return v === 'risk' || v === 'finops' ? v : 'cs';
     } catch {
-      return 'sales';
+      return 'cs';
     }
   }
 

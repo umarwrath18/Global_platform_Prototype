@@ -94,7 +94,7 @@
       </div>
 
       <div class="sm-steps">
-        @if (s.status === 'draft' && role === 'sales') {
+        @if (s.status === 'draft' && role === 'cs') {
           <button type="button" class="btn sm primary" [disabled]="!!busy()" (click)="act(s, 'submit', {}, s.displayName + ' sent to Risk')">Send to Risk</button>
         }
         @if (s.status === 'pending_risk_review') {
@@ -109,7 +109,7 @@
           }
         }
         @if (s.status === 'approved') {
-          <h4>Go-live checks (Customer Success)</h4>
+          <h4>Go-live checks (Customer Support)</h4>
           <ul class="checklist">
             @for (c of s.goLiveChecks; track c.key) {
               <li><label><input type="checkbox" [checked]="c.done" [disabled]="role !== 'cs' || !!busy()" (change)="act(s, 'checks', { key: c.key, done: $any($event.target).checked }, c.label)" />{{ c.label }}@if (c.doneBy) {<span class="muted"> · {{ c.doneBy }}</span>}</label></li>
@@ -134,7 +134,7 @@
             </div>
           } @else if (effects()[s.id]?.suspended) {
             <p class="muted">{{ viaLabel[effects()[s.id].via!] }}: reactivate it from the merchant's suspension.</p>
-          } @else if (role === 'sales' || role === 'risk') {
+          } @else if (role === 'cs' || role === 'risk') {
             <div class="sm-lifecycle">
               <button type="button" class="btn sm danger-outline" (click)="suspendSub.emit(s.id)">Suspend</button>
             </div>

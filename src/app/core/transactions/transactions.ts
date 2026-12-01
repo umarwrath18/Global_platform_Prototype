@@ -311,7 +311,7 @@ export interface TxnDetail {
   flags: TxnFlagView[];
   audit: TxnAuditEntry[];
   can: { addNote: boolean; flag: boolean };
-  /** Breakdown, only for teams that see fees (Sales / Ops, CS, FinOps); absent otherwise. */
+  /** Breakdown, only for teams that see fees (Customer Support, CS, FinOps); absent otherwise. */
   fee?: number | null;
   net?: number | null;
   feeRate?: string | null;
@@ -321,7 +321,7 @@ export interface TxnDetail {
   bankReference: string | null;
   customerName: string | null;
   beneficiary: { name: string | null; account: string | null; bank: string | null } | null;
-  /** Sales slip / payment advice staff can download for a merchant (Sales / Ops, CS; successful only). */
+  /** Sales slip / payment advice staff can download for a merchant (Customer Support, CS; successful only). */
   document: 'sales_slip' | 'payment_advice' | null;
   sampleData: true;
 }

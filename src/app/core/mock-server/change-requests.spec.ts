@@ -46,7 +46,7 @@ describe('Changes after Risk approval', () => {
       const before = await merchant('GM-100104');
       expect((await call('PATCH', '/api/merchants/GM-100104', { legalName: 'Saigon Journeys Joint Stock Company' })).status).toBe(200);
       expect((await merchant('GM-100104')).profileEvents[0]).toMatchObject({
-        action: 'identity_updated', by: 'Sarah Lim', role: 'sales',
+        action: 'identity_updated', by: 'Sarah Lim', role: 'cs',
         changes: [{ field: 'legalName', label: 'Legal name', from: before.merchant.legalName, to: 'Saigon Journeys Joint Stock Company' }],
       });
 
@@ -88,7 +88,7 @@ describe('Changes after Risk approval', () => {
       expect(m.profileEvents[0]).toMatchObject({ action: 'change_approved', requestId: 'CR-0001', role: 'risk', comment: 'Matches the new company register extract' });
       expect(app('APP-2026-0001').submittedProfile).toEqual(submittedBefore); // what Risk reviewed is kept
       expect(JSON.stringify(db().mids)).toBe(midsBefore);
-      expect(db().notifications[0]).toMatchObject({ event: 'change_decided', audience: ['sales'] });
+      expect(db().notifications[0]).toMatchObject({ event: 'change_decided', audience: ['cs'] });
     });
   });
 
@@ -157,10 +157,10 @@ describe('Changes after Risk approval', () => {
       expect(app('APP-2026-0009').data.documents.map((x) => x.fileName)).toContain('renewed-affidavit.pdf');
     });
 
-    it('is available only after Risk approval, only to Sales / Operations', async () => {
+    it('is available only after Risk approval, only to Customer Support', async () => {
       expect((await requestCountry('APP-2026-0011', 'business', {})).body).toMatchObject({ code: 'INVALID_TRANSITION', message: 'This application is still editable; change it directly.' });
       expect((await requestCountry('APP-2026-0013', 'business', {})).body.message).toBe('Changes can be requested once Risk has approved this country.');
-      for (const role of ['risk', 'cs', 'finops'] as StaffRole[]) expect((await requestCountry('APP-2026-0001', 'bank', {}, undefined, role)).status).toBe(403);
+      for (const role of ['risk', 'finops'] as StaffRole[]) expect((await requestCountry('APP-2026-0001', 'bank', {}, undefined, role)).status).toBe(403);
     });
 
     it('lets only the requester withdraw, and nothing changes', async () => {

@@ -19,9 +19,9 @@ interface Stat {
 const IN_READINESS: ApplicationStatus[] = ['risk_approved', 'cs_configuration', 'keys_generated', 'integration', 'go_live_verification'];
 
 const STATS: Stat[] = [
-  { key: 'draft', label: 'Drafts', icon: 'edit', statuses: ['draft'], queue: 'sales', note: () => 'With Sales / Ops' },
+  { key: 'draft', label: 'Drafts', icon: 'edit', statuses: ['draft'], queue: 'sales', note: () => 'With Customer Support' },
   { key: 'review', label: 'Pending review', icon: 'shield', statuses: ['pending_risk_review'], queue: 'risk', note: (a) => (a.some((x) => x.submissionCount > 1) ? `${a.filter((x) => x.submissionCount > 1).length} resubmitted` : 'With Risk') },
-  { key: 'returned', label: 'Returned', icon: 'alert-circle', statuses: ['returned'], queue: 'sales', note: () => 'With Sales / Ops' },
+  { key: 'returned', label: 'Returned', icon: 'alert-circle', statuses: ['returned'], queue: 'sales', note: () => 'With Customer Support' },
   { key: 'readiness', label: 'In readiness', icon: 'clock', statuses: IN_READINESS, queue: 'cs', note: (a) => `${a.filter((x) => x.status === 'go_live_verification').length} in go-live checks` },
   { key: 'operational', label: 'Operational', icon: 'check-circle', statuses: ['operational'], queue: 'operational', note: () => 'Live' },
 ];
@@ -102,11 +102,11 @@ export class OnboardingSummary {
     for (const a of this.apps()) {
       const c = countryName(a.country);
       if (a.status === 'returned') {
-        items.push({ tone: 'warning', icon: 'alert-circle', title: `${a.merchantName} was returned for correction`, meta: `${c} · returned ${fmtRelative(a.updatedAt)}`, impact: 'Sales / Ops to update and resubmit', app: a });
+        items.push({ tone: 'warning', icon: 'alert-circle', title: `${a.merchantName} was returned for correction`, meta: `${c} · returned ${fmtRelative(a.updatedAt)}`, impact: 'Customer Support to update and resubmit', app: a });
       } else if (a.status === 'pending_risk_review') {
         items.push({ tone: 'info', icon: 'shield', title: `${a.merchantName} is waiting for Risk`, meta: `${c} · ${a.submissionCount > 1 ? 'resubmitted' : 'submitted'} ${fmtRelative(a.updatedAt)}`, impact: 'Risk to review', app: a });
       } else if (a.status === 'go_live_verification' || a.status === 'risk_approved') {
-        items.push({ tone: 'progress', icon: 'clock', title: a.status === 'risk_approved' ? `${a.merchantName} is approved and ready for setup` : `${a.merchantName} is in go-live checks`, meta: `${c} · updated ${fmtRelative(a.updatedAt)}`, impact: 'Customer Success to continue', app: a });
+        items.push({ tone: 'progress', icon: 'clock', title: a.status === 'risk_approved' ? `${a.merchantName} is approved and ready for setup` : `${a.merchantName} is in go-live checks`, meta: `${c} · updated ${fmtRelative(a.updatedAt)}`, impact: 'Customer Support to continue', app: a });
       }
     }
     // Highest approval priority first, then the oldest.

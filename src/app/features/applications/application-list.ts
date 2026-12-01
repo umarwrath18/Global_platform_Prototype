@@ -12,7 +12,7 @@ import { OnboardingSummary } from './onboarding-summary';
 type QueueKey = 'sales' | 'risk' | 'cs' | 'rejected' | 'operational' | 'all';
 
 const QUEUES: { key: QueueKey; label: string; statuses: ApplicationStatus[] | null; owner?: StaffRole; empty: string }[] = [
-  { key: 'sales', label: 'To complete', statuses: ['draft', 'returned'], owner: 'sales', empty: 'No drafts or returned applications.' },
+  { key: 'sales', label: 'To complete', statuses: ['draft', 'returned'], owner: 'cs', empty: 'No drafts or returned applications.' },
   { key: 'risk', label: 'Risk review', statuses: ['pending_risk_review'], owner: 'risk', empty: 'Nothing is waiting for Risk review.' },
   { key: 'cs', label: 'Setup & go-live', statuses: ['risk_approved', 'cs_configuration', 'keys_generated', 'integration', 'go_live_verification'], owner: 'cs', empty: 'Nothing is waiting for setup.' },
   { key: 'operational', label: 'Operational', statuses: ['operational'], empty: 'No countries are live yet.' },

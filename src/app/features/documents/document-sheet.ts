@@ -12,7 +12,7 @@ type FileState = 'loading' | 'ready' | 'sample' | 'missing';
 /**
  * One application document in a side sheet: a preview (PDF in the browser's viewer, images inline
  * with zoom), the file details, Open in new tab and Download. Opening the sheet and downloading are
- * recorded in the application history by the server, which also checks the team (Sales / Operations,
+ * recorded in the application history by the server, which also checks the team (Customer Support,
  * Risk, CS). Demo records have no file and show a sample page.
  */
 @Component({

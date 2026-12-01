@@ -45,7 +45,7 @@ describe('Fixed teams, IPN after go-live and the Merchant Portal settings', () =
   it('gives every demo login its team, and login 123 only MY, ID and VN', async () => {
     const teams: [string, string][] = [];
     for (const id of ['123', 'MOBI-RISK', 'MOBI-CS', 'TANJUNG-ADMIN', 'MOBI-SUPPORT', 'MOBI-SECURITY', 'MOBI-ADMIN']) teams.push([id, (await session(id)).team]);
-    expect(teams).toEqual([['123', 'sales'], ['MOBI-RISK', 'risk'], ['MOBI-CS', 'cs'], ['TANJUNG-ADMIN', 'finops'], ['MOBI-SUPPORT', 'support'], ['MOBI-SECURITY', 'security'], ['MOBI-ADMIN', 'admin']]);
+    expect(teams).toEqual([['123', 'cs'], ['MOBI-RISK', 'risk'], ['MOBI-CS', 'cs'], ['TANJUNG-ADMIN', 'finops'], ['MOBI-SUPPORT', 'support'], ['MOBI-SECURITY', 'security'], ['MOBI-ADMIN', 'admin']]);
     expect((await session('123')).countries.map((c: any) => c.code)).toEqual(['MY', 'ID', 'VN']);
     expect((await session('NUSANTARA-MERCHANT')).team).toBeNull();
   });

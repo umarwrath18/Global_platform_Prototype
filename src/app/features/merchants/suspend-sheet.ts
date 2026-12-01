@@ -42,7 +42,7 @@ import { SideSheet } from '../../shared/side-sheet';
 <app-side-sheet size="editor" [label]="title()" (dismiss)="dismiss()">
   <header class="sheet-head">
     <div class="sheet-titles">
-      <p class="sheet-eyebrow">{{ roles.role() === 'risk' ? 'Risk action' : 'Sales / Ops action' }}</p>
+      <p class="sheet-eyebrow">{{ roles.role() === 'risk' ? 'Risk action' : 'Customer Support action' }}</p>
       <h2 class="sheet-title">{{ title() }}</h2>
       <p class="sheet-sub">{{ d.merchant.legalName }} · {{ d.merchant.id }}</p>
     </div>
@@ -55,7 +55,7 @@ import { SideSheet } from '../../shared/side-sheet';
       <select id="sus-type" class="f-input" (change)="setType($any($event.target).value)">
         @for (t of types(); track t) {<option [value]="t" [selected]="t === type()">{{ typeLabel[t] }}</option>}
       </select>
-      <p class="f-hint">{{ roles.role() === 'risk' ? 'Fraud types take effect at once and need a second Risk review within 24 hours.' : 'Sales / Ops can suspend for commercial reasons or at the merchant’s request. Risk handles fraud and compliance.' }}</p>
+      <p class="f-hint">{{ roles.role() === 'risk' ? 'Fraud types take effect at once and need a second Risk review within 24 hours.' : 'Customer Support can suspend for commercial reasons or at the merchant’s request. Risk handles fraud and compliance.' }}</p>
     </div>
 
     <section class="sheet-section">
@@ -254,7 +254,7 @@ export class SuspendSheet implements OnInit {
     const chips = CONTROL_KEYS.filter((k) => this.controls()[k]).map((k) => CONTROL_CHIP[k]);
     out.push(chips.length ? chips.join(' · ') : 'No payment controls: transactions and settlement continue');
     if (this.readOnly()) out.push('Merchant Portal: read only, no exports');
-    out.push('Risk, Sales / Ops, CS, FinOps and Mobi Support notified');
+    out.push('Risk, Customer Support, FinOps and Mobi Support notified');
     if (isFraudType(this.type())) out.push('Second Risk review due within 24 hours');
     return out;
   });

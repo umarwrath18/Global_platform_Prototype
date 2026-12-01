@@ -34,6 +34,7 @@ import {
 import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } from '../merchants/onboarding-config';
 import { fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, secondarySummary, todayIso } from '../merchants/products';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
+import { seesNotification } from '../merchants/merchant-models';
 import { ApprovalItem, ChangeRequest, ChangeRequestRecord, describeChange, FieldChange, ProfileEvent } from '../merchants/change-requests';
 import { EMPTY_MCC_CATALOGUE, MccAuditEvent, MccCatalogue, MccCatalogueEntry, MccChangeRequest, mccCountryCheck, mccIssue, mccLabel, MccRef } from '../merchants/mcc';
 import { regionForCountry } from '../merchants/regions';
@@ -192,11 +193,13 @@ export interface MerchantServerOptions {
    * may switch with "View as". The app turns this on; tests that switch teams with one login leave it off.
    */
   fixedTeams?: boolean;
+  /** A different person from the one who submitted the application must confirm go-live. Default: same as fixedTeams. */
+  goLiveFourEyes?: boolean;
   /** Approval items held by other services (partner cost pricing), shown in the same inbox. */
   extraApprovals?: () => ApprovalItem[];
 }
 
-const STAFF_ROLES: StaffRole[] = ['sales', 'risk', 'cs', 'finops'];
+const STAFF_ROLES: StaffRole[] = ['risk', 'cs', 'finops'];
 const EDITABLE: ApplicationStatus[] = ['draft', 'returned'];
 
 /** Team mailboxes that receive workflow emails. FinOps has none: its notifications are in-app only. */
@@ -249,10 +252,13 @@ export class MerchantServer {
     const auth = await this.opts.auth.authenticate(token);
     if (!auth.ok) return auth.response;
     const caller = auth.caller;
-    const requested = STAFF_ROLES.includes(roleHeader as StaffRole) ? (roleHeader as StaffRole) : 'sales';
+    // Customer Support took over Sales / Operations: an old 'sales' role acts as Customer Support.
+    const asked = roleHeader === 'sales' ? 'cs' : roleHeader;
+    const requested = STAFF_ROLES.includes(asked as StaffRole) ? (asked as StaffRole) : 'cs';
     // With fixed teams, a login works only as its own team; only the prototype admin may switch.
     // Mobi Support and Security Admin have no merchant permissions: they can read, never change.
-    const team = (auth.caller as Caller).team ?? 'sales';
+    const rawTeam = (auth.caller as Caller).team ?? 'cs';
+    const team = rawTeam === 'sales' ? 'cs' : rawTeam;
     if (this.opts.fixedTeams && (team === 'support' || team === 'security' || team === 'techops') && method.toUpperCase() !== 'GET') {
       return { status: 403, body: { code: 'ROLE_NOT_PERMITTED', message: 'Mobi Support and Security Admin have no merchant permissions.' } };
     }
@@ -475,7 +481,7 @@ export class MerchantServer {
     const reason = str(body?.reason, 500).trim();
     if (action !== 'suspend' && action !== 'reactivate') fail(400, 'VALIDATION_FAILED', { message: 'Choose a valid lifecycle action.' });
     if (reason.length < 5) fail(400, 'VALIDATION_FAILED', { message: 'Enter a reason with at least 5 characters.' });
-    if (action === 'suspend' && role !== 'sales' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Sales / Operations or Risk can suspend a sub-merchant.' });
+    if (action === 'suspend' && role !== 'cs' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support or Risk can suspend a sub-merchant.' });
     if (action === 'reactivate' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can reactivate a suspended sub-merchant.' });
     return this.suspensionAction(caller, role, (ctx) => {
       const subEntity = (ctx.db.entities ?? []).find((e) => e.id === id && e.kind === 'sub');
@@ -492,7 +498,7 @@ export class MerchantServer {
   }
 
   private createMerchant(body: any, caller: Caller, role: StaffRole): GlobalMerchant {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const input = this.readMerchantInput(body);
     const db = this.load();
 
@@ -535,7 +541,7 @@ export class MerchantServer {
     const reason = str(body?.reason, 500).trim();
     if (action !== 'suspend' && action !== 'reactivate') fail(400, 'VALIDATION_FAILED', { message: 'Choose a valid lifecycle action.' });
     if (reason.length < 5) fail(400, 'VALIDATION_FAILED', { message: 'Enter a reason with at least 5 characters.' });
-    if (action === 'suspend' && role !== 'sales' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Sales / Operations or Risk can suspend a merchant.' });
+    if (action === 'suspend' && role !== 'cs' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support or Risk can suspend a merchant.' });
     if (action === 'reactivate' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can reactivate a suspended merchant.' });
     return this.suspensionAction(caller, role, (ctx) => {
       const merchant = this.findMerchant(ctx.db, id);
@@ -556,12 +562,12 @@ export class MerchantServer {
   }
 
   /**
-   * Direct profile edits by Sales / Operations, always recorded. Contact details can change at any
+   * Direct profile edits by Customer Support, always recorded. Contact details can change at any
    * time. Once Risk has approved the merchant, the legal identity changes only through a change
    * request that Risk approves.
    */
   private updateMerchant(id: string, body: any, caller: Caller, role: StaffRole): GlobalMerchant {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const m = this.findMerchant(db, id);
     const input = this.readMerchantInput({ ...m, ...body });
@@ -699,7 +705,7 @@ export class MerchantServer {
   }
 
   private createApplication(merchantId: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const merchant = this.findMerchant(db, merchantId);
     this.requireNotSuspended(merchant, 'start a new country application');
@@ -788,7 +794,7 @@ export class MerchantServer {
   }
 
   private saveDraft(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const app = this.findApplication(db, id);
     if (!EDITABLE.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'This application can no longer be edited.' });
@@ -803,7 +809,7 @@ export class MerchantServer {
   }
 
   private submit(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const app = this.findApplication(db, id);
     const merchant = this.findMerchant(db, app.merchantId);
@@ -828,10 +834,11 @@ export class MerchantServer {
     app.corrections = null;
     app.updatedAt = now;
     const note = [str(body?.comment, 1000).trim(), errors.length ? `Submitted with ${errors.length} incomplete item${errors.length === 1 ? '' : 's'}.` : ''].filter(Boolean).join(' ') || undefined;
+    app.preparedBy = { userId: caller.userId, name: caller.name };
     this.event(app, caller, role, resubmission ? 'Resubmitted after correction' : 'Submitted for Risk review', from, app.status, note);
     this.event(app, null, 'system', 'Verification checks completed', null, null);
     const cname = ONBOARDING_COUNTRIES[app.country].name;
-    this.notify(db, resubmission ? 'resubmitted' : 'submitted', app, merchant, ['risk', 'sales'], {
+    this.notify(db, resubmission ? 'resubmitted' : 'submitted', app, merchant, ['risk', 'cs'], {
       title: `${resubmission ? 'Resubmitted' : 'Submitted'}: ${merchant.legalName} · ${cname}`,
       body: `${app.id} is waiting for Risk review${resubmission ? ' after correction' : ''}.`,
       to: [TEAM_MAILBOX.risk],
@@ -873,7 +880,7 @@ export class MerchantServer {
     if (req.decision === 'approve') {
       app.status = 'risk_approved';
       this.event(app, caller, role, 'Approved by Risk', from, app.status, req.comment || undefined);
-      this.notify(db, 'approved', app, merchant, ['sales', 'cs'], {
+      this.notify(db, 'approved', app, merchant, ['cs'], {
         title: `Risk approved: ${merchant.legalName} · ${cname}`,
         body: `${app.id} is approved. CS can now start country configuration. The merchant is not operational yet.`,
         to: [TEAM_MAILBOX.sales, TEAM_MAILBOX.cs],
@@ -882,7 +889,7 @@ export class MerchantServer {
       app.status = 'returned';
       app.corrections = { reason: req.comment, sections: req.sections! };
       this.event(app, caller, role, 'Returned for correction', from, app.status, req.comment, req.sections);
-      this.notify(db, 'returned', app, merchant, ['sales'], {
+      this.notify(db, 'returned', app, merchant, ['cs'], {
         title: `Returned for correction: ${merchant.legalName} · ${cname}`,
         body: `Risk asked for corrections on ${app.id}: ${req.comment}`,
         to: [TEAM_MAILBOX.sales],
@@ -890,7 +897,7 @@ export class MerchantServer {
     } else {
       app.status = 'rejected';
       this.event(app, caller, role, 'Rejected by Risk', from, app.status, req.comment);
-      this.notify(db, 'rejected', app, merchant, ['sales'], {
+      this.notify(db, 'rejected', app, merchant, ['cs'], {
         title: `Rejected: ${merchant.legalName} · ${cname}`,
         body: `${app.id} was rejected. Reason: ${req.comment}`,
         to: [TEAM_MAILBOX.sales],
@@ -959,7 +966,7 @@ export class MerchantServer {
         requireDone('configuration');
         move('cs_configuration', 'keys_generated', 'Onboarding confirmed; production keys generated');
         r.keySet = { reference: `KS-${randomToken(3).toUpperCase()}`, generatedAt: now, environment: 'production', simulated: true };
-        this.notify(db, 'configuration_ready', app, merchant, ['cs', 'sales'], {
+        this.notify(db, 'configuration_ready', app, merchant, ['cs'], {
           title: `Configuration ready: ${merchant.legalName} · ${cname}`,
           body: `Product & Payment Config is complete and production keys are generated for ${app.id}. Merchant integration can start.`,
           to: [merchant.primaryContact.email, TEAM_MAILBOX.cs],
@@ -988,11 +995,11 @@ export class MerchantServer {
   private static readonly IPN_STATUSES: ApplicationStatus[] = ['cs_configuration', 'keys_generated', 'integration', 'go_live_verification', 'operational'];
 
   /**
-   * The IPN callback URL is a technical setting: CS or Sales / Operations change it directly,
+   * The IPN callback URL is a technical setting: Customer Support changes it directly,
    * during readiness and after go-live, and every change is recorded. No Risk approval.
    */
   private setIpn(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
-    if (role !== 'cs' && role !== 'sales') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Success or Sales / Operations can change the IPN callback URL.' });
+    if (role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support can change the IPN callback URL.' });
     const db = this.load();
     const app = this.findApplication(db, id);
     this.applyIpn(app, body?.url, caller, role);
@@ -1026,6 +1033,7 @@ export class MerchantServer {
     if (app.status !== 'go_live_verification') fail(409, 'INVALID_TRANSITION', { message: 'Go-live can only be confirmed after verification.' });
     const merchant = this.findMerchant(db, app.merchantId);
     this.requireNotSuspended(merchant, 'go live');
+    this.requireSecondPerson(app, caller);
     if (this.upgradePending || (db.schemaRevision ?? 0) < SCHEMA_REVISION) {
       fail(503, 'MIGRATION_PENDING', { message: 'Merchant data could not be upgraded yet, so go-live is paused. Nothing has changed; try again shortly.' });
     }
@@ -1071,7 +1079,7 @@ export class MerchantServer {
     this.event(app, caller, role, 'Go-live verified; country is operational', 'go_live_verification', 'operational');
     this.event(app, null, 'system', `${cname} activated on Global Account ${accountId}${created ? ' (account created)' : ''}`, null, null);
     this.event(app, null, 'system', `Live MID ${mid.mid} issued for ${cname}`, null, null);
-    this.notify(db, 'go_live', app, m, ['sales', 'cs', 'risk'], {
+    this.notify(db, 'go_live', app, m, ['cs', 'risk'], {
       title: `Live: ${m.legalName} · ${cname}`,
       body: `${app.id} passed go-live verification. ${cname} is now operational for ${m.id} with live MID ${mid.mid}.`,
       to: [m.primaryContact.email, TEAM_MAILBOX.sales, TEAM_MAILBOX.cs],
@@ -1101,7 +1109,7 @@ export class MerchantServer {
    * a change needs a change request that Risk approves. Every change is recorded.
    */
   private setMcc(id: string, body: any, caller: Caller, role: StaffRole): GlobalMerchant {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const m = this.findMerchant(db, id);
     if (this.riskApproved(db, m.id)) {
@@ -1123,7 +1131,7 @@ export class MerchantServer {
 
   /** Asks Risk to change an approved merchant's MCC. The MCC stays as it is until Risk approves. */
   private requestMccChange(id: string, body: any, caller: Caller, role: StaffRole): MccChangeRequest {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const m = this.findMerchant(db, id);
     if (!this.riskApproved(db, m.id)) {
@@ -1182,7 +1190,7 @@ export class MerchantServer {
     }
     Object.assign(request, { status: decision === 'approve' ? 'approved' : 'rejected', decidedBy: caller.name, decidedRole: role, decidedAt: now, decisionComment: comment || null });
     this.mccEvent(db, this.requestEvent(request, decision === 'approve' ? 'change_approved' : 'change_rejected', now));
-    this.notifyMerchant(db, 'mcc_change_decided', m, ['sales'], {
+    this.notifyMerchant(db, 'mcc_change_decided', m, ['cs'], {
       title: `MCC change ${decision === 'approve' ? 'approved' : 'rejected'}: ${m.legalName}`,
       body: decision === 'approve'
         ? `Risk approved the MCC change to ${mccText(request.proposed)}.${comment ? ` ${comment}` : ''}`
@@ -1245,7 +1253,7 @@ export class MerchantServer {
     const ids: string[] | null = Array.isArray(body?.ids) ? body.ids : null;
     let updated = 0;
     for (const n of db.notifications) {
-      if ((!ids || ids.includes(n.id)) && n.audience.includes(role) && !n.readBy.includes(role)) {
+      if ((!ids || ids.includes(n.id)) && seesNotification(n.audience, role) && !n.readBy.includes(role)) {
         n.readBy.push(role);
         updated++;
       }
@@ -1353,8 +1361,21 @@ export class MerchantServer {
 
   // ---------------------------------------------------------------- helpers
 
+  /**
+   * Four eyes on go-live: the Customer Support person who prepared and submitted the application
+   * can't also confirm its go-live. (On in the app; tests that use one login turn it on explicitly.)
+   */
+  private requireSecondPerson(app: CountryApplication, caller: Caller) {
+    if (!(this.opts.goLiveFourEyes ?? this.opts.fixedTeams)) return;
+    const submitted = [...app.history].reverse().find((h) => h.action === 'Submitted for Risk review' || h.action === 'Resubmitted after correction');
+    const preparer = app.preparedBy ?? (submitted ? { userId: null, name: submitted.by } : null);
+    if (preparer && (preparer.userId === caller.userId || (!preparer.userId && preparer.name === caller.name))) {
+      fail(403, 'SAME_PERSON', { message: `${preparer.name} prepared and submitted this application, so a different Customer Support colleague must confirm go-live.` });
+    }
+  }
+
   private requireRole(role: StaffRole, needed: StaffRole) {
-    if (role !== needed) fail(403, 'ROLE_NOT_PERMITTED', { message: `Only ${needed === 'sales' ? 'Sales / Operations' : needed === 'risk' ? 'Risk' : 'Customer Success'} can do this.` });
+    if (role !== needed) fail(403, 'ROLE_NOT_PERMITTED', { message: `Only ${needed === 'risk' ? 'Risk' : needed === 'finops' ? 'FinOps' : 'Customer Support'} can do this.` });
   }
 
   /**

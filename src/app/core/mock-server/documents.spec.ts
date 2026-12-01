@@ -64,7 +64,7 @@ describe('Application documents', () => {
     const docType = ONBOARDING_COUNTRIES['VN'].documents[0].type;
     const data = { ...draft.data, documents: [...draft.data.documents.filter((d) => d.type !== docType), file(docType, 'up1', 'licence.pdf', { uploadedBy: 'Someone Else', uploadedByRole: 'risk' })] };
     expect((await call('PUT', '/api/applications/APP-2026-0014', { data })).status).toBe(200);
-    expect(app('APP-2026-0014').data.documents.find((d) => d.id === 'up1')).toMatchObject({ uploadedBy: 'Sarah Lim', uploadedByRole: 'sales' });
+    expect(app('APP-2026-0014').data.documents.find((d) => d.id === 'up1')).toMatchObject({ uploadedBy: 'Sarah Lim', uploadedByRole: 'cs' });
 
     // Saving again keeps the original uploader.
     await call('PUT', '/api/applications/APP-2026-0014', { data: { ...app('APP-2026-0014').data } });
@@ -78,7 +78,7 @@ describe('Application documents', () => {
     const res = await call<ChangeRequest>('POST', '/api/applications/APP-2026-0009/changes', { section: 'documents', value: proposed, reason: 'Latest statement from the new settlement account' });
     expect(res.status).toBe(201);
     expect(res.body.previousDocuments?.map((d) => d.id)).toEqual(before.map((d) => d.id));
-    expect(res.body.proposedDocuments?.find((d) => d.id === 'new1')).toMatchObject({ fileName: 'bank-statement-q3.pdf', uploadedBy: 'Sarah Lim', uploadedByRole: 'sales' });
+    expect(res.body.proposedDocuments?.find((d) => d.id === 'new1')).toMatchObject({ fileName: 'bank-statement-q3.pdf', uploadedBy: 'Sarah Lim', uploadedByRole: 'cs' });
     expect(res.body).not.toHaveProperty('proposed');
 
     // Risk opens and downloads the proposed file before deciding.
@@ -88,16 +88,16 @@ describe('Application documents', () => {
 
     await call('POST', `/api/changes/${res.body.id}/decision`, { decision: 'approve', comment: '' }, 'risk');
     // The uploader stays Sales / Operations, not the Risk approver.
-    expect(app('APP-2026-0009').data.documents.find((d) => d.id === 'new1')).toMatchObject({ uploadedBy: 'Sarah Lim', uploadedByRole: 'sales' });
+    expect(app('APP-2026-0009').data.documents.find((d) => d.id === 'new1')).toMatchObject({ uploadedBy: 'Sarah Lim', uploadedByRole: 'cs' });
     // The replaced file is still openable from the request.
     expect((await access('APP-2026-0009', replaced.id, 'view')).status).toBe(200);
   });
 
   it('stampUploads keeps known uploaders, sets new ones and never stamps samples', () => {
-    const known = [file('a', 'k1', 'a.pdf', { uploadedBy: 'Ana', uploadedByRole: 'sales' })];
+    const known = [file('a', 'k1', 'a.pdf', { uploadedBy: 'Ana', uploadedByRole: 'cs' })];
     const next = [file('a', 'k1', 'a.pdf', { uploadedBy: 'Forged' }), file('b', 'k2', 'b.pdf'), file('c', 'k3', 'c.pdf', { sample: true, uploadedBy: 'X' })];
     const out = stampUploads(known, next, 'Ben', 'cs');
-    expect(out[0]).toMatchObject({ uploadedBy: 'Ana', uploadedByRole: 'sales' });
+    expect(out[0]).toMatchObject({ uploadedBy: 'Ana', uploadedByRole: 'cs' });
     expect(out[1]).toMatchObject({ uploadedBy: 'Ben', uploadedByRole: 'cs' });
     expect(out[2]).not.toHaveProperty('uploadedBy');
   });

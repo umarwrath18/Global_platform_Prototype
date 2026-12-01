@@ -9,7 +9,7 @@ import { AuthBridge, Caller, ServerReply } from './merchant-server';
 // reason and is recorded in the change history.
 
 /** The only team that may change country configuration. */
-export const COUNTRY_CONFIG_EDITOR: StaffRole = 'sales';
+export const COUNTRY_CONFIG_EDITOR: StaffRole = 'cs';
 
 // 4: §3.1 catalog additions (MY / ID) with option groups. 3: product catalog per the Pricing Engine document. 2: directors carry the ID label. Older configuration is reset to the defaults.
 const DB_VERSION = 4;
@@ -62,7 +62,8 @@ export class CountryConfigServer {
     const auth = await this.opts.auth.authenticate(token);
     if (!auth.ok) return auth.response;
     const caller = auth.caller;
-    const role = roleHeader as StaffRole | null;
+    // Customer Support took over Sales / Operations: an old 'sales' role acts as Customer Support.
+    const role = (roleHeader === 'sales' ? 'cs' : roleHeader) as StaffRole | null;
     try {
       const code = path.split('?')[0].split('/').filter(Boolean)[3]?.toUpperCase();
       const m = method.toUpperCase();
@@ -99,7 +100,7 @@ export class CountryConfigServer {
 
   private update(code: string, body: any, caller: Caller, role: StaffRole | null): CountryConfigView {
     if (role !== COUNTRY_CONFIG_EDITOR) {
-      fail(403, 'PERMISSION_REQUIRED', { message: 'Only Sales / Operations can change country configuration.' });
+      fail(403, 'PERMISSION_REQUIRED', { message: 'Only Customer Support can change country configuration.' });
     }
     const db = this.load();
     const c = this.find(db, code);

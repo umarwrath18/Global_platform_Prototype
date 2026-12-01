@@ -48,7 +48,7 @@ export class ReviewPanel {
 
   protected readonly evidence = computed(() => this.application().verification);
   protected readonly flags = computed(() => this.evidence()?.checks.filter((c) => c.result !== 'pass').length ?? 0);
-  /** The previous Risk return and the Sales/Ops response, when this is a resubmission. */
+  /** The previous Risk return and the Customer Support response, when this is a resubmission. */
   protected readonly lastReturn = computed(() => [...this.application().history].reverse().find((h) => h.action === 'Returned for correction') ?? null);
   protected readonly lastResubmit = computed(() => [...this.application().history].reverse().find((h) => h.action === 'Resubmitted after correction') ?? null);
 

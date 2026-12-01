@@ -45,6 +45,8 @@ export interface MerchantEntity {
   goLiveChecks?: ChecklistItem[];
   history?: SubMerchantEvent[];
   submittedBy?: string | null;
+  /** 'merchant' when the parent merchant submitted it from the Merchant Portal. */
+  submittedRole?: 'cs' | 'merchant' | null;
   submittedAt?: number | null;
   decidedBy?: string | null;
   decidedRole?: StaffRole | null;

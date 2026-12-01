@@ -64,7 +64,7 @@ export interface CountryOnboardingConfig {
 }
 
 export interface SubMerchantRoutes {
-  /** Sales / Operations create sub-merchants in the portal. */
+  /** Customer Support create sub-merchants in the portal. */
   opsInitiated: boolean;
   /** The parent merchant creates them (needs a merchant-facing portal, which doesn't exist yet). */
   parentInitiated: boolean;

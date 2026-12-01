@@ -62,7 +62,7 @@
                   <button type="button" class="btn sm primary" [disabled]="!!busy()" (click)="decide(r, 'approve')">Approve and apply</button>
                 </div>
               </div>
-            } @else if (roles.role() === 'sales') {
+            } @else if (roles.role() === 'cs') {
               <div class="cr-actions">
                 <span class="muted">Nothing changes until Risk approves.</span>
                 <button type="button" class="btn sm" [disabled]="!!busy()" (click)="withdraw(r)">Withdraw</button>

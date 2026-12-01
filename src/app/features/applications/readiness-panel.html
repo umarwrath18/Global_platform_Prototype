@@ -8,7 +8,7 @@
   </div>
   <div class="panel-body">
     @if (!canAct() && a.status !== 'operational') {
-      <p class="hint-line"><app-icon name="lock" [size]="14" />Customer Success completes these steps.</p>
+      <p class="hint-line"><app-icon name="lock" [size]="14" />Customer Support completes these steps.</p>
     }
     @if (error(); as e) {
       <div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>

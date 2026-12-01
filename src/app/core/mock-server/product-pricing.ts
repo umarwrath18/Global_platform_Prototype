@@ -78,7 +78,7 @@ interface ProductState {
 }
 
 /** Who changes products, settlement and pricing in each mode (§2.2; "Ops" is Sales / Operations). */
-const MAKER: Record<PricingMode, StaffRole | null> = { onboarding: 'cs', change: 'sales', read_only: null };
+const MAKER: Record<PricingMode, StaffRole | null> = { onboarding: 'cs', change: 'cs', read_only: null };
 const AUDIT_ROLE: Record<string, string> = { cs: 'CS', sales: 'Ops', finops: 'Finance', risk: 'Risk', system: 'System' };
 
 const merchantOf = (db: MerchantDb, app: CountryApplication) => db.merchants.find((m) => m.id === app.merchantId)!;
@@ -146,8 +146,8 @@ export function runPricingJob(db: MerchantDb, now: number): boolean {
 
 function notice(mode: PricingMode, role: StaffRole, suspended: boolean): string {
   if (suspended) return 'This MID is suspended. Pricing cannot change until it is reactivated.';
-  if (mode === 'onboarding') return role === 'cs' ? 'Switch on the products this MID will offer, then set pricing for each one. During onboarding, pricing applies as soon as it is saved – no FinOps approval.' : 'CS sets pricing while reviewing this MID.';
-  if (mode === 'change') return role === 'sales' ? 'Onboarding is confirmed. Pricing changes create a new version that needs FinOps approval; the current pricing stays in effect until then.' : 'Onboarding is confirmed. Ops changes pricing from Merchant List → Merchant Pricing, with FinOps approval.';
+  if (mode === 'onboarding') return role === 'cs' ? 'Switch on the products this MID will offer, then set pricing for each one. During onboarding, pricing applies as soon as it is saved – no FinOps approval.' : 'Customer Support sets pricing while reviewing this MID.';
+  if (mode === 'change') return role === 'cs' ? 'Onboarding is confirmed. Pricing changes create a new version that needs FinOps approval; the current pricing stays in effect until then.' : 'Onboarding is confirmed. Customer Support changes pricing from Merchant Pricing, with FinOps approval.';
   return 'Pricing is set by CS once the MID is submitted for CS review.';
 }
 
@@ -158,14 +158,14 @@ function productsMessage(mode: PricingMode, role: StaffRole, suspended: boolean,
   if (mode === 'read_only') return `${what} can be set once the MID is under CS review.`;
   if (role === MAKER[mode]) return null;
   const noun = what.toLowerCase();
-  return mode === 'onboarding' ? `Only CS can set ${noun} during onboarding.` : `Only Ops can change ${noun} after onboarding.`;
+  return mode === 'onboarding' ? `Only Customer Support can set ${noun} during onboarding.` : `Only Customer Support can change ${noun} after onboarding.`;
 }
 
 function pricingMessage(mode: PricingMode, role: StaffRole, suspended: boolean): string | null {
   if (suspended) return SUSPENDED;
   if (mode === 'read_only') return 'Pricing can be set once the MID is under CS review, and changed after CS confirms it.';
   if (role === MAKER[mode]) return null;
-  return mode === 'onboarding' ? 'Only CS can set pricing during onboarding.' : 'Only Ops can change pricing after onboarding.';
+  return mode === 'onboarding' ? 'Only Customer Support can set pricing during onboarding.' : 'Only Customer Support can change pricing after onboarding.';
 }
 
 const ROLE_ERROR = (message: string) => fail(403, 'ROLE_NOT_PERMITTED', { message });
@@ -205,7 +205,7 @@ export function productView(db: MerchantDb, app: CountryApplication, role: Staff
     subMerchants: subMerchantsOf(db, app),
     gaps,
     gapCount: gapCount(gaps),
-    can: { editProducts: !pMsg, editPricing: !prMsg, decidePricing: mode === 'change' && role === 'finops', deactivate: mode === 'change' && role === 'sales' },
+    can: { editProducts: !pMsg, editPricing: !prMsg, decidePricing: mode === 'change' && role === 'finops', deactivate: mode === 'change' && role === 'cs' },
     productsMessage: pMsg,
     pricingMessage: prMsg,
     usdRate: USD_RATES[cfg.currency] ?? 1,
@@ -619,7 +619,7 @@ export function decidePricing(ctx: ProductContext, versionId: string, body: any)
     audit(ctx, v, { role: 'Finance', previous: pricingSummary(v), next: 'Rejected', status: 'rejected', reason });
   }
   const verb = body.decision === 'approve' ? 'approved' : 'rejected';
-  ctx.notify('pricing_decided', ['sales'], `Pricing ${verb}: ${merchantOf(ctx.db, ctx.app).legalName} · ${methodName}`, `${ctx.caller.name} ${verb} pricing change v${v.version} for ${ctx.app.id}.${v.rejectionReason ? ` Reason: ${v.rejectionReason}` : ''}`);
+  ctx.notify('pricing_decided', ['cs'], `Pricing ${verb}: ${merchantOf(ctx.db, ctx.app).legalName} · ${methodName}`, `${ctx.caller.name} ${verb} pricing change v${v.version} for ${ctx.app.id}.${v.rejectionReason ? ` Reason: ${v.rejectionReason}` : ''}`);
   return v;
 }
 
@@ -635,7 +635,7 @@ const inDeactivationScope = (v: PricingVersion, d: Pick<Deactivation, 'methodCod
 function deactivationMessage(mode: PricingMode, role: StaffRole, suspended: boolean): string | null {
   if (suspended) return SUSPENDED;
   if (mode !== 'change') return 'Payment methods can be deactivated once onboarding is confirmed. During onboarding, CS switches the product off.';
-  return role === 'sales' ? null : 'Only Ops can deactivate payment methods.';
+  return role === 'cs' ? null : 'Only Customer Support can deactivate payment methods.';
 }
 
 const scopeText = (db: MerchantDb, d: Pick<Deactivation, 'subMerchantId'>) => (d.subMerchantId ? `for ${subName(db, d.subMerchantId)}` : 'for the Master Merchant and all sub-merchants');
@@ -903,7 +903,7 @@ export function merchantPricingList(db: MerchantDb, role: StaffRole, country: st
     rows: rows.sort((a, b) => a.merchantName.localeCompare(b.merchantName)),
     activeRules: rows.reduce((n, r) => n + r.activeRules, 0),
     pendingApprovals: rows.reduce((n, r) => n + r.pendingCount, 0),
-    canConfigure: role === 'sales',
+    canConfigure: role === 'cs',
   };
 }
 

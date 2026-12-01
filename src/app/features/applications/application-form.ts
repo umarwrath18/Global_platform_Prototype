@@ -34,7 +34,7 @@ const STEPS: Step[] = [...SECTION_ORDER, 'review'];
 let uid = 0;
 const newId = () => `n${Date.now().toString(36)}${uid++}`;
 
-/** Guided, section-based editor for a draft or returned country application (Sales / Operations). */
+/** Guided, section-based editor for a draft or returned country application (Customer Support). */
 @Component({
   selector: 'app-application-form',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -277,7 +277,7 @@ export class ApplicationForm implements OnInit {
     }
     this.docErrors.update(({ [type]: _, ...rest }) => rest);
     // One file per document type: a new file replaces the current one.
-    // The file itself stays in this browser so Sales / Operations, Risk and CS can open it.
+    // The file itself stays in this browser so Customer Support and Risk can open it.
     const id = newId() + Math.random().toString(36).slice(2, 6); // unique across tabs: it keys the stored file
     void this.files.put(id, file);
     this.edit((d) => (d.documents = [...d.documents.filter((x) => x.type !== type), { id, type, fileName: file.name, sizeKb, uploadedAt: Date.now(), sample: false }]));

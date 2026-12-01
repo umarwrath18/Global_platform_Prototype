@@ -77,7 +77,8 @@ export const MFA_POLICY = {
 } as const;
 
 /** 9: fixed teams per login, team logins added, Thailand / Philippines removed from GA-1001. */
-const DB_VERSION = 10;
+/** 11: Customer Support took over Sales / Operations (the Sales login moves to Customer Support). */
+const DB_VERSION = 11;
 
 interface AccountRec extends SeedAccount {
   /** GMID that created this account at go-live. Only on accounts created after this field existed. */
@@ -661,7 +662,7 @@ export class AuthServer {
     const requested = roleHeader === 'support' || roleHeader === 'security' ? roleHeader : null;
     // With fixed teams, Mobi Support and Security Admin logins act only as their team; only the
     // prototype admin may choose with "View as". Otherwise the screen's choice applies (tests).
-    const team = user.team ?? 'sales';
+    const team = user.team ?? 'cs';
     const role = !this.opts.fixedTeams || team === 'admin' ? requested : team === 'support' || team === 'security' ? team : null;
     if (!role || !allowed.includes(role)) fail(403, 'ROLE_NOT_PERMITTED');
     return { user, role: role!, actor: `${user.name} (${SECURITY_ROLE_LABEL[role!]})` };
@@ -890,7 +891,7 @@ export class AuthServer {
     const role = ROLES[user.roleId];
     return {
       user: { id: user.id, loginId: user.loginId, name: user.name, email: user.email },
-      team: user.portal === 'merchant' ? null : (user.team ?? 'sales'),
+      team: user.portal === 'merchant' ? null : (user.team ?? 'cs'),
       account: { id: account.id, name: account.name },
       role: { id: user.roleId, name: role.name },
       permissions: role.permissions,
@@ -1140,7 +1141,7 @@ export class AuthServer {
           name: user.name,
           accountId: user.accountId,
           merchantId: user.merchantId ?? null,
-          team: user.portal === 'merchant' ? null : (user.team ?? 'sales'),
+          team: user.portal === 'merchant' ? null : (user.team ?? 'cs'),
           // Countries the login can access (active on its account), and whether it is a read-only viewer.
           countries: (account?.countries ?? []).filter((c) => c.status === 'active').map((c) => c.code),
           readOnly: user.roleId === 'role-viewer',
@@ -1308,6 +1309,11 @@ export class AuthServer {
         if (existing?.version === 5 || existing?.version === 6 || existing?.version === 7) {
           await this.addMissingSeedUsers();
           this.removeRecoveryCodes();
+          this.applyTeamsAndCountries();
+          return;
+        }
+        if (existing?.version === 10) {
+          await this.addMissingSeedUsers();
           this.applyTeamsAndCountries();
           return;
         }

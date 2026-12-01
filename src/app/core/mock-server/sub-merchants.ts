@@ -60,8 +60,8 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
     if (!routes.parentInitiated) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: `Parent-created sub-merchants are not permitted in ${cfg.name}.` });
     fail(403, 'ROLE_NOT_PERMITTED', { message: 'Parent-created sub-merchants need a merchant-facing portal, which does not exist in this prototype.' });
   }
-  requireRole(ctx, ['sales'], 'Only Sales / Operations can create sub-merchants.');
-  if (!routes.opsInitiated) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: `The country rules for ${cfg.name} don't allow Sales / Operations to create sub-merchants.` });
+  requireRole(ctx, ['cs'], 'Only Customer Support can create sub-merchants.');
+  if (!routes.opsInitiated) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: `The country rules for ${cfg.name} don't allow Customer Support to create sub-merchants.` });
   if (merchant.lifecycleStatus === 'suspended') fail(409, 'MERCHANT_SUSPENDED', { message: `${merchant.legalName} is suspended, so it can't add sub-merchants. Risk must reactivate the merchant first.` });
   if (!parentApplication(ctx.db, parent, country)) fail(422, 'VALIDATION_FAILED', { message: `${merchant.legalName} has no application in ${cfg.name}, so it can't have sub-merchants there.` });
 
@@ -117,7 +117,7 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
 }
 
 export function submitSubMerchant(ctx: SubMerchantContext, id: string): SubMerchantView {
-  requireRole(ctx, ['sales'], 'Only Sales / Operations can submit sub-merchants to Risk.');
+  requireRole(ctx, ['cs'], 'Only Customer Support can submit sub-merchants to Risk.');
   const sub = findSub(ctx.db, id);
   if (sub.status !== 'draft') fail(409, 'INVALID_TRANSITION', { message: 'Only a draft sub-merchant can be submitted.' });
   submit(ctx, sub, parentMerchant(ctx.db, sub));
@@ -142,7 +142,7 @@ export function reviewSubMerchant(ctx: SubMerchantContext, id: string, body: any
   Object.assign(sub, { status: decision === 'approve' ? 'approved' : 'rejected', decidedBy: ctx.caller.name, decidedRole: ctx.role, decidedAt: ctx.now, decisionComment: comment || null });
   record(ctx, sub, decision === 'approve' ? 'Approved by Risk' : 'Rejected by Risk', comment || null);
   const merchant = parentMerchant(ctx.db, sub);
-  ctx.notify('sub_merchant_decided', merchant, ['sales', 'cs'], `Sub-merchant ${decision === 'approve' ? 'approved' : 'rejected'}: ${sub.displayName}`, `Risk ${decision === 'approve' ? 'approved' : 'rejected'} ${sub.displayName} under ${merchant.legalName}.${comment ? ` ${comment}` : ''}`);
+  ctx.notify('sub_merchant_decided', merchant, ['cs'], `Sub-merchant ${decision === 'approve' ? 'approved' : 'rejected'}: ${sub.displayName}`, `Risk ${decision === 'approve' ? 'approved' : 'rejected'} ${sub.displayName} under ${merchant.legalName}.${comment ? ` ${comment}` : ''}`);
   return subMerchantView(ctx.db, sub, ctx.now);
 }
 
@@ -182,7 +182,7 @@ export function goLiveSubMerchant(ctx: SubMerchantContext, id: string): SubMerch
   sub.status = 'live';
   record(ctx, sub, `Live in ${countryName(sub.country!)} – live MID ${mid.mid} issued`);
   const merchant = parentMerchant(ctx.db, sub);
-  ctx.notify('sub_merchant_live', merchant, ['sales', 'cs', 'risk'], `Live: ${sub.displayName} · ${countryName(sub.country!)}`, `${sub.displayName} under ${merchant.legalName} is live with MID ${mid.mid}.`);
+  ctx.notify('sub_merchant_live', merchant, ['cs', 'risk'], `Live: ${sub.displayName} · ${countryName(sub.country!)}`, `${sub.displayName} under ${merchant.legalName} is live with MID ${mid.mid}.`);
   return subMerchantView(ctx.db, sub, ctx.now);
 }
 
@@ -192,7 +192,7 @@ export function subMerchantLifecycle(ctx: SubMerchantContext, id: string, body: 
   const reason = str(body?.reason, 500).trim();
   if (action !== 'suspend' && action !== 'reactivate') fail(400, 'VALIDATION_FAILED', { message: 'Choose a valid lifecycle action.' });
   if (reason.length < 5) fail(400, 'VALIDATION_FAILED', { message: 'Enter a reason with at least 5 characters.' });
-  if (action === 'suspend') requireRole(ctx, ['sales', 'risk'], 'Only Sales / Operations or Risk can suspend a sub-merchant.');
+  if (action === 'suspend') requireRole(ctx, ['cs', 'risk'], 'Only Customer Support or Risk can suspend a sub-merchant.');
   else requireRole(ctx, ['risk'], 'Only Risk can reactivate a suspended sub-merchant.');
   const sub = findSub(ctx.db, id);
   if (sub.status === 'rejected') fail(409, 'INVALID_TRANSITION', { message: 'A rejected sub-merchant cannot be suspended or reactivated.' });

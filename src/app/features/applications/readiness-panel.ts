@@ -59,7 +59,7 @@ export class ReadinessPanel {
   /** Unsaved IPN callback URL; null while unchanged. */
   protected readonly ipnDraft = signal<string | null>(null);
   protected readonly ipnEditable = computed(() => ['cs_configuration', 'keys_generated', 'integration', 'go_live_verification', 'operational'].includes(this.application().status));
-  /** CS or Sales / Operations change the IPN callback URL directly (no Risk approval). */
+  /** Customer Support change the IPN callback URL directly (no Risk approval). */
   readonly canEditIpn = input(false);
 
   protected async saveIpn() {
