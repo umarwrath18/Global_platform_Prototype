@@ -1,3 +1,4 @@
+import type { SubMerchantDocument } from '../merchants/sub-merchants';
 import type { MerchantMcc } from '../merchants/mcc';
 import type { SubMerchantEvent, SubMerchantStatus } from '../merchants/sub-merchants';
 import type { ChecklistItem, StaffRole } from '../merchants/merchant-models';
@@ -33,6 +34,14 @@ export interface MerchantEntity {
   email?: string;
   website?: string;
   tradingLicenseUrl?: string | null;
+  /** Merchant Portal registrations: what the business does, where it is legally registered, the parent's methods it needs, documents (separate entities). */
+  description?: string;
+  jurisdiction?: string;
+  methods?: string[];
+  documents?: SubMerchantDocument[];
+  /** Risk opened the review (the merchant then sees "Under review"). */
+  reviewStartedAt?: number | null;
+  resubmissions?: number;
   /** Sub-merchants only; the parent's lifecycle stays on the merchant record. */
   lifecycleStatus?: MerchantLifecycleStatus;
   lifecycleReason?: string | null;

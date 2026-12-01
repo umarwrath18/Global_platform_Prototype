@@ -23,6 +23,16 @@ export const routes: Routes = [
     loadComponent: () => import('@gp/features/auth/forgot-password').then((m) => m.ForgotPassword),
   },
   {
+    path: 'accept-invite',
+    title: 'Set up your login · Mobi Merchant Portal',
+    loadComponent: () => import('@gp/features/auth/accept-invite').then((m) => m.AcceptInvite),
+  },
+  {
+    path: 'key-share',
+    title: 'Collect your API keys · Mobi Merchant Portal',
+    loadComponent: () => import('./key-share').then((m) => m.KeyShare),
+  },
+  {
     path: '',
     canActivate: [authGuard, portalGuard('merchant')],
     canActivateChild: [authGuard, portalGuard('merchant')],
@@ -42,6 +52,16 @@ export const routes: Routes = [
         path: 'pricing-settings',
         title: 'Pricing & settings · Mobi Merchant Portal',
         loadComponent: () => import('./pricing-settings').then((m) => m.MerchantPricingSettings),
+      },
+      {
+        path: 'sub-merchants',
+        title: 'Sub-merchants · Mobi Merchant Portal',
+        loadComponent: () => import('./sub-merchants').then((m) => m.MerchantSubMerchants),
+      },
+      {
+        path: 'api-keys',
+        title: 'API keys · Mobi Merchant Portal',
+        loadComponent: () => import('./api-keys').then((m) => m.MerchantApiKeys),
       },
       {
         path: 'account-security',

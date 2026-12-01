@@ -67,15 +67,21 @@
           <dl class="kv">
             <div><dt>Parent merchant</dt><dd>{{ merchant().legalName }} · GMID {{ merchant().id }}</dd></div>
             <div><dt>MCC (from parent)</dt><dd>@if (merchant().mcc; as m) {{{ m.code }} – {{ m.description }}} @else {Not set on the parent}</dd></div>
-            <div><dt>Country of jurisdiction</dt><dd>{{ countryName(s.country) }}</dd></div>
+            @if (s.submittedRole === 'merchant' || s.createdVia === 'parent') {<div><dt>Registered by</dt><dd>The merchant, in the Merchant Portal{{ s.resubmissions ? ' · resubmitted ' + s.resubmissions + '×' : '' }}</dd></div>}
+            <div><dt>{{ s.jurisdiction ? 'Operating country' : 'Country of jurisdiction' }}</dt><dd>{{ countryName(s.country) }}</dd></div>
+            @if (s.jurisdiction) {<div><dt>Country of jurisdiction</dt><dd>{{ worldName(s.jurisdiction) }}</dd></div>}
+            @if (s.description) {<div><dt>Business description</dt><dd>{{ s.description }}</dd></div>}
             <div><dt>Email</dt><dd>{{ s.email ?? '—' }}</dd></div>
             <div><dt>Website</dt><dd>@if (s.website; as w) {<a [href]="w" target="_blank" rel="noopener noreferrer">{{ w }}</a>} @else {—}</dd></div>
             <div><dt>Trading license</dt><dd>@if (s.tradingLicenseUrl; as l) {<a [href]="l" target="_blank" rel="noopener noreferrer">{{ l }}</a>} @else {Not provided}</dd></div>
+            <div><dt>Setup</dt><dd>{{ s.legalEntity ? 'Separate legal entity' : 'Trades under the parent' }}</dd></div>
             @if (s.legalEntity; as le) {<div><dt>Legal identity</dt><dd>{{ le.legalName }} ({{ le.registrationNumber }})</dd></div>}
+            @if (s.documents.length) {<div><dt>Documents</dt><dd>@for (d of s.documents; track d.name) {<div>{{ d.kind === 'incorporation' ? 'Certificate of incorporation' : 'Supporting document' }}: {{ d.name }}</div>}<span class="muted">Prototype: file names only</span></dd></div>}
+            @if (s.status === 'rejected' && s.decisionComment) {<div><dt>Rejection reason (shown to the merchant)</dt><dd>{{ s.decisionComment }}</dd></div>}
             <div><dt>Created</dt><dd>{{ dateTime(s.createdAt) }} · {{ s.createdBy }}</dd></div>
             @if (s.lifecycleStatus === 'suspended') {<div><dt>Suspended</dt><dd>{{ s.lifecycleReason }}</dd></div>}
           </dl>
-          <h4>Uses the parent's products and pricing in {{ countryName(s.country) }}</h4>
+          <h4>Uses the parent's {{ s.methods ? 'selected methods' : 'products' }} and pricing in {{ countryName(s.country) }}</h4>
           @if (s.inherited.products.length) {
             <ul class="sm-products">@for (p of s.inherited.products; track p.name) {<li>{{ p.name }} · {{ p.pricing ?? 'not priced' }} · settlement {{ p.settlement ?? 'not set' }}</li>}</ul>
           } @else {
@@ -87,7 +93,7 @@
           <h4>History</h4>
           <ol class="timeline">
             @for (h of s.history; track $index) {
-              <li><span class="t-action">{{ h.action }}</span><span class="t-meta">{{ dateTime(h.at) }} · {{ h.by }}@if (h.role !== 'system') { · {{ teamLabel[h.role] }}}</span>@if (h.comment) {<span class="t-comment">{{ h.comment }}</span>}</li>
+              <li><span class="t-action">{{ h.action }}</span><span class="t-meta">{{ dateTime(h.at) }} · {{ h.by }}@if (h.role !== 'system') { · {{ h.role === 'merchant' ? 'Merchant' : teamLabel[h.role] }}}</span>@if (h.comment) {<span class="t-comment">{{ h.comment }}</span>}</li>
             }
           </ol>
         </div>

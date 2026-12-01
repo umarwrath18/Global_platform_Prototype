@@ -265,6 +265,8 @@
           }
         </section>
 
+        <app-portal-access-panel [merchant]="d.merchant" [approved]="portalApproved()" [live]="portalLive()" (changed)="onChangeAction($event)" />
+
         <app-sub-merchants-panel id="sub-merchants" [merchant]="d.merchant" [applications]="d.applications" [subMerchants]="d.subMerchants" [effects]="d.effects.subMerchants" [suspensions]="d.suspensions" [openId]="sub()" (changed)="onChangeAction($event)" (suspendSub)="openSuspend({ scope: 'sub_merchant', subMerchantId: $event })" (openSuspension)="openSuspensionById($event)" />
       </div>
 

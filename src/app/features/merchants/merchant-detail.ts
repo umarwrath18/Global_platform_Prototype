@@ -8,8 +8,9 @@ import { productPhase } from '../../core/merchants/products';
 import { ChangeRequest, FieldChange, PROFILE_ACTION_LABEL, ProfileEvent } from '../../core/merchants/change-requests';
 import { FieldIssue } from '../../core/merchants/merchant-models';
 import { PendingChanges } from '../changes/pending-changes';
+import { PortalAccessPanel } from './portal-access-panel';
 import { SubMerchantsPanel } from '../sub-merchants/sub-merchants-panel';
-import { HistoryEvent, MerchantDetail, READINESS_STATUSES, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
+import { HistoryEvent, MerchantDetail, READINESS_STATUSES, REVIEW_STATUSES, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
 import { REGISTRATION_COUNTRIES, countryName } from '../../core/merchants/onboarding-config';
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
 import { isStrictValidation } from '../../core/merchants/validation-mode';
@@ -42,7 +43,7 @@ const STAGES = ['draft', 'pending_risk_review', ...READINESS_STATUSES];
 @Component({
   selector: 'app-merchant-detail',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Icon, StatusBadge, PendingChanges, SubMerchantsPanel, SideSheet, SuspendSheet, SuspensionSheet],
+  imports: [RouterLink, Icon, StatusBadge, PendingChanges, SubMerchantsPanel, PortalAccessPanel, SideSheet, SuspendSheet, SuspensionSheet],
   templateUrl: './merchant-detail.html',
   styleUrl: './merchant-detail.scss',
 })
@@ -117,6 +118,9 @@ export class MerchantDetailPage {
 
   // ------------------------------------------------------------- suspension
   protected readonly viaLabel = VIA_LABEL;
+  /** Risk has approved a country (the portal invitation's trigger) / a country is live. */
+  protected readonly portalApproved = computed(() => (this.detail()?.applications ?? []).some((a) => !REVIEW_STATUSES.includes(a.status)));
+  protected readonly portalLive = computed(() => (this.detail()?.applications ?? []).some((a) => a.status === 'operational'));
   protected readonly canSuspend = computed(() => (this.roles.role() === 'cs' || this.roles.role() === 'risk') && this.detail()?.merchant.globalStatus === 'active');
   /** Open = the Suspend sheet (preset scope, or {} for the whole merchant). */
   protected readonly suspendPreset = signal<{ scope?: SuspensionScope; subMerchantId?: string | null } | null>(null);
@@ -399,7 +403,7 @@ export class MerchantDetailPage {
 
   protected async onChangeAction(message: string) {
     await this.load();
-    this.flash(message);
+    if (message) this.flash(message);
   }
 
   protected addSubMerchant() {

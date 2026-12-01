@@ -33,6 +33,7 @@ const EVENT_LABEL: Record<NotificationEvent, string> = {
   reactivation_requested: 'Reactivation to approve',
   settlement_release_requested: 'Settlement release',
   settlement_released: 'Settlement decided',
+  portal_invited: 'Portal invitation',
 };
 
 /** In-portal notification history, with the target (simulated) email for each event. */

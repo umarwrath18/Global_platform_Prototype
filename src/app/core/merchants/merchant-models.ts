@@ -105,7 +105,7 @@ export const APPLICATION_STATUS_LABEL: Record<ApplicationStatus, string> = {
   rejected: 'Rejected',
   risk_approved: 'Risk approved',
   cs_configuration: 'Product & Payment Config',
-  keys_generated: 'Production keys generated',
+  keys_generated: 'Ready to integrate',
   integration: 'Merchant integration',
   go_live_verification: 'Go-live verification',
   operational: 'Operational',
@@ -278,7 +278,7 @@ export interface Readiness {
   integration: ChecklistItem[];
   go_live: ChecklistItem[];
   /** Sample key-set reference only; no credentials exist. */
-  keySet: { reference: string; generatedAt: number; environment: 'production'; simulated: true } | null;
+  keySet: { reference: string; generatedAt: number; environment: 'production' | 'sandbox'; simulated: true } | null;
 }
 
 export interface HistoryEvent {
@@ -443,7 +443,8 @@ export type NotificationEvent =
   | 'merchant_reactivated'
   | 'reactivation_requested'
   | 'settlement_release_requested'
-  | 'settlement_released';
+  | 'settlement_released'
+  | 'portal_invited';
 
 export interface PortalNotification {
   id: string;
@@ -464,6 +465,12 @@ export interface PortalNotification {
 
 export type MerchantApiErrorCode =
   | 'SAME_PERSON'
+  | 'KEY_ALREADY_COLLECTED'
+  | 'SHARE_INVALID'
+  | 'SHARE_USED'
+  | 'SHARE_EXPIRED'
+  | 'SHARE_LOCKED'
+  | 'SHARE_CODE_INVALID'
   | 'VALIDATION_FAILED'
   | 'DEACTIVATION_SCHEDULED'
   | 'MFA_CODE_REQUIRED'

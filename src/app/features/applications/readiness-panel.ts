@@ -83,8 +83,8 @@ export class ReadinessPanel {
     const state = (start: number, end: number): StageView['state'] => (i >= end ? 'done' : i >= start ? 'current' : 'upcoming');
     return [
       { key: 'configuration', title: 'Product & Payment Config', description: 'Switch on products, then set settlement and pricing for the country.', state: state(0, 2), checklist: 'configuration' },
-      { key: 'keys', title: 'Production keys', description: 'Issued when CS confirms onboarding.', state: i >= 2 ? 'done' : 'upcoming', checklist: null },
-      { key: 'integration', title: 'Merchant integration', description: 'The merchant connects to Mobi with their production keys.', state: state(2, 4), checklist: 'integration' },
+      { key: 'keys', title: 'Ready to integrate', description: 'Setup confirmed. The merchant integrates with sandbox keys from the Merchant Portal; production keys are issued at go-live.', state: i >= 2 ? 'done' : 'upcoming', checklist: null },
+      { key: 'integration', title: 'Merchant integration', description: 'The merchant builds and tests in sandbox.', state: state(2, 4), checklist: 'integration' },
       { key: 'go_live', title: 'Go-live verification', description: 'Final checks before the country goes live.', state: state(4, 5), checklist: 'go_live' },
     ];
   });

@@ -302,7 +302,7 @@ describe('Product & Payment Config', () => {
       const ok = await confirm();
       expect(ok.body.status).toBe('keys_generated');
       expect(ok.body.readiness.keySet).not.toBeNull();
-      expect(actions('APP-2026-0010')).toContain('Onboarding confirmed; production keys generated');
+      expect(actions('APP-2026-0010')).toContain('Onboarding confirmed; merchant integrates with sandbox keys');
       // Now in change mode: CS can no longer set pricing.
       expect((await view('APP-2026-0010', 'cs')).mode).toBe('change');
     });

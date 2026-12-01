@@ -35,7 +35,7 @@ const NEXT_OWNER: Partial<Record<ApplicationStatus, { role: StaffRole; text: str
   returned: { role: 'cs', text: 'Customer Support makes the requested changes and resubmits.' },
   pending_risk_review: { role: 'risk', text: 'Risk reviews the application.' },
   risk_approved: { role: 'cs', text: 'Customer Support starts setup.' },
-  cs_configuration: { role: 'cs', text: 'Customer Support completes setup and issues production keys.' },
+  cs_configuration: { role: 'cs', text: 'Customer Support completes Product & Payment Config.' },
   keys_generated: { role: 'cs', text: 'Customer Support starts the integration.' },
   integration: { role: 'cs', text: 'The merchant integrates while Customer Support tracks progress.' },
   go_live_verification: { role: 'cs', text: 'Customer Support runs the go-live checks.' },

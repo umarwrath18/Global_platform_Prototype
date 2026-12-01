@@ -190,7 +190,9 @@ describe('MerchantServer', () => {
 
     const approved = (await call<CountryApplication>('POST', `/api/applications/${id}/review`, { decision: 'approve', comment: '', evidenceReviewed: true }, 'risk')).body;
     expect(approved.status).toBe('risk_approved');
-    expect((await call<GlobalMerchant>('GET', `/api/merchants/${m.id}`)).body).toMatchObject({ merchant: { globalStatus: 'onboarding', linkedAccountId: null } });
+    expect((await call<GlobalMerchant>('GET', `/api/merchants/${m.id}`)).body).toMatchObject({ merchant: { globalStatus: 'onboarding', linkedAccountId: expect.stringMatching(/^GA-\d+$/) } });
+    // The first Risk approval invites the primary contact to the Merchant Portal (sandbox).
+    expect((await call<any>('GET', `/api/merchants/${m.id}/portal-access`)).body).toMatchObject({ state: 'invited', email: m.primaryContact.email });
 
     // CS steps must happen in order.
     expect((await call('POST', `/api/applications/${id}/readiness`, { action: 'generate_keys' }, 'cs')).status).toBe(409);
@@ -218,7 +220,7 @@ describe('MerchantServer', () => {
     expect(detail.merchant.linkedAccountId).toMatch(/^GA-\d+$/);
 
     const notes = (await call<any[]>('GET', '/api/notifications')).body.filter((n) => n.applicationId === id).map((n) => n.event);
-    expect(notes).toEqual(['go_live', 'configuration_ready', 'approved', 'resubmitted', 'returned', 'submitted']);
+    expect(notes).toEqual(['go_live', 'configuration_ready', 'portal_invited', 'approved', 'resubmitted', 'returned', 'submitted']);
   });
 
   it('activates the country on the linked Global Account at go-live only', async () => {

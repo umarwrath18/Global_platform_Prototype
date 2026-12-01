@@ -17,3 +17,12 @@ execSync(`npx ng build ${project}`, { stdio: 'inherit' });
 rmSync('dist/vercel', { recursive: true, force: true });
 cpSync(`dist/${project}/browser`, 'dist/vercel', { recursive: true });
 console.log(`Copied dist/${project}/browser → dist/vercel`);
+
+// The Global Platform site also serves the Merchant Portal at /merchant, on the same origin, so the
+// simulated data (browser storage) is shared: portal invitations, API keys and sub-merchant
+// registrations made in one app show up in the other. vercel.json routes /merchant/* to it.
+if (portal === 'internal') {
+  execSync('npx ng build merchant-portal --base-href /merchant/ --output-path dist/merchant-embedded', { stdio: 'inherit' });
+  cpSync('dist/merchant-embedded/browser', 'dist/vercel/merchant', { recursive: true });
+  console.log('Copied the Merchant Portal → dist/vercel/merchant');
+}

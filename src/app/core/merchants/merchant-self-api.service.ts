@@ -1,0 +1,60 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { KeySetView, RevealedSecrets } from './api-keys';
+import { ApplicationStatus } from './merchant-models';
+import { PortalSubMerchantOptions, PortalSubMerchantRequest, SubMerchantView } from './sub-merchants';
+
+export interface SelfOverview {
+  merchant: { id: string; name: string };
+  /** False until the first country goes live: the portal is sandbox only. */
+  live: boolean;
+  countries: { code: string; name: string; status: ApplicationStatus; label: string; live: boolean }[];
+}
+
+/** Merchant Portal self-service: API keys, sub-merchants, onboarding status. The merchant comes from the session. */
+@Injectable({ providedIn: 'root' })
+export class MerchantSelfApi {
+  private readonly http = inject(HttpClient);
+
+  overview() {
+    return firstValueFrom(this.http.get<SelfOverview>('/api/merchant-self/overview'));
+  }
+
+  keys() {
+    return firstValueFrom(this.http.get<KeySetView[]>('/api/merchant-self/api-keys'));
+  }
+
+  collect(id: string, code?: string) {
+    return firstValueFrom(this.http.post<RevealedSecrets>(`/api/merchant-self/api-keys/${encodeURIComponent(id)}/collect`, code ? { code } : {}));
+  }
+
+  roll(id: string, overlap: boolean, code?: string) {
+    return firstValueFrom(this.http.post<RevealedSecrets>(`/api/merchant-self/api-keys/${encodeURIComponent(id)}/roll`, { overlap, ...(code ? { code } : {}) }));
+  }
+
+  revoke(id: string, code?: string) {
+    return firstValueFrom(this.http.post<KeySetView>(`/api/merchant-self/api-keys/${encodeURIComponent(id)}/revoke`, code ? { code } : {}));
+  }
+
+  subMerchants() {
+    return firstValueFrom(this.http.get<{ items: SubMerchantView[]; options: PortalSubMerchantOptions }>('/api/merchant-self/sub-merchants'));
+  }
+
+  createSubMerchant(req: PortalSubMerchantRequest) {
+    return firstValueFrom(this.http.post<SubMerchantView>('/api/merchant-self/sub-merchants', req));
+  }
+
+  resubmitSubMerchant(id: string, req: PortalSubMerchantRequest) {
+    return firstValueFrom(this.http.post<SubMerchantView>(`/api/merchant-self/sub-merchants/${encodeURIComponent(id)}/resubmit`, req));
+  }
+
+  /** Secure share link (no sign-in). */
+  shareInfo(token: string) {
+    return firstValueFrom(this.http.get<{ merchantName: string; environment: 'sandbox' | 'production'; countryName: string | null; mid: string | null; phone: string; expiresAt: number }>(`/api/key-share?token=${encodeURIComponent(token)}`));
+  }
+
+  openShare(token: string, code: string) {
+    return firstValueFrom(this.http.post<RevealedSecrets>('/api/key-share/open', { token, code }));
+  }
+}

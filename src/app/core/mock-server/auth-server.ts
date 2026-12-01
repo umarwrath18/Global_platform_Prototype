@@ -80,6 +80,7 @@ export const MFA_POLICY = {
 /** 11: Customer Support took over Sales / Operations (the Sales login moves to Customer Support). */
 const DB_VERSION = 11;
 
+
 interface AccountRec extends SeedAccount {
   /** GMID that created this account at go-live. Only on accounts created after this field existed. */
   merchantId?: string;
@@ -88,7 +89,37 @@ interface UserRec extends Omit<SeedUser, 'status'> {
   status: UserStatus;
   passwordHash: string;
   passwordChangedAt: number;
+  /** Merchant Portal owner invitation: the user sets their own password with a one-time link. */
+  invite?: InviteRec;
+  /** The Merchant Portal login that owns the business's account (one login per business for now). */
+  owner?: boolean;
 }
+interface InviteRec {
+  tokenHash: string;
+  expiresAt: number;
+  sentAt: number;
+  sentBy: string;
+  sends: number;
+  acceptedAt: number | null;
+}
+
+/** Merchant Portal access for a merchant, as Customer Support sees it. Never includes the link. */
+export interface MerchantAccess {
+  state: 'none' | 'invited' | 'expired' | 'active';
+  loginId: string | null;
+  name: string | null;
+  email: string | null;
+  accountId: string | null;
+  sentAt: number | null;
+  sentBy: string | null;
+  sends: number;
+  expiresAt: number | null;
+  acceptedAt: number | null;
+  mfaSetUp: boolean;
+}
+
+/** Invitation links work once, for 72 hours. */
+export const INVITE_TTL_MS = 72 * 3600_000;
 interface SessionRec {
   tokenHash: string;
   userId: string;
@@ -222,6 +253,11 @@ export interface ServerResponse<T = unknown> {
 export interface DemoEmail {
   to: string;
   subject: string;
+  /** Invitation emails: a one-time link (shown in the prototype's email preview). */
+  link?: string;
+  linkLabel?: string;
+  /** Shown as an SMS preview instead of an email. */
+  channel?: 'email' | 'sms';
   /** One-time code emails (password recovery). */
   code?: string;
   expiresInMin?: number;
@@ -337,6 +373,10 @@ export class AuthServer {
           return { status: 200, body: await this.verifyOtp(body) };
         case 'POST /api/auth/password/reset':
           return { status: 204, body: await this.resetPassword(body) };
+        case 'GET /api/auth/invite':
+          return { status: 200, body: await this.inviteInfo(query.get('token')) };
+        case 'POST /api/auth/invite/accept':
+          return { status: 200, body: await this.acceptInvite(body) };
         default:
           return fail(404, 'NOT_FOUND');
       }
@@ -1074,6 +1114,154 @@ export class AuthServer {
     this.audit(db, 'PASSWORD_RESET', { userId: user.id, accountId: account.id, detail: `sessions_revoked=${revoked}` });
     this.save(db);
     return null;
+  }
+
+  // ------------------------------------------- Merchant Portal invitations
+
+  /**
+   * Invites the merchant's primary contact to the Merchant Portal (when Risk approves the first
+   * country). Creates the Global Account and the owner login with no password; the email carries a
+   * one-time link (72 hours) to set their own password. Mobi never creates or sends a password.
+   * Safe to repeat: an existing owner login is returned as it is.
+   */
+  async inviteMerchantOwner(o: { merchantId: string; merchantName: string; name: string; email: string; by: string; accountId: string | null; reservedIds?: string[]; linkBase: string }): Promise<MerchantAccess> {
+    await this.ensureSeeded();
+    const db = this.load();
+    let account = (o.accountId ? db.accounts.find((a) => a.id === o.accountId) : undefined) ?? db.accounts.find((a) => a.merchantId === o.merchantId);
+    if (!account) {
+      const taken = new Set([...db.accounts.map((a) => a.id), ...(o.reservedIds ?? [])]);
+      let next = Math.max(5000, ...[...taken].map((id) => Number(id.replace(/\D/g, '')) || 0)) + 1;
+      while (taken.has(`GA-${next}`)) next++;
+      account = { id: `GA-${next}`, name: o.merchantName, status: 'active', countries: [], merchantId: o.merchantId };
+      db.accounts.push(account);
+      this.audit(db, 'ACCOUNT_CREATED', { accountId: account.id, detail: 'merchant_invited' });
+    }
+    // One login per business: an existing login (e.g. set up before invitations) becomes the owner.
+    const existing = db.users.find((u) => u.portal === 'merchant' && u.merchantId === o.merchantId && u.status === 'active');
+    if (existing) {
+      existing.owner = true;
+      this.save(db);
+      return this.accessOf(db, o.merchantId);
+    }
+    const email = o.email.trim().toLowerCase();
+    const loginId = db.users.some((u) => u.loginId.toUpperCase() === email.toUpperCase()) ? `${email.split('@')[0]}-${o.merchantId}`.slice(0, 64) : email.slice(0, 64);
+    let n = db.users.length + 100;
+    while (db.users.some((u) => u.id === `U-${n}`)) n++;
+    const user: UserRec = {
+      id: `U-${n}`, accountId: account.id, loginId, name: o.name || o.merchantName, email, roleId: 'role-merchant', status: 'active', portal: 'merchant', merchantId: o.merchantId,
+      passwordHash: '', passwordChangedAt: 0, owner: true,
+    };
+    db.users.push(user);
+    db.mfa[user.id] = emptyMfa();
+    await this.sendInvite(db, user, o.merchantName, o.by, o.linkBase);
+    this.save(db);
+    return this.accessOf(db, o.merchantId);
+  }
+
+  /** Customer Support resends the invitation: a new link; the old one stops working. */
+  async resendMerchantInvite(merchantId: string, merchantName: string, by: string, linkBase: string): Promise<MerchantAccess> {
+    await this.ensureSeeded();
+    const db = this.load();
+    const user = db.users.find((u) => u.portal === 'merchant' && u.merchantId === merchantId && u.status === 'active' && u.invite);
+    if (!user) fail(404, 'INVITE_INVALID');
+    if (user!.invite!.acceptedAt) fail(409, 'INVITE_USED');
+    await this.sendInvite(db, user!, merchantName, by, linkBase);
+    this.save(db);
+    return this.accessOf(db, merchantId);
+  }
+
+  /**
+   * Customer Support moves the business's owner login to a new contact (e.g. the person left).
+   * The old login is disabled and signed out; the new contact gets an invitation to set their own
+   * password and authenticator. Nothing carries over from the old login.
+   */
+  async transferMerchantOwner(o: { merchantId: string; merchantName: string; name: string; email: string; by: string; linkBase: string }): Promise<MerchantAccess> {
+    await this.ensureSeeded();
+    const db = this.load();
+    const email = o.email.trim().toLowerCase();
+    const old = db.users.find((u) => u.portal === 'merchant' && u.merchantId === o.merchantId && u.status === 'active' && (u.owner || u.invite)) ?? db.users.find((u) => u.portal === 'merchant' && u.merchantId === o.merchantId && u.status === 'active');
+    if (!old) fail(404, 'NOT_FOUND');
+    if (old!.email.toLowerCase() === email) fail(400, 'VALIDATION_FAILED');
+    old!.status = 'disabled';
+    old!.owner = false;
+    if (old!.invite && !old!.invite.acceptedAt) old!.invite.expiresAt = 0;
+    this.revokeSessions(db, (s) => s.userId === old!.id, 'USER_DISABLED');
+    this.audit(db, 'MERCHANT_OWNER_MOVED', { userId: old!.id, accountId: old!.accountId, detail: 'disabled' });
+    const loginId = db.users.some((u) => u.loginId.toUpperCase() === email.toUpperCase()) ? `${email.split('@')[0]}-${o.merchantId}`.slice(0, 64) : email.slice(0, 64);
+    let n = db.users.length + 100;
+    while (db.users.some((u) => u.id === `U-${n}`)) n++;
+    const user: UserRec = {
+      id: `U-${n}`, accountId: old!.accountId, loginId, name: o.name.trim(), email, roleId: 'role-merchant', status: 'active', portal: 'merchant', merchantId: o.merchantId,
+      passwordHash: '', passwordChangedAt: 0, owner: true,
+    };
+    db.users.push(user);
+    db.mfa[user.id] = emptyMfa();
+    await this.sendInvite(db, user, o.merchantName, o.by, o.linkBase);
+    this.save(db);
+    return this.accessOf(db, o.merchantId);
+  }
+
+  async merchantAccess(merchantId: string): Promise<MerchantAccess> {
+    await this.ensureSeeded();
+    return this.accessOf(this.load(), merchantId);
+  }
+
+  private accessOf(db: Db, merchantId: string): MerchantAccess {
+    const user = db.users.find((u) => u.portal === 'merchant' && u.merchantId === merchantId && u.status === 'active' && (u.owner || u.invite)) ?? db.users.find((u) => u.portal === 'merchant' && u.merchantId === merchantId);
+    if (!user) return { state: 'none', loginId: null, name: null, email: null, accountId: db.accounts.find((a) => a.merchantId === merchantId)?.id ?? null, sentAt: null, sentBy: null, sends: 0, expiresAt: null, acceptedAt: null, mfaSetUp: false };
+    const inv = user.invite;
+    const state: MerchantAccess['state'] = !inv || inv.acceptedAt ? 'active' : this.now() > inv.expiresAt ? 'expired' : 'invited';
+    return {
+      state, loginId: user.loginId, name: user.name, email: user.email, accountId: user.accountId, sentAt: inv?.sentAt ?? null, sentBy: inv?.sentBy ?? null, sends: inv?.sends ?? 0,
+      expiresAt: inv && !inv.acceptedAt ? inv.expiresAt : null, acceptedAt: inv?.acceptedAt ?? null, mfaSetUp: db.mfa[user.id]?.status === 'active',
+    };
+  }
+
+  private async sendInvite(db: Db, user: UserRec, merchantName: string, by: string, linkBase: string) {
+    const token = randomToken();
+    const now = this.now();
+    user.invite = { tokenHash: await sha256Hex(token), expiresAt: now + INVITE_TTL_MS, sentAt: now, sentBy: by, sends: (user.invite?.sends ?? 0) + 1, acceptedAt: null };
+    this.audit(db, 'MERCHANT_INVITE_SENT', { userId: user.id, accountId: user.accountId, detail: `sends=${user.invite.sends}` });
+    this.opts.sendEmail({
+      to: user.email,
+      subject: `You're invited to the Mobi Merchant Portal: ${merchantName}`,
+      body: `${by.split(' (')[0]} at Mobi invited you to manage ${merchantName} in the Mobi Merchant Portal. Your sign-in ID is ${user.loginId}. Set your own password with the link below. It works once and expires in 72 hours. Mobi will never send you a password.`,
+      link: `${linkBase}/accept-invite?token=${token}`,
+      linkLabel: 'Set your password',
+    });
+  }
+
+  private async findInvite(db: Db, token: unknown): Promise<UserRec> {
+    const hash = typeof token === 'string' && token ? await sha256Hex(token) : '';
+    const user = hash ? db.users.find((u) => u.invite?.tokenHash === hash) : undefined;
+    if (!user) fail(404, 'INVITE_INVALID');
+    if (user!.invite!.acceptedAt) fail(409, 'INVITE_USED');
+    if (this.now() > user!.invite!.expiresAt) fail(410, 'INVITE_EXPIRED');
+    return user!;
+  }
+
+  private async inviteInfo(token: string | null) {
+    const db = this.load();
+    const user = await this.findInvite(db, token);
+    const account = db.accounts.find((a) => a.id === user.accountId);
+    return { name: user.name, loginId: user.loginId, email: user.email, merchantName: account?.name ?? '', expiresAt: user.invite!.expiresAt };
+  }
+
+  /** The invited person sets their own password; the link then stops working. 2FA is set up at first sign-in. */
+  private async acceptInvite(body: any) {
+    const db = this.load();
+    const user = await this.findInvite(db, body?.token);
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const confirm = typeof body?.confirmPassword === 'string' ? body.confirmPassword : '';
+    if (!password || password !== confirm) fail(400, 'VALIDATION_FAILED');
+    const violations = checkPassword(password, { loginId: user.loginId, email: user.email });
+    if (violations.length) fail(422, 'PASSWORD_POLICY', { violations });
+    user.passwordHash = await hashPassword(password, this.iterations);
+    user.passwordChangedAt = this.now();
+    user.invite!.acceptedAt = this.now();
+    this.audit(db, 'MERCHANT_INVITE_ACCEPTED', { userId: user.id, accountId: user.accountId });
+    this.save(db);
+    return { loginId: user.loginId };
   }
 
   // ----------------------------------------- bridge for other simulated services

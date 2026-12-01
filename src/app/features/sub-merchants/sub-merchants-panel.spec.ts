@@ -10,7 +10,8 @@ import { SubMerchantsPanel } from './sub-merchants-panel';
 const sub = (over: Partial<SubMerchantView> = {}): SubMerchantView => ({
   id: 'ME-000090', displayName: 'Makati branch', legalEntity: null, email: 'makati@manila.test', website: 'https://makati.example', tradingLicenseUrl: null, country: 'PH', status: 'approved', createdVia: 'ops', createdBy: 'Sarah Lim', createdAt: 0,
   lifecycleStatus: 'active', lifecycleReason: null, goLiveChecks: [{ key: 'live_transaction', label: 'Live low-value test transaction succeeded', done: false, doneAt: null, doneBy: null }],
-  history: [], mid: null, goLiveBlocker: null, parentApplicationId: 'APP-7', inherited: { products: [{ name: 'VietQR', pricing: 'Percentage: 0.6%', settlement: 'T+1' }] }, ...over,
+  history: [], mid: null, goLiveBlocker: null, parentApplicationId: 'APP-7', inherited: { products: [{ name: 'VietQR', pricing: 'Percentage: 0.6%', settlement: 'T+1' }] },
+  description: null, jurisdiction: null, methods: null, documents: [], submittedRole: 'cs', reviewStartedAt: null, decisionComment: null, resubmissions: 0, portalStatus: null, ...over,
 });
 
 async function render(role: StaffRole, subs: SubMerchantView[], merchant: Partial<GlobalMerchant> = {}, applications = [{ id: 'APP-7', country: 'PH', status: 'operational' }] as CountryApplication[], openId: string | null = null) {
@@ -86,9 +87,11 @@ describe('Sub-merchants panel', () => {
     const { api, el, settle, button } = await render('risk', [sub({ status: 'pending_risk_review' })]);
     button('Details')!.click();
     await settle();
+    // Opening it tells the merchant it's "Under review".
+    expect(api.subMerchantAction).toHaveBeenCalledWith('ME-000090', 'review-start');
     button('Reject')!.click();
     await settle();
-    expect(api.subMerchantAction).not.toHaveBeenCalled();
+    expect(api.subMerchantAction).not.toHaveBeenCalledWith('ME-000090', 'review', expect.anything());
     expect(el.textContent).toContain('Give the reason for rejecting (at least 10 characters).');
     button('Approve')!.click();
     await settle();

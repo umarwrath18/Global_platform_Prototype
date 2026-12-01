@@ -31,12 +31,16 @@ import { Icon } from './icon';
             <p class="note">This code expires in {{ m.expiresInMin }} minutes. Never share it. Mobi will never ask you for it.</p>
           } @else {
             <p class="body">{{ m.body }}</p>
+            @if (m.link) {
+              <a class="copy link" [href]="m.link" target="_blank" rel="noopener">{{ m.linkLabel ?? 'Open link' }} <app-icon name="arrow-right" [size]="14" /></a>
+            }
           }
         </article>
       }
     </section>
   `,
   styles: `
+    .link { display: inline-flex; margin-top: 10px; text-decoration: none; }
     .stack {
       position: fixed;
       top: 20px;

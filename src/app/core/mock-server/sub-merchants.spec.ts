@@ -97,15 +97,17 @@ describe('Sub-merchants', () => {
     it('follows the creation routes in Country configuration, with each change audited', async () => {
       const put = (routes: object, version: number) =>
         config.handle('PUT', '/api/config/countries/MY', { ...toConfigInput(ONBOARDING_COUNTRIES['MY']), subMerchantCreation: routes, version, reason: 'Sub-merchant policy update' }, token, 'sales');
-      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.code).toBe('SUB_MERCHANT_ROUTE_NOT_ALLOWED');
+      // Parent-created is allowed by default, but only from the Merchant Portal.
+      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.message).toMatch(/Merchant Portal/);
 
       expect((await put({ opsInitiated: false, parentInitiated: true }, 1)).status).toBe(200);
       expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet' })).body.code).toBe('SUB_MERCHANT_ROUTE_NOT_ALLOWED');
-      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.message).toMatch(/merchant-facing portal/);
+      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.message).toMatch(/Merchant Portal/);
       const history = ((await config.handle('GET', '/api/config/countries/MY', null, token, 'sales')).body as any).history;
       expect(history[0]).toMatchObject({ reason: 'Sub-merchant policy update', changes: ['Sub-merchant creation routes: parent merchant'] });
 
       await put({ opsInitiated: true, parentInitiated: false }, 2);
+      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.code).toBe('SUB_MERCHANT_ROUTE_NOT_ALLOWED');
       expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet' })).status).toBe(201);
     });
   });

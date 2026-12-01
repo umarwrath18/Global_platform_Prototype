@@ -9,7 +9,7 @@ interface Step {
 
 const READINESS: { status: ApplicationStatus; label: string }[] = [
   { status: 'cs_configuration', label: 'Product & Payment Config' },
-  { status: 'keys_generated', label: 'Production keys' },
+  { status: 'keys_generated', label: 'Ready to integrate' },
   { status: 'integration', label: 'Merchant integration' },
   { status: 'go_live_verification', label: 'Go-live verification' },
   { status: 'operational', label: 'Operational' },

@@ -1,3 +1,5 @@
+import type { KeySetView } from './api-keys';
+import type { MerchantAccess } from '../mock-server/auth-server';
 import type { SuspensionView } from './suspensions';
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
@@ -158,13 +160,35 @@ export class MerchantApi {
     return this.run(this.http.post<ChangeRequest>(`/api/changes/${encodeURIComponent(id)}/withdraw`, {}, { headers: this.headers }), true);
   }
 
+  // ------------------------------------------------------------ Merchant Portal access
+
+  portalAccess(merchantId: string) {
+    return this.run(this.http.get<MerchantAccess | null>(`/api/merchants/${encodeURIComponent(merchantId)}/portal-access`, { headers: this.headers }));
+  }
+
+  apiKeys(merchantId: string) {
+    return this.run(this.http.get<KeySetView[]>(`/api/merchants/${encodeURIComponent(merchantId)}/api-keys`, { headers: this.headers }));
+  }
+
+  shareKeys(merchantId: string, keySetId: string, code?: string) {
+    return this.run(this.http.post<KeySetView>(`/api/merchants/${encodeURIComponent(merchantId)}/api-keys/${encodeURIComponent(keySetId)}/share`, code ? { code } : {}, { headers: this.headers }), true);
+  }
+
+  sendPortalInvite(merchantId: string) {
+    return this.run(this.http.post<MerchantAccess>(`/api/merchants/${encodeURIComponent(merchantId)}/portal-access/invite`, {}, { headers: this.headers }), true);
+  }
+
+  transferPortalLogin(merchantId: string, body: { name: string; email: string; reason: string; code?: string }) {
+    return this.run(this.http.post<MerchantAccess>(`/api/merchants/${encodeURIComponent(merchantId)}/portal-access/transfer`, body, { headers: this.headers }), true);
+  }
+
   // ------------------------------------------------------------ sub-merchants
 
   createSubMerchant(merchantId: string, req: CreateSubMerchantRequest) {
     return this.run(this.http.post<SubMerchantView>(`/api/merchants/${encodeURIComponent(merchantId)}/sub-merchants`, req, { headers: this.headers }), true);
   }
 
-  subMerchantAction(id: string, action: 'submit' | 'review' | 'checks' | 'go-live' | 'lifecycle', body: object = {}) {
+  subMerchantAction(id: string, action: 'submit' | 'review' | 'checks' | 'go-live' | 'lifecycle' | 'review-start', body: object = {}) {
     return this.run(this.http.post<SubMerchantView>(`/api/sub-merchants/${encodeURIComponent(id)}/${action}`, body, { headers: this.headers }), true);
   }
 

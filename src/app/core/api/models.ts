@@ -174,6 +174,9 @@ export interface OtpVerifyResponse {
 }
 
 export type ApiErrorCode =
+  | 'INVITE_INVALID'
+  | 'INVITE_EXPIRED'
+  | 'INVITE_USED'
   | 'VALIDATION_FAILED'
   | 'MFA_CODE_REQUIRED'
   | 'INVALID_CREDENTIALS'

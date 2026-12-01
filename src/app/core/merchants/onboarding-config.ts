@@ -72,7 +72,7 @@ export interface SubMerchantRoutes {
 
 /** Routes in force for a country. Default: Ops-initiated only, because no merchant-facing portal exists. */
 export function subMerchantRoutes(cfg: Pick<CountryOnboardingConfig, 'subMerchantCreation'> | undefined): SubMerchantRoutes {
-  return { opsInitiated: cfg?.subMerchantCreation?.opsInitiated ?? true, parentInitiated: cfg?.subMerchantCreation?.parentInitiated ?? false };
+  return { opsInitiated: cfg?.subMerchantCreation?.opsInitiated ?? true, parentInitiated: cfg?.subMerchantCreation?.parentInitiated ?? true };
 }
 
 const pm = (code: string, name: string, flow: PaymentMethodRule['flow'], typicalMaxMdr: number, group?: string): PaymentMethodRule => ({ code, name, flow, typicalMaxMdr, ...(group ? { group } : {}) });
@@ -262,3 +262,27 @@ export const READINESS_CHECKLISTS: Record<ReadinessStage, { key: string; label: 
 
 /** Verification is shown generically; no provider has been confirmed (see docs). */
 export const VERIFICATION_PROVIDER_LABEL = 'Automated verification';
+
+let allCountries: { code: string; name: string }[] | null = null;
+/** Every country (ISO 3166-1 alpha-2) with its English name, for "Country of jurisdiction". */
+export function worldCountries(): { code: string; name: string }[] {
+  if (allCountries) return allCountries;
+  const names = new Intl.DisplayNames(['en'], { type: 'region' });
+  const out: { code: string; name: string }[] = [];
+  const A = 65;
+  for (let i = 0; i < 26; i++) {
+    for (let j = 0; j < 26; j++) {
+      const code = String.fromCharCode(A + i, A + j);
+      if (['EU', 'EZ', 'UN', 'ZZ', 'QO', 'XA', 'XB', 'AA', 'XK'].includes(code)) continue;
+      let name = '';
+      try {
+        name = names.of(code) ?? '';
+      } catch {
+        name = '';
+      }
+      if (name && name !== code && !/^Unknown/.test(name)) out.push({ code, name });
+    }
+  }
+  allCountries = out.sort((a, b) => a.name.localeCompare(b.name));
+  return allCountries;
+}
