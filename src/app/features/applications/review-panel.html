@@ -14,7 +14,7 @@
           <strong>Resubmitted after correction</strong>
           {{ r.by }} returned it on {{ dateTime(r.at) }}: “{{ r.comment }}”
           @if (lastResubmit()?.comment; as note) {
-            <br />Sales / Operations replied: “{{ note }}”
+            <br />Customer Support replied: “{{ note }}”
           }
         </div>
       </div>
@@ -59,11 +59,11 @@
       <legend>Your decision</legend>
       <label class="opt" [class.on]="decision() === 'approve'">
         <input type="radio" name="decision" value="approve" [checked]="decision() === 'approve'" (change)="choose('approve')" />
-        <span><strong>Approve</strong>Pass to Customer Success for setup. The merchant isn't live yet.</span>
+        <span><strong>Approve</strong>Pass to Customer Support for setup. The merchant isn't live yet.</span>
       </label>
       <label class="opt" [class.on]="decision() === 'return'">
         <input type="radio" name="decision" value="return" [checked]="decision() === 'return'" (change)="choose('return')" />
-        <span><strong>Return for correction</strong>Send back to Sales / Ops to fix. It keeps the same ID.</span>
+        <span><strong>Return for correction</strong>Send back to Customer Support to fix. It keeps the same ID.</span>
       </label>
       <label class="opt danger" [class.on]="decision() === 'reject'">
         <input type="radio" name="decision" value="reject" [checked]="decision() === 'reject'" (change)="choose('reject')" />

@@ -3,7 +3,7 @@ import { CountryApplication, StaffRole } from '../merchants/merchant-models';
 import { countryName, ONBOARDING_COUNTRIES, subMerchantRoutes } from '../merchants/onboarding-config';
 import { deactivationFor, pricingInEffect, pricingSummary, todayIso } from '../merchants/products';
 import { regionForCountry } from '../merchants/regions';
-import { SUB_MERCHANT_CHECKS, SubMerchantView } from '../merchants/sub-merchants';
+import { PortalSubMerchantOptions, SUB_MERCHANT_CHECKS, SubMerchantDocument, SubMerchantPortalStatus, SubMerchantView } from '../merchants/sub-merchants';
 import { entityOfApplication, entityProblems, formatEntityId, goLiveBlocker, isRuleError, issueMid, MerchantEntity, parentEntityOf, RegionalMid, toMidView } from './merchant-identity';
 import type { Caller, MerchantDb, MerchantRecord } from './merchant-server';
 import { productState } from './product-pricing';
@@ -17,7 +17,8 @@ import { fail } from './server-errors';
 export interface SubMerchantContext {
   db: MerchantDb;
   caller: Caller;
-  role: StaffRole;
+  /** 'merchant': the parent merchant in the Merchant Portal. */
+  role: StaffRole | 'merchant';
   now: number;
   /** Guided mode completes open go-live checks instead of refusing. */
   strict: boolean;
@@ -26,7 +27,7 @@ export interface SubMerchantContext {
 
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '');
 
-function requireRole(ctx: SubMerchantContext, roles: StaffRole[], message: string) {
+function requireRole(ctx: SubMerchantContext, roles: (StaffRole | 'merchant')[], message: string) {
   if (!roles.includes(ctx.role)) fail(403, 'ROLE_NOT_PERMITTED', { message });
 }
 
@@ -58,10 +59,10 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
   const route = body?.route === 'parent' ? 'parent' : 'ops';
   if (route === 'parent') {
     if (!routes.parentInitiated) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: `Parent-created sub-merchants are not permitted in ${cfg.name}.` });
-    fail(403, 'ROLE_NOT_PERMITTED', { message: 'Parent-created sub-merchants need a merchant-facing portal, which does not exist in this prototype.' });
+    fail(403, 'ROLE_NOT_PERMITTED', { message: 'Parent merchants register sub-merchants themselves in the Merchant Portal.' });
   }
-  requireRole(ctx, ['sales'], 'Only Sales / Operations can create sub-merchants.');
-  if (!routes.opsInitiated) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: `The country rules for ${cfg.name} don't allow Sales / Operations to create sub-merchants.` });
+  requireRole(ctx, ['cs'], 'Only Customer Support can create sub-merchants.');
+  if (!routes.opsInitiated) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: `The country rules for ${cfg.name} don't allow Customer Support to create sub-merchants.` });
   if (merchant.lifecycleStatus === 'suspended') fail(409, 'MERCHANT_SUSPENDED', { message: `${merchant.legalName} is suspended, so it can't add sub-merchants. Risk must reactivate the merchant first.` });
   if (!parentApplication(ctx.db, parent, country)) fail(422, 'VALIDATION_FAILED', { message: `${merchant.legalName} has no application in ${cfg.name}, so it can't have sub-merchants there.` });
 
@@ -117,7 +118,7 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
 }
 
 export function submitSubMerchant(ctx: SubMerchantContext, id: string): SubMerchantView {
-  requireRole(ctx, ['sales'], 'Only Sales / Operations can submit sub-merchants to Risk.');
+  requireRole(ctx, ['cs'], 'Only Customer Support can submit sub-merchants to Risk.');
   const sub = findSub(ctx.db, id);
   if (sub.status !== 'draft') fail(409, 'INVALID_TRANSITION', { message: 'Only a draft sub-merchant can be submitted.' });
   submit(ctx, sub, parentMerchant(ctx.db, sub));
@@ -125,12 +126,12 @@ export function submitSubMerchant(ctx: SubMerchantContext, id: string): SubMerch
 }
 
 function submit(ctx: SubMerchantContext, sub: MerchantEntity, merchant: MerchantRecord) {
-  Object.assign(sub, { status: 'pending_risk_review', submittedBy: ctx.caller.name, submittedAt: ctx.now });
-  record(ctx, sub, 'Submitted for Risk review');
+  Object.assign(sub, { status: 'pending_risk_review', submittedBy: ctx.caller.name, submittedRole: ctx.role === 'merchant' ? 'merchant' : 'cs', submittedAt: ctx.now, reviewStartedAt: null });
+  record(ctx, sub, (sub.resubmissions ?? 0) > 0 ? 'Resubmitted for Risk review' : 'Submitted for Risk review');
   ctx.notify('sub_merchant_submitted', merchant, ['risk'], `Sub-merchant to review: ${sub.displayName} · ${merchant.legalName}`, `${ctx.caller.name} submitted ${sub.displayName} (${countryName(sub.country!)}) under ${merchant.legalName} for Risk review.`);
 }
 
-/** Lightweight Risk review: approve, or reject with a reason (final; create a new record to retry). */
+/** Lightweight Risk review: approve, or reject with a reason (the merchant can fix and resubmit a portal registration). */
 export function reviewSubMerchant(ctx: SubMerchantContext, id: string, body: any): SubMerchantView {
   requireRole(ctx, ['risk'], 'Only Risk can approve or reject sub-merchants.');
   const sub = findSub(ctx.db, id);
@@ -139,10 +140,10 @@ export function reviewSubMerchant(ctx: SubMerchantContext, id: string, body: any
   if (decision !== 'approve' && decision !== 'reject') fail(400, 'VALIDATION_FAILED', { message: 'Choose approve or reject.' });
   const comment = str(body?.comment, 1000).trim();
   if (decision === 'reject' && comment.length < 10) fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'business', field: 'comment', message: 'Give the reason for rejecting (at least 10 characters).' }] });
-  Object.assign(sub, { status: decision === 'approve' ? 'approved' : 'rejected', decidedBy: ctx.caller.name, decidedRole: ctx.role, decidedAt: ctx.now, decisionComment: comment || null });
+  Object.assign(sub, { reviewStartedAt: sub.reviewStartedAt ?? ctx.now, status: decision === 'approve' ? 'approved' : 'rejected', decidedBy: ctx.caller.name, decidedRole: ctx.role, decidedAt: ctx.now, decisionComment: comment || null });
   record(ctx, sub, decision === 'approve' ? 'Approved by Risk' : 'Rejected by Risk', comment || null);
   const merchant = parentMerchant(ctx.db, sub);
-  ctx.notify('sub_merchant_decided', merchant, ['sales', 'cs'], `Sub-merchant ${decision === 'approve' ? 'approved' : 'rejected'}: ${sub.displayName}`, `Risk ${decision === 'approve' ? 'approved' : 'rejected'} ${sub.displayName} under ${merchant.legalName}.${comment ? ` ${comment}` : ''}`);
+  ctx.notify('sub_merchant_decided', merchant, ['cs'], `Sub-merchant ${decision === 'approve' ? 'approved' : 'rejected'}: ${sub.displayName}`, `Risk ${decision === 'approve' ? 'approved' : 'rejected'} ${sub.displayName} under ${merchant.legalName}.${comment ? ` ${comment}` : ''}`);
   return subMerchantView(ctx.db, sub, ctx.now);
 }
 
@@ -182,7 +183,7 @@ export function goLiveSubMerchant(ctx: SubMerchantContext, id: string): SubMerch
   sub.status = 'live';
   record(ctx, sub, `Live in ${countryName(sub.country!)} – live MID ${mid.mid} issued`);
   const merchant = parentMerchant(ctx.db, sub);
-  ctx.notify('sub_merchant_live', merchant, ['sales', 'cs', 'risk'], `Live: ${sub.displayName} · ${countryName(sub.country!)}`, `${sub.displayName} under ${merchant.legalName} is live with MID ${mid.mid}.`);
+  ctx.notify('sub_merchant_live', merchant, ['cs', 'risk'], `Live: ${sub.displayName} · ${countryName(sub.country!)}`, `${sub.displayName} under ${merchant.legalName} is live with MID ${mid.mid}.`);
   return subMerchantView(ctx.db, sub, ctx.now);
 }
 
@@ -192,7 +193,7 @@ export function subMerchantLifecycle(ctx: SubMerchantContext, id: string, body: 
   const reason = str(body?.reason, 500).trim();
   if (action !== 'suspend' && action !== 'reactivate') fail(400, 'VALIDATION_FAILED', { message: 'Choose a valid lifecycle action.' });
   if (reason.length < 5) fail(400, 'VALIDATION_FAILED', { message: 'Enter a reason with at least 5 characters.' });
-  if (action === 'suspend') requireRole(ctx, ['sales', 'risk'], 'Only Sales / Operations or Risk can suspend a sub-merchant.');
+  if (action === 'suspend') requireRole(ctx, ['cs', 'risk'], 'Only Customer Support or Risk can suspend a sub-merchant.');
   else requireRole(ctx, ['risk'], 'Only Risk can reactivate a suspended sub-merchant.');
   const sub = findSub(ctx.db, id);
   if (sub.status === 'rejected') fail(409, 'INVALID_TRANSITION', { message: 'A rejected sub-merchant cannot be suspended or reactivated.' });
@@ -214,7 +215,7 @@ export function subMerchantView(db: MerchantDb, sub: MerchantEntity, now: number
   if (app) {
     const s = productState(db, app);
     // A method deactivated for this sub-merchant isn't offered to it.
-    products = s.config.products.filter((p) => p.enabled && !deactivationFor(s.config, p.methodCode, p.flow, sub.id, todayIso(now))).map((p) => ({
+    products = s.config.products.filter((p) => p.enabled && (!sub.methods || (p.flow === 'payin' && sub.methods.includes(p.methodCode))) && !deactivationFor(s.config, p.methodCode, p.flow, sub.id, todayIso(now))).map((p) => ({
       name: s.methods.find((m) => m.code === p.methodCode)?.name ?? p.methodCode,
       pricing: ((v) => (v ? pricingSummary(v) : null))(pricingInEffect(s.versions, p.methodCode, todayIso(now), p.flow)),
       settlement: s.config.settlement[p.methodCode] ?? null,
@@ -240,9 +241,174 @@ export function subMerchantView(db: MerchantDb, sub: MerchantEntity, now: number
     goLiveBlocker: blocker?.message ?? null,
     parentApplicationId: app?.id ?? null,
     inherited: { products },
+    description: sub.description ?? null,
+    jurisdiction: sub.jurisdiction ?? null,
+    methods: sub.methods ?? null,
+    documents: sub.documents ?? [],
+    submittedRole: sub.submittedRole ?? null,
+    reviewStartedAt: sub.reviewStartedAt ?? null,
+    decisionComment: sub.decisionComment ?? null,
+    resubmissions: sub.resubmissions ?? 0,
+    portalStatus: portalStatusOf(sub),
   };
+}
+
+export function portalStatusOf(sub: MerchantEntity): SubMerchantPortalStatus | null {
+  switch (sub.status) {
+    case 'pending_risk_review':
+      return sub.reviewStartedAt ? 'under_review' : 'submitted';
+    case 'approved':
+      return 'approved';
+    case 'rejected':
+      return 'rejected';
+    case 'live':
+      return 'live';
+    default:
+      return null;
+  }
 }
 
 export function subMerchantsOf(db: MerchantDb, gmid: string, now: number): SubMerchantView[] {
   return (db.entities ?? []).filter((e) => e.gmid === gmid && e.kind === 'sub').sort((a, b) => a.createdAt - b.createdAt).map((e) => subMerchantView(db, e, now));
+}
+
+// ------------------------------------------------------------ Merchant Portal (parent-created)
+
+const ISO2 = /^[A-Z]{2}$/;
+
+/** Operating countries for portal registrations: where the parent is live, with its pay-in methods. */
+export function portalSubMerchantOptions(db: MerchantDb, gmid: string): PortalSubMerchantOptions {
+  const merchant = db.merchants.find((m) => m.id === gmid);
+  const parent = parentEntityOf(db.entities ?? [], gmid);
+  const countries = db.applications
+    .filter((a) => a.merchantId === gmid && a.status === 'operational' && subMerchantRoutes(ONBOARDING_COUNTRIES[a.country]).parentInitiated)
+    .filter((a) => !parent || entityOfApplication(db.entities ?? [], a)?.id === parent.id)
+    .map((a) => {
+      const s = productState(db, a);
+      const on = new Set(s.config.products.filter((p) => p.enabled && p.flow === 'payin').map((p) => p.methodCode));
+      const cfg = ONBOARDING_COUNTRIES[a.country];
+      return { code: a.country, name: cfg.name, currency: cfg.currency, methods: s.methods.filter((m) => on.has(m.code)).map((m) => ({ code: m.code, name: m.name })) };
+    })
+    .filter((c) => c.methods.length);
+  const blocked = merchant?.lifecycleStatus === 'suspended'
+    ? 'Your account is under review, so you can’t register sub-merchants right now.'
+    : !countries.length
+      ? 'You can register sub-merchants once you’re live in a country. Until then you’re in sandbox.'
+      : null;
+  return { countries, blocked };
+}
+
+function portalFields(ctx: SubMerchantContext, gmid: string, body: any, selfId: string | null) {
+  const opts = portalSubMerchantOptions(ctx.db, gmid);
+  if (opts.blocked) fail(409, 'INVALID_TRANSITION', { message: opts.blocked });
+  const errors: { section: 'business' | 'documents'; field: string; message: string }[] = [];
+  const add = (field: string, message: string, section: 'business' | 'documents' = 'business') => errors.push({ section, field, message });
+  const structure = body?.structure === 'separate_entity' ? 'separate_entity' : body?.structure === 'trades_under_parent' ? 'trades_under_parent' : null;
+  if (!structure) add('structure', 'Choose how this sub-merchant is set up.');
+  const displayName = str(body?.displayName, 200).trim();
+  if (displayName.length < 2) add('displayName', 'Enter the business name.');
+  else if (displayName.length > 120) add('displayName', 'Use 120 characters or fewer.');
+  const email = str(body?.email, 200).trim();
+  if (!email) add('email', 'Enter the email address.');
+  else if (!isEmail(email)) add('email', 'Enter a valid email address, e.g. name@company.com');
+  const website = str(body?.website, 300).trim();
+  if (!website) add('website', 'Enter the website.');
+  else if (!isUrl(website)) add('website', 'Enter a full website address starting with https://');
+  const description = str(body?.description, 1000).trim();
+  if (description.length < 20) add('description', 'Describe what the business sells and to whom (at least 20 characters).');
+  else if (description.length > 500) add('description', 'Use 500 characters or fewer.');
+  const jurisdiction = str(body?.jurisdiction, 2).toUpperCase();
+  if (!ISO2.test(jurisdiction)) add('jurisdiction', 'Choose the country of jurisdiction.');
+  const country = str(body?.country, 2).toUpperCase();
+  const op = opts.countries.find((c) => c.code === country);
+  if (!op) add('country', 'Choose a country where you’re live.');
+  const methods = Array.isArray(body?.methods) ? [...new Set((body.methods as unknown[]).filter((m): m is string => typeof m === 'string'))] : [];
+  if (op) {
+    if (!methods.length) add('methods', 'Choose at least one payment method.');
+    else if (methods.some((m) => !op.methods.some((x) => x.code === m))) add('methods', 'Choose from your own payment methods in this country.');
+  }
+  let legalEntity: { legalName: string; registrationNumber: string } | null = null;
+  let documents: SubMerchantDocument[] = [];
+  if (structure === 'separate_entity') {
+    const legalName = str(body?.legalName, 200).trim();
+    const registrationNumber = str(body?.registrationNumber, 60).trim();
+    if (legalName.length < 2) add('legalName', 'Enter the registered legal name.');
+    if (registrationNumber.length < 3) add('registrationNumber', 'Enter the company registration number.');
+    legalEntity = { legalName, registrationNumber };
+    documents = (Array.isArray(body?.documents) ? body.documents : [])
+      .slice(0, 10)
+      .map((d: any) => ({ kind: d?.kind === 'incorporation' ? 'incorporation' : 'other', name: str(d?.name, 200).trim(), size: Number(d?.size) || 0 }))
+      .filter((d: SubMerchantDocument) => d.name);
+    if (!documents.some((d) => d.kind === 'incorporation')) add('documents', 'Attach the certificate of incorporation.', 'documents');
+    if (documents.some((d) => d.size > 10 * 1024 * 1024)) add('documents', 'Each file must be 10 MB or smaller.', 'documents');
+  }
+  if (errors.length) fail(422, 'VALIDATION_FAILED', { errors });
+  const parent = parentEntityOf(ctx.db.entities ?? [], gmid) ?? fail(409, 'INVALID_TRANSITION', { message: 'Your account isn’t ready for sub-merchants yet. Contact Mobi Customer Support.' });
+  const clash = (ctx.db.entities ?? []).find((e) => e.id !== selfId && e.parentEntityId === parent.id && e.country === country && e.displayName?.toLowerCase() === displayName.toLowerCase() && e.status !== 'rejected');
+  if (clash) fail(409, 'DUPLICATE_MERCHANT', { message: `You already have a sub-merchant called ${clash.displayName} in ${countryName(country)}.` });
+  return { parent, fields: { displayName, email, website, description, jurisdiction, country, methods, legalEntity, documents } };
+}
+
+/** The parent merchant registers a sub-merchant in the Merchant Portal; it goes straight to Risk. */
+export function createPortalSubMerchant(ctx: SubMerchantContext, gmid: string, body: any): SubMerchantView {
+  requireRole(ctx, ['merchant'], 'Only the merchant registers sub-merchants in the Merchant Portal.');
+  const merchant = ctx.db.merchants.find((m) => m.id === gmid) ?? fail(404, 'NOT_FOUND', { message: 'No such merchant.' });
+  const { parent, fields } = portalFields(ctx, gmid, body, null);
+  ctx.db.seq.entity ??= 1;
+  const sub: MerchantEntity = {
+    id: formatEntityId(ctx.db.seq.entity++),
+    gmid,
+    kind: 'sub',
+    parentEntityId: parent.id,
+    ...fields,
+    tradingLicenseUrl: null,
+    lifecycleStatus: 'active',
+    lifecycleReason: null,
+    createdAt: ctx.now,
+    createdBy: ctx.caller.name,
+    status: 'draft',
+    createdVia: 'parent',
+    goLiveChecks: SUB_MERCHANT_CHECKS.map((c) => ({ ...c, done: false, doneAt: null, doneBy: null })),
+    history: [],
+    submittedBy: null,
+    submittedAt: null,
+    decidedBy: null,
+    decidedRole: null,
+    decidedAt: null,
+    decisionComment: null,
+    resubmissions: 0,
+  };
+  const problems = entityProblems(sub, [...(ctx.db.entities ?? []), sub]);
+  if (problems.length) fail(422, 'VALIDATION_FAILED', { message: problems.join(' ') });
+  ctx.db.entities!.push(sub);
+  record(ctx, sub, 'Registered in the Merchant Portal');
+  submit(ctx, sub, merchant);
+  return subMerchantView(ctx.db, sub, ctx.now);
+}
+
+/** After a rejection the merchant fixes the details and sends it back to Risk. */
+export function resubmitPortalSubMerchant(ctx: SubMerchantContext, gmid: string, id: string, body: any): SubMerchantView {
+  requireRole(ctx, ['merchant'], 'Only the merchant resubmits in the Merchant Portal.');
+  const sub = findSub(ctx.db, id);
+  if (sub.gmid !== gmid) fail(404, 'NOT_FOUND', { message: 'No such sub-merchant.' });
+  if (sub.status !== 'rejected') fail(409, 'INVALID_TRANSITION', { message: 'Only a rejected sub-merchant can be resubmitted.' });
+  const { fields } = portalFields(ctx, gmid, body, sub.id);
+  Object.assign(sub, fields, { resubmissions: (sub.resubmissions ?? 0) + 1, decidedBy: null, decidedRole: null, decidedAt: null });
+  submit(ctx, sub, parentMerchant(ctx.db, sub));
+  return subMerchantView(ctx.db, sub, ctx.now);
+}
+
+/** Risk opened a waiting sub-merchant: the merchant now sees "Under review". */
+export function startSubMerchantReview(ctx: SubMerchantContext, id: string): SubMerchantView {
+  requireRole(ctx, ['risk'], 'Only Risk reviews sub-merchants.');
+  const sub = findSub(ctx.db, id);
+  if (sub.status === 'pending_risk_review' && !sub.reviewStartedAt) {
+    sub.reviewStartedAt = ctx.now;
+    record(ctx, sub, 'Risk review started');
+  }
+  return subMerchantView(ctx.db, sub, ctx.now);
+}
+
+export function portalSubMerchants(db: MerchantDb, gmid: string, now: number): SubMerchantView[] {
+  return subMerchantsOf(db, gmid, now).filter((s) => s.status !== 'draft');
 }

@@ -39,7 +39,7 @@ export class PendingChanges {
   protected readonly error = signal<{ id: string; message: string } | null>(null);
 
   // -------------------------------------------------- documents: current vs proposed
-  protected readonly canOpenDocs = computed(() => ['sales', 'risk', 'cs'].includes(this.roles.role()));
+  protected readonly canOpenDocs = computed(() => ['risk', 'cs'].includes(this.roles.role()));
   protected readonly openDoc = signal<{ doc: DocumentRecord; r: ChangeRequest; side: 'Current' | 'Proposed' } | null>(null);
   protected readonly fileType = fileTypeLabel;
   protected readonly fileSize = fileSizeLabel;

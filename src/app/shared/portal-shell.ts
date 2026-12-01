@@ -116,9 +116,9 @@ export class PortalShell {
   protected readonly searchOpen = signal(false);
   protected readonly merchants = signal<MerchantSummary[]>([]);
 
-  protected readonly roleOptions = [...Object.keys(STAFF_ROLE_LABEL), ...Object.keys(SECURITY_ROLE_LABEL), ...Object.keys(TECH_ROLE_LABEL)] as ActingRole[];
+  protected readonly roleOptions = [...Object.keys(STAFF_ROLE_LABEL).filter((r) => r !== 'sales'), ...Object.keys(SECURITY_ROLE_LABEL), ...Object.keys(TECH_ROLE_LABEL)] as ActingRole[];
   protected readonly roleLabel: Record<ActingRole, string> = { ...STAFF_ROLE_LABEL, ...SECURITY_ROLE_LABEL, ...TECH_ROLE_LABEL };
-  protected readonly shortRole: Record<ActingRole, string> = { sales: 'Sales / Ops', risk: 'Risk', cs: 'Customer Success', finops: 'FinOps', support: 'Mobi Support', security: 'Security Admin', techops: 'Tech Ops' };
+  protected readonly shortRole: Record<ActingRole, string> = { sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', support: 'Mobi Support', security: 'Security Admin', techops: 'Tech Ops' };
   protected readonly countries = Object.values(ONBOARDING_COUNTRIES);
   protected readonly currencies = [...new Set(Object.values(ONBOARDING_COUNTRIES).map((c) => c.currency))];
   protected readonly ranges = Object.entries(DATE_RANGE_LABEL) as [DateRange, string][];

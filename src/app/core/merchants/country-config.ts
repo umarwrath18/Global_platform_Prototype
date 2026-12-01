@@ -4,7 +4,7 @@ import { CountryOnboardingConfig, DocumentRule, FieldRule, SubMerchantRoutes, su
 // Country Configuration (MVP feature 5) contract and validation, shared by the portal and the
 // simulated backend. The server always re-runs the validation; the UI check is for convenience.
 
-/** What Sales / Operations can change. Name, code, currency and payment methods are read-only here. */
+/** What Customer Support can change. Name, code, currency and payment methods are read-only here. */
 export interface CountryConfigInput {
   onboardingEnabled: boolean;
   subMerchantCreation: SubMerchantRoutes;
@@ -149,7 +149,7 @@ export function describeConfigChanges(before: CountryOnboardingConfig, after: Co
   if ((before.onboardingEnabled !== false) !== after.onboardingEnabled) out.push(after.onboardingEnabled ? 'Onboarding resumed' : 'Onboarding paused');
   const routes = subMerchantRoutes(before);
   if (routes.opsInitiated !== after.subMerchantCreation.opsInitiated || routes.parentInitiated !== after.subMerchantCreation.parentInitiated) {
-    const on = [after.subMerchantCreation.opsInitiated && 'Sales / Operations', after.subMerchantCreation.parentInitiated && 'parent merchant'].filter(Boolean).join(' and ');
+    const on = [after.subMerchantCreation.opsInitiated && 'Customer Support', after.subMerchantCreation.parentInitiated && 'parent merchant'].filter(Boolean).join(' and ');
     out.push(`Sub-merchant creation routes: ${on || 'none'}`);
   }
   if (!same(before.businessTypes, after.businessTypes)) out.push('Business types updated');

@@ -88,9 +88,9 @@ describe('Product & Payment Config', () => {
 
     it('derives the mode and notice from the MID state and the acting team (§8.1)', async () => {
       expect(await view('APP-2026-0010', 'cs')).toMatchObject({ mode: 'onboarding', notice: 'Switch on the products this MID will offer, then set pricing for each one. During onboarding, pricing applies as soon as it is saved – no FinOps approval.', can: { editProducts: true, editPricing: true, decidePricing: false } });
-      expect((await view('APP-2026-0010', 'sales')).notice).toBe('CS sets pricing while reviewing this MID.');
+      expect((await view('APP-2026-0010', 'risk')).notice).toBe('Customer Support sets pricing while reviewing this MID.');
       expect(await view('APP-2026-0009', 'sales')).toMatchObject({ mode: 'change', notice: 'Onboarding is confirmed. Pricing changes create a new version that needs FinOps approval; the current pricing stays in effect until then.', can: { editPricing: true } });
-      expect(await view('APP-2026-0009', 'finops')).toMatchObject({ notice: 'Onboarding is confirmed. Ops changes pricing from Merchant List → Merchant Pricing, with FinOps approval.', can: { editPricing: false, decidePricing: true } });
+      expect(await view('APP-2026-0009', 'finops')).toMatchObject({ notice: 'Onboarding is confirmed. Customer Support changes pricing from Merchant Pricing, with FinOps approval.', can: { editPricing: false, decidePricing: true } });
       expect(await view('APP-2026-0012', 'cs')).toMatchObject({ mode: 'read_only', notice: 'Pricing is set by CS once the MID is submitted for CS review.' });
       await call('POST', '/api/merchants/GM-100101/lifecycle', { action: 'suspend', reason: 'Chargeback ratio above threshold' }, 'risk');
       expect(await view('APP-2026-0001', 'sales')).toMatchObject({ mode: 'read_only', notice: 'This MID is suspended. Pricing cannot change until it is reactivated.' });
@@ -98,11 +98,11 @@ describe('Product & Payment Config', () => {
     });
 
     it('enforces who may change what, server-side (MP-2, MP-3, §8.2, §8.3)', async () => {
-      expect((await price('APP-2026-0010', 'sales', percentageDraft('fpx', 1, today()))).body.message).toBe('Only CS can set pricing during onboarding.');
-      expect((await price('APP-2026-0009', 'cs', percentageDraft('qris', 0.8, addDays(today(), 1)))).body.message).toBe('Only Ops can change pricing after onboarding.');
+      expect((await price('APP-2026-0010', 'risk', percentageDraft('fpx', 1, today()))).body.message).toBe('Only Customer Support can set pricing during onboarding.');
+      expect((await price('APP-2026-0009', 'finops', percentageDraft('qris', 0.8, addDays(today(), 1)))).body.message).toBe('Only Customer Support can change pricing after onboarding.');
       expect((await price('APP-2026-0012', 'cs', percentageDraft('fpx', 1, today()))).body.message).toBe('Pricing can be set once the MID is under CS review, and changed after CS confirms it.');
-      expect((await save('APP-2026-0010', 'sales', { on: ['fpx'] })).body.message).toBe('Only CS can set products during onboarding.');
-      expect((await save('APP-2026-0009', 'cs', { settlement: { qris: 'T+2' } })).body.message).toBe('Only Ops can change settlement after onboarding.');
+      expect((await save('APP-2026-0010', 'risk', { on: ['fpx'] })).body.message).toBe('Only Customer Support can set products during onboarding.');
+      expect((await save('APP-2026-0009', 'finops', { settlement: { qris: 'T+2' } })).body.message).toBe('Only Customer Support can change settlement after onboarding.');
       expect((await save('APP-2026-0012', 'cs', { on: ['fpx'] })).body.message).toBe('Products can be set once the MID is under CS review.');
     });
   });
@@ -302,7 +302,7 @@ describe('Product & Payment Config', () => {
       const ok = await confirm();
       expect(ok.body.status).toBe('keys_generated');
       expect(ok.body.readiness.keySet).not.toBeNull();
-      expect(actions('APP-2026-0010')).toContain('Onboarding confirmed; production keys generated');
+      expect(actions('APP-2026-0010')).toContain('Onboarding confirmed; merchant integrates with sandbox keys');
       // Now in change mode: CS can no longer set pricing.
       expect((await view('APP-2026-0010', 'cs')).mode).toBe('change');
     });

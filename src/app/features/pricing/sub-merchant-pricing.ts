@@ -126,8 +126,8 @@ export class SubMerchantPricing {
   protected readonly tone = PRICING_STATUS_TONE;
   protected readonly flowLabel = FLOW_LABEL;
   private readonly roles = inject(StaffRoleService);
-  /** Ops (Sales / Operations) deactivate and reactivate payment methods. */
-  protected readonly ops = computed(() => this.roles.role() === 'sales');
+  /** Ops (Customer Support) deactivate and reactivate payment methods. */
+  protected readonly ops = computed(() => this.roles.role() === 'cs');
   protected readonly busy = signal<string | null>(null);
   protected readonly flash = signal<string | null>(null);
   protected readonly actionError = signal<string | null>(null);

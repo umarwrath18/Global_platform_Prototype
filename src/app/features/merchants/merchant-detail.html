@@ -25,7 +25,7 @@
         </p>
       </div>
       <div class="actions header-actions">
-        @if (roles.role() === 'sales' && d.merchant.lifecycleStatus !== 'suspended') {
+        @if (roles.role() === 'cs' && d.merchant.lifecycleStatus !== 'suspended') {
           <a class="btn primary" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }"><app-icon name="plus" [size]="16" />Add country</a>
           <button type="button" class="btn" (click)="addSubMerchant()"><app-icon name="plus" [size]="16" />Add sub-merchant</button>
         }
@@ -67,7 +67,7 @@
               <h2>Profile</h2>
               <p>Shared by every country this merchant operates in.</p>
             </div>
-            @if (roles.role() === 'sales' && !editing() && !profileForm()) {
+            @if (roles.role() === 'cs' && !editing() && !profileForm()) {
               <div class="actions">
                 @if (d.mccChangeNeedsRisk && !profileRequest()) {
                   <button type="button" class="btn sm" (click)="openProfileForm()">Request profile change</button>
@@ -137,7 +137,7 @@
                     @if (d.merchant.mcc; as m) {<span class="mono">{{ m.code }}</span> {{ m.description }}} @else {Not captured}
                     @if (requested('mcc')) {<span class="mcc-tag">Change requested</span>}
                     <span class="mcc-meta">@if (d.merchant.mcc; as m) {Set {{ date(m.setAt) }} by {{ m.setBy }}@if (m.viaRequest) { (approved {{ m.viaRequest }})} · shared by sub-merchants} @else {Shared by sub-merchants}@if (d.merchant.mcc?.catalogueKind === 'test_fixture' || mccService.isTestFixture()) { · test fixture}</span>
-                    @if (!d.mccChangeNeedsRisk && roles.role() === 'sales') {<span class="mcc-meta">Until Risk approves this merchant, set or change the MCC in its country application.</span>}
+                    @if (!d.mccChangeNeedsRisk && roles.role() === 'cs') {<span class="mcc-meta">Until Risk approves this merchant, set or change the MCC in its country application.</span>}
                   </dd>
                 </div>
                 <div><dt>Legal name@if (d.mccChangeNeedsRisk) {<span class="via-tag">Via request</span>}</dt><dd>{{ d.merchant.legalName }}@if (requested('legalName')) {<span class="mcc-tag">Change requested</span>}</dd></div>
@@ -258,12 +258,14 @@
               <div class="icon-tile"><app-icon name="globe" /></div>
               <h3>No countries yet</h3>
               <p>This merchant hasn't applied for a country yet.</p>
-              @if (roles.role() === 'sales') {
+              @if (roles.role() === 'cs') {
                 <a class="btn primary" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }">Start a country application</a>
               }
             </div>
           }
         </section>
+
+        <app-portal-access-panel [merchant]="d.merchant" [approved]="portalApproved()" [live]="portalLive()" (changed)="onChangeAction($event)" />
 
         <app-sub-merchants-panel id="sub-merchants" [merchant]="d.merchant" [applications]="d.applications" [subMerchants]="d.subMerchants" [effects]="d.effects.subMerchants" [suspensions]="d.suspensions" [openId]="sub()" (changed)="onChangeAction($event)" (suspendSub)="openSuspend({ scope: 'sub_merchant', subMerchantId: $event })" (openSuspension)="openSuspensionById($event)" />
       </div>
@@ -275,7 +277,7 @@
             @for (event of d.lifecycleEvents; track $index) {
               <li>
                 <span class="t-action">{{ event.detail ?? (event.action === 'suspended' ? 'Merchant suspended' : 'Merchant reactivated') }}</span>
-                <span class="t-meta">{{ dateTime(event.at) }} · {{ event.by }} · {{ event.role === 'risk' ? 'Risk' : event.role === 'sales' ? 'Sales / Operations' : 'Customer Success' }}</span>
+                <span class="t-meta">{{ dateTime(event.at) }} · {{ event.by }} · {{ event.role === 'risk' ? 'Risk' : event.role === 'sales' ? 'Sales / Operations' : 'Customer Support' }}</span>
                 <span class="t-comment">{{ event.reason }}</span>
               </li>
             } @empty {

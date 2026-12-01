@@ -47,8 +47,8 @@ export class MerchantPricing {
     );
   });
   protected readonly rows = computed(() => pageOf(this.filtered(), this.page(), this.pageSize()));
-  /** Ops (Sales / Operations) configure; FinOps and others view. */
-  protected readonly maker = computed(() => this.roles.role() === 'sales');
+  /** Ops (Customer Support) configure; FinOps and others view. */
+  protected readonly maker = computed(() => this.roles.role() === 'cs');
 
   constructor() {
     effect(() => {

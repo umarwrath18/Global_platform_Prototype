@@ -14,7 +14,7 @@ export const SUSPENSION_TYPE_LABEL: Record<SuspensionType, string> = {
 
 /** Fraud types: Risk only, need a second Risk review within 24 hours and a second Risk approval to reactivate. */
 export const isFraudType = (t: SuspensionType) => t === 'suspected_fraud' || t === 'confirmed_fraud';
-/** Types Sales / Operations may raise; Risk may raise any type. */
+/** Types Customer Support may raise; Risk may raise any type. */
 export const SALES_SUSPENSION_TYPES: SuspensionType[] = ['commercial', 'merchant_request'];
 /** Types that need a case reference. */
 export const needsCaseRef = (t: SuspensionType) => isFraudType(t) || t === 'compliance';

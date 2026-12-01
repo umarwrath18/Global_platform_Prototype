@@ -74,7 +74,7 @@
       <div class="alert danger" role="status">
         <app-icon name="alert-circle" />
         <div>
-          <strong>{{ m.legalName }} is suspended</strong>Go-live and new country applications are on hold until Risk reactivates the merchant. This application can still be edited, submitted, reviewed by Risk and prepared by Customer Success.
+          <strong>{{ m.legalName }} is suspended</strong>Go-live and new country applications are on hold until Risk reactivates the merchant. This application can still be edited, submitted, reviewed by Risk and prepared by Customer Support.
           <a [routerLink]="['/merchants', m.id]">View the merchant</a>
         </div>
       </div>
@@ -100,7 +100,7 @@
           <div>
             <strong>Risk rejected this application</strong>
             {{ rejectionReason() }}
-            @if (role() === 'sales' && !suspended()) {
+            @if (role() === 'cs' && !suspended()) {
               <div class="alert-actions">
                 <button type="button" class="btn sm" (click)="startNewApplication()" [disabled]="retrying()">
                   @if (retrying()) {<span class="spinner" aria-hidden="true"></span>}Start a new {{ cfg()!.name }} application
@@ -115,7 +115,7 @@
       @case ('risk_approved') {
         <div class="alert success" role="status">
           <app-icon name="check-circle" />
-          <div><strong>Approved by Risk</strong>Customer Success will now set up the account, issue production keys and take the merchant live.</div>
+          <div><strong>Approved by Risk</strong>The merchant has been invited to the Merchant Portal (sandbox). Customer Support will now set up the account and take the merchant live; production keys are issued at go-live.</div>
         </div>
       }
       @case ('operational') {
@@ -135,7 +135,7 @@
             <app-review-panel [application]="a" (decided)="onDecided($event)" />
           }
           @if (inReadiness()) {
-            <app-readiness-panel [application]="a" [canAct]="role() === 'cs'" [canEditIpn]="role() === 'cs' || role() === 'sales'" [suspended]="suspended()" [productGaps]="d.productGaps" (changed)="onReadiness($event)" />
+            <app-readiness-panel [application]="a" [canAct]="role() === 'cs'" [canEditIpn]="role() === 'cs'" [suspended]="suspended()" [productGaps]="d.productGaps" (changed)="onReadiness($event)" />
           }
           @if (showProducts()) {
             <section class="ppc-section" id="product-config" aria-label="Product & Payment Config">
@@ -150,7 +150,7 @@
             <section class="ppc-section" aria-label="Changes after Risk approval">
               <div class="ppc-title">
                 <h2>Changes after approval</h2>
-                @if (role() === 'sales' && !changeForm()) {<button type="button" class="btn sm" (click)="changeForm.set(true)">Request a change</button>}
+                @if (role() === 'cs' && !changeForm()) {<button type="button" class="btn sm" (click)="changeForm.set(true)">Request a change</button>}
               </div>
               @if (changeForm()) {
                 <app-side-sheet size="editor" label="Request a change" (dismiss)="crf.requestClose()">
@@ -164,8 +164,8 @@
               }
             </section>
           }
-          @if (['draft', 'returned'].includes(a.status) && role() !== 'sales') {
-            <p class="hint-line"><app-icon name="lock" [size]="14" />View only. Sales / Operations can edit draft and returned applications.</p>
+          @if (['draft', 'returned'].includes(a.status) && role() !== 'cs') {
+            <p class="hint-line"><app-icon name="lock" [size]="14" />View only. Customer Support can edit draft and returned applications.</p>
           }
           <section class="panel-card">
             <div class="panel-head">

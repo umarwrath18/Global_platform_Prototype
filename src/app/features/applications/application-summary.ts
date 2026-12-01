@@ -29,7 +29,7 @@ export class ApplicationSummaryView {
   /** The MCC as just changed in the form (it is saved to the merchant straight away). */
   readonly currentMcc = input<MccRef | null | undefined>(undefined);
   readonly edit = output<SectionKey>();
-  /** File names open the Document sheet (Sales / Operations, Risk and CS on a saved application). */
+  /** File names open the Document sheet (Customer Support and Risk on a saved application). */
   readonly openable = input(false);
   readonly openDoc = output<DocumentRecord>();
   protected readonly fileType = fileTypeLabel;

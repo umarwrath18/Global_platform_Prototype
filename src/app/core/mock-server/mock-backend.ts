@@ -6,6 +6,7 @@ import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/com
 import { Injectable, inject } from '@angular/core';
 import { from, mergeMap, Observable, timer } from 'rxjs';
 import { DemoInboxService } from '../../shared/demo-inbox.service';
+import { APP_PORTAL } from '../app-portal';
 import { AuthServer } from './auth-server';
 import { CountryConfigServer } from './country-config-server';
 import { MccCatalogueServer } from './mcc-catalogue-server';
@@ -22,6 +23,12 @@ import { isStrictValidation, setStrictValidation } from '../merchants/validation
 @Injectable({ providedIn: 'root' })
 export class MockBackend {
   private readonly inbox = inject(DemoInboxService);
+  private readonly appPortal = inject(APP_PORTAL);
+
+  /** Where the Merchant Portal is: this app when it is the portal, else /merchant on the same site (see scripts/vercel-build.mjs). */
+  private portalBase() {
+    return this.appPortal.portal === 'merchant' ? document.baseURI.replace(/\/$/, '') : `${location.origin}/merchant`;
+  }
 
   readonly server: AuthServer = new AuthServer({
     fixedTeams: true,
@@ -38,7 +45,7 @@ export class MockBackend {
     defaultCatalogue: { source: { kind: 'standard', name: MCC_STANDARD_NAME, version: MCC_STANDARD_VERSION, loadedAt: 0 }, entries: MCC_STANDARD_LIST },
   });
 
-  readonly merchants: MerchantServer = new MerchantServer({ storage: localStorage, auth: this.server, strictValidation: isStrictValidation, countryConfig: this.countryConfig, mcc: this.mcc, fixedTeams: true, extraApprovals: () => this.costApprovals() });
+  readonly merchants: MerchantServer = new MerchantServer({ storage: localStorage, auth: this.server, strictValidation: isStrictValidation, countryConfig: this.countryConfig, mcc: this.mcc, fixedTeams: true, extraApprovals: () => this.costApprovals(), portalLinkBase: () => this.portalBase(), sendMessage: (e) => this.inbox.deliver(e) });
 
   /** Transactions (sample records for live MIDs; see transaction-server.ts). Shared by both apps. */
   readonly hosts = new HostServer({ storage: localStorage, auth: this.server });
@@ -110,6 +117,8 @@ export const mockBackendInterceptor: HttpInterceptorFn = (req, next) => {
       ? () => backend.routing.handle(req.method, req.urlWithParams, req.body, token, req.headers.get('X-Demo-Role'))
       : HostServer.handles(req.url)
       ? () => backend.hosts.handle(req.method, req.urlWithParams, req.body, token, req.headers.get('X-Demo-Role'))
+      : MerchantServer.handlesSelf(req.url)
+      ? () => backend.merchants.handleSelf(req.method, req.urlWithParams, req.body, token)
       : MerchantPortalServer.handles(req.url)
       ? () => backend.merchantPortal.handle(req.method, req.urlWithParams, token)
       : TransactionServer.handles(req.url)

@@ -5,7 +5,7 @@ import { ApiErrorBody } from '../api/models';
 import { AuthService } from './auth.service';
 
 /** Endpoints that are used before a session exists; a 401/403 there is a form error, not a sign-out. */
-const PUBLIC_ENDPOINTS = ['/api/auth/login', '/api/auth/password/', '/api/auth/mfa/'];
+const PUBLIC_ENDPOINTS = ['/api/auth/login', '/api/auth/password/', '/api/auth/mfa/', '/api/auth/invite', '/api/key-share'];
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);

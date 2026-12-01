@@ -4,7 +4,7 @@
       <h1>Merchants</h1>
       <p class="sub">Every merchant and the countries they've applied for.</p>
     </div>
-    @if (roles.role() === 'sales') {
+    @if (roles.role() === 'cs') {
       <div class="actions">
         <a class="btn" routerLink="/merchants/expand"><app-icon name="globe" [size]="16" />Add country</a>
         <a class="btn primary" routerLink="/merchants/new"><app-icon name="plus" [size]="16" />New merchant</a>
@@ -83,7 +83,7 @@
               <th scope="col">Merchant status</th>
               <th scope="col">Created</th>
               <th scope="col">Last updated</th>
-              @if (roles.role() === 'sales') {<th scope="col"><span class="sr-only">Actions</span></th>}
+              @if (roles.role() === 'cs') {<th scope="col"><span class="sr-only">Actions</span></th>}
             </tr>
           </thead>
           <tbody>
@@ -120,7 +120,7 @@
                 <td><app-status [globalStatus]="m.globalStatus" [suspended]="m.lifecycleStatus === 'suspended'" /></td>
                 <td class="muted">{{ date(m.createdAt) }}</td>
                 <td class="muted" [title]="date(m.lastUpdatedAt)">{{ rel(m.lastUpdatedAt) }}</td>
-                @if (roles.role() === 'sales') {
+                @if (roles.role() === 'cs') {
                   <td class="row-actions">
                     @if (productsLink(m); as link) {
                       <a class="icon-action" [routerLink]="link" [attr.aria-label]="'Products and pricing for ' + m.legalName" title="Products & pricing"><app-icon name="card" [size]="16" /></a>

@@ -8,7 +8,7 @@ import { ProductsCard } from './products-card';
 
 /**
  * Product & Payment Config for one country application: step 1 products and settlement, step 2
- * pricing. Used in the onboarding stage (Customer Success) and after handoff (Sales / Operations,
+ * pricing. Used in the onboarding stage (Customer Support) and after handoff (Customer Support,
  * with FinOps approving pricing). The server decides who may change what.
  */
 @Component({

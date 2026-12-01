@@ -60,7 +60,7 @@ const FEE_TEAMS: TxnTeam[] = ['sales', 'cs', 'finops'];
 const DOCUMENT_TEAMS: TxnTeam[] = ['sales', 'cs'];
 const DEVICE_TEAMS: TxnTeam[] = ['risk', 'support'];
 const EXPORT_TEAMS: TxnTeam[] = ['sales', 'risk', 'cs', 'finops'];
-const TEAM_LABEL: Record<TxnTeam, string> = { sales: 'Sales / Ops', risk: 'Risk', cs: 'CS', finops: 'FinOps', support: 'Mobi Support' };
+const TEAM_LABEL: Record<TxnTeam, string> = { sales: 'Sales / Ops', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', support: 'Mobi Support' };
 
 export interface TxnCaller {
   userId: string;
@@ -196,9 +196,9 @@ export class TransactionServer {
 
   private who(caller: TxnCaller, roleHeader: string | null): Who {
     const fixed = this.opts.fixedTeams ?? true;
-    const own = caller.team ?? 'sales';
+    const own = caller.team === 'sales' || !caller.team ? 'cs' : caller.team;
     const switchable = !fixed || own === 'admin';
-    const raw = switchable ? roleHeader || 'sales' : own;
+    const raw = switchable ? (roleHeader === 'sales' ? 'cs' : roleHeader) || 'cs' : own;
     if (raw === 'security') fail(403, 'ROLE_NOT_PERMITTED', 'Security Admin has no access to transactions.');
     if (!VIEW_TEAMS.includes(raw as TxnTeam)) fail(403, 'ROLE_NOT_PERMITTED', 'Your team has no access to transactions.');
     return { caller, team: raw as TxnTeam, countries: new Set(caller.countries ?? ['MY', 'ID', 'VN']) };

@@ -134,8 +134,8 @@ export function checkSuspend(ctx: SuspensionContext, gmid: string, body: any): S
   const merchant = merchantOf(db, gmid);
   const type = body?.type as SuspensionType;
   if (!SUSPENSION_TYPES.includes(type)) fail(400, 'VALIDATION_FAILED', { message: 'Choose a suspension type.' });
-  if (role !== 'risk' && role !== 'sales') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Sales / Operations or Risk can suspend a merchant.' });
-  if (role === 'sales' && !SALES_SUSPENSION_TYPES.includes(type)) fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can suspend for fraud or compliance.' });
+  if (role !== 'risk' && role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support or Risk can suspend a merchant.' });
+  if (role === 'cs' && !SALES_SUSPENSION_TYPES.includes(type)) fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can suspend for fraud or compliance.' });
   const scope = body?.scope as SuspensionScope;
   if (!['merchant', 'country', 'sub_merchant'].includes(scope)) fail(400, 'VALIDATION_FAILED', { message: 'Choose a scope.' });
   let country: string | null = null;
@@ -199,7 +199,7 @@ export function suspend(ctx: SuspensionContext, gmid: string, input: SuspendInpu
   ctx.notify(
     'merchant_suspended',
     merchant,
-    ['risk', 'sales', 'cs', 'finops'],
+    ['risk', 'cs', 'finops'],
     `${s.scope === 'sub_merchant' ? 'Sub-merchant' : 'Merchant'} suspended: ${s.scope === 'sub_merchant' ? subName(db, s.subMerchantId) : merchant.legalName}`,
     `${SUSPENSION_TYPE_LABEL[s.type]} · ${scopeText}${s.caseRef ? ` · Case ${s.caseRef}` : ''}. ${chips.length ? `${chips.join(', ')}.` : 'New onboarding is on hold.'}${fraud ? ' A second Risk review is due within 24 hours.' : ''}`,
     ['support@mobi.xyz'],
@@ -352,7 +352,7 @@ function lift(ctx: SuspensionContext, s: Suspension) {
   syncLifecycle(ctx, s, 'reactivated');
   const merchant = merchantOf(db, s.gmid);
   const who = s.scope === 'sub_merchant' ? `Sub-merchant ${subName(db, s.subMerchantId)}` : s.scope === 'country' ? `${merchant.legalName} in ${countryName(s.country)}` : merchant.legalName;
-  ctx.notify('merchant_reactivated', merchant, ['risk', 'sales', 'cs', 'finops'], `Reactivated: ${who}`, `${s.reactivation?.outcome ?? 'Reactivated'}. Payments resume.${s.settlement.status === 'held' ? ' Settlement stays on hold until FinOps releases it.' : ''}`, ['support@mobi.xyz']);
+  ctx.notify('merchant_reactivated', merchant, ['risk', 'cs', 'finops'], `Reactivated: ${who}`, `${s.reactivation?.outcome ?? 'Reactivated'}. Payments resume.${s.settlement.status === 'held' ? ' Settlement stays on hold until FinOps releases it.' : ''}`, ['support@mobi.xyz']);
   if (s.settlement.status === 'held' && s.reactivation?.releaseSettlement) requestRelease(ctx, s);
 }
 

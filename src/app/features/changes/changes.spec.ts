@@ -49,8 +49,8 @@ describe('Pending changes', () => {
     expect(api.decideChange).toHaveBeenCalledWith('CR-0001', 'approve', '');
   });
 
-  it('gives Sales / Operations a withdraw action and CS no actions', async () => {
-    setup('sales');
+  it('gives Customer Support a withdraw action and FinOps no actions', async () => {
+    setup('cs');
     const f = TestBed.createComponent(PendingChanges);
     f.componentRef.setInput('changes', [request]);
     await settle(f);
@@ -58,7 +58,7 @@ describe('Pending changes', () => {
     expect(button(f.nativeElement, 'Approve and apply')).toBeUndefined();
 
     TestBed.resetTestingModule();
-    setup('cs');
+    setup('finops');
     const g = TestBed.createComponent(PendingChanges);
     g.componentRef.setInput('changes', [request]);
     await settle(g);

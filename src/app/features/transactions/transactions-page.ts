@@ -86,7 +86,7 @@ export class TransactionsPage {
   protected readonly flagLabel = TXN_FLAG_LABEL;
   protected readonly flags = Object.keys(TXN_FLAG_LABEL) as TxnFlag[];
   protected readonly amount = fmtAmount;
-  /** Fees come back only for teams allowed to see them (Sales / Ops, CS, FinOps). */
+  /** Fees come back only for teams allowed to see them (Customer Support, CS, FinOps). */
   protected readonly seesFees = computed(() => (this.data()?.items ?? []).some((t) => t.fee !== undefined));
 
   /** Due 25 Nov · Settled 24 Nov · On hold · — */

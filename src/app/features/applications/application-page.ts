@@ -31,14 +31,14 @@ import { HasUnsavedChanges } from './unsaved-changes.guard';
 
 /** Which team owns the next step for each status. */
 const NEXT_OWNER: Partial<Record<ApplicationStatus, { role: StaffRole; text: string }>> = {
-  draft: { role: 'sales', text: 'Sales / Operations finishes the application and submits it.' },
-  returned: { role: 'sales', text: 'Sales / Operations makes the requested changes and resubmits.' },
+  draft: { role: 'cs', text: 'Customer Support finishes the application and submits it.' },
+  returned: { role: 'cs', text: 'Customer Support makes the requested changes and resubmits.' },
   pending_risk_review: { role: 'risk', text: 'Risk reviews the application.' },
-  risk_approved: { role: 'cs', text: 'Customer Success starts setup.' },
-  cs_configuration: { role: 'cs', text: 'Customer Success completes setup and issues production keys.' },
-  keys_generated: { role: 'cs', text: 'Customer Success starts the integration.' },
-  integration: { role: 'cs', text: 'The merchant integrates while Customer Success tracks progress.' },
-  go_live_verification: { role: 'cs', text: 'Customer Success runs the go-live checks.' },
+  risk_approved: { role: 'cs', text: 'Customer Support starts setup.' },
+  cs_configuration: { role: 'cs', text: 'Customer Support completes Product & Payment Config.' },
+  keys_generated: { role: 'cs', text: 'Customer Support starts the integration.' },
+  integration: { role: 'cs', text: 'The merchant integrates while Customer Support tracks progress.' },
+  go_live_verification: { role: 'cs', text: 'Customer Support runs the go-live checks.' },
 };
 
 @Component({
@@ -79,15 +79,15 @@ export class ApplicationPage implements HasUnsavedChanges {
   protected readonly suspended = computed(() => this.detail()?.merchant.lifecycleStatus === 'suspended');
   /** The only onboarding step a suspension stops for an existing application. */
   protected readonly goLiveOnHold = computed(() => this.suspended() && this.app()?.status === 'go_live_verification');
-  protected readonly editable = computed(() => this.role() === 'sales' && ['draft', 'returned'].includes(this.app()?.status ?? ''));
+  protected readonly editable = computed(() => this.role() === 'cs' && ['draft', 'returned'].includes(this.app()?.status ?? ''));
   protected readonly reviewing = computed(() => this.role() === 'risk' && this.app()?.status === 'pending_risk_review');
   protected readonly inReadiness = computed(() => READINESS_STATUSES.includes(this.app()?.status as ApplicationStatus));
   protected readonly next = computed(() => NEXT_OWNER[this.app()?.status as ApplicationStatus] ?? null);
   protected readonly history = computed(() => [...(this.app()?.history ?? [])].reverse());
 
   // ------------------------------------------------------------- documents
-  /** Sales / Operations, Risk and CS open documents; the server checks this again and records each open. */
-  protected readonly canOpenDocs = computed(() => ['sales', 'risk', 'cs'].includes(this.role()));
+  /** Customer Support and Risk open documents; the server checks this again and records each open. */
+  protected readonly canOpenDocs = computed(() => ['risk', 'cs'].includes(this.role()));
   protected readonly openDoc = signal<DocumentRecord | null>(null);
 
   protected docLabel(type: string) {
@@ -131,10 +131,10 @@ export class ApplicationPage implements HasUnsavedChanges {
 
   protected onDecided(app: CountryApplication) {
     this.replace(app);
-    this.flash(app.status === 'risk_approved' ? 'Approved. Customer Success has been notified.' : app.status === 'returned' ? 'Returned to Sales / Operations' : 'Application rejected');
+    this.flash(app.status === 'risk_approved' ? 'Approved. Customer Support has been notified.' : app.status === 'returned' ? 'Returned to Customer Support' : 'Application rejected');
   }
 
-  /** Product & Payment Config is shown from setup onwards (CS during onboarding, then Sales / Operations and FinOps). */
+  /** Product & Payment Config is shown from setup onwards (CS during onboarding, then Customer Support and FinOps). */
   protected readonly showProducts = computed(() => !!this.app() && productPhase(this.app()!.status) !== 'proposal');
 
   /** Product changes can complete the onboarding gate and its automatic checklist items. */

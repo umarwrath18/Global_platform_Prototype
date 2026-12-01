@@ -34,7 +34,7 @@ describe('AuthServer', () => {
       expect(body.landingPath).toBe('/dashboard');
       expect(body.baseCurrency).toBe('USD');
       expect(body.countries.map((c: any) => `${c.code}:${c.status}`)).toEqual(['MY:active', 'ID:active', 'VN:active']);
-      expect(body.team).toBe('sales');
+      expect(body.team).toBe('cs');
     });
 
     it('never returns a session for a correct password alone', async () => {

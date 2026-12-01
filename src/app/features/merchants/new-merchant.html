@@ -17,10 +17,10 @@
     <li><span>3</span>Application</li>
   </ol>
 
-  @if (roles.role() !== 'sales') {
+  @if (roles.role() !== 'cs') {
     <div class="alert warning compact" role="status">
       <app-icon name="info" />
-      <div>Only Sales / Operations can create merchants. Switch your view to Sales / Operations to continue.</div>
+      <div>Only Customer Support can create merchants. Switch your view to Customer Support to continue.</div>
     </div>
   }
 
@@ -146,7 +146,7 @@
       </div>
       <div class="form-foot">
         <a class="btn" routerLink="/merchants">Cancel</a>
-        <button type="submit" class="btn primary" [disabled]="busy() || roles.role() !== 'sales'" [class.busy]="busy()">
+        <button type="submit" class="btn primary" [disabled]="busy() || roles.role() !== 'cs'" [class.busy]="busy()">
           @if (busy()) {
             <span class="spinner" aria-hidden="true"></span>Creating…
           } @else {

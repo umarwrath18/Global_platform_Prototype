@@ -61,7 +61,7 @@ export class Approvals {
   protected readonly canDecide = computed(() => !!this.view()?.canDecide);
   protected readonly mineLabel = computed(() => {
     const r = this.roles.role();
-    return r === 'risk' ? 'Waiting for Risk' : r === 'finops' ? 'Waiting for FinOps' : r === 'sales' ? 'My open requests' : 'Waiting';
+    return r === 'risk' ? 'Waiting for Risk' : r === 'finops' ? 'Waiting for FinOps' : r === 'cs' ? 'My open requests' : 'Waiting';
   });
   private readonly all = computed(() => this.view()?.all ?? [...(this.view()?.pending ?? []), ...(this.view()?.recent ?? [])]);
   private readonly filter = (i: ApprovalItem) => (!this.kind() || i.kind === this.kind()) && (!this.country() || i.country === this.country());

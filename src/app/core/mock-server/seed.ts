@@ -58,7 +58,7 @@ export type StaffTeam = 'sales' | 'risk' | 'cs' | 'finops' | 'support' | 'securi
 export const STAFF_TEAM_LABEL: Record<StaffTeam, string> = {
   sales: 'Sales / Operations',
   risk: 'Risk',
-  cs: 'Customer Success',
+  cs: 'Customer Support',
   finops: 'FinOps',
   techops: 'Tech Ops',
   support: 'Mobi Support',
@@ -110,7 +110,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
 ];
 
 export const SEED_USERS: SeedUser[] = [
-  { id: 'U-1', accountId: 'GA-1001', loginId: '123', name: 'Sarah Lim', email: 'sarah.lim@tanjungtrading.example', roleId: 'role-admin', status: 'active', team: 'sales' },
+  { id: 'U-1', accountId: 'GA-1001', loginId: '123', name: 'Sarah Lim', email: 'sarah.lim@tanjungtrading.example', roleId: 'role-admin', status: 'active', team: 'cs' },
   { id: 'U-2', accountId: 'GA-1001', loginId: 'TANJUNG-ADMIN', name: 'Aisyah Rahman', email: 'aisyah@tanjungtrading.example', roleId: 'role-admin', status: 'active', mfaEnrolled: true, team: 'finops' },
   { id: 'U-3', accountId: 'GA-1001', loginId: 'TANJUNG-VIEWER', name: 'Budi Santoso', email: 'budi@tanjungtrading.example', roleId: 'role-viewer', status: 'active', mfaEnrolled: true },
   { id: 'U-4', accountId: 'GA-1001', loginId: 'TANJUNG-RAVI', name: 'Ravi Kumar', email: 'ravi@tanjungtrading.example', roleId: 'role-viewer', status: 'disabled' },
@@ -136,15 +136,15 @@ export const DEMO_ACCOUNT_GUIDE: { loginId: string; scenario: string; portal?: '
   { loginId: 'TANJUNG-MERCHANT', scenario: 'Tanjung Global Trading · 3 live countries · MFA not set up yet', portal: 'merchant' },
   { loginId: 'NUSANTARA-MERCHANT', scenario: 'Nusantara Home Retail · Malaysia & Indonesia live · MFA on', portal: 'merchant' },
   { loginId: 'LUMI-MERCHANT', scenario: 'Lumi Home Living · no live countries yet · MFA on', portal: 'merchant' },
-  { loginId: '123', scenario: 'Sales / Operations · MFA not set up yet' },
+  { loginId: '123', scenario: 'Customer Support (Sarah Lim) · MFA not set up yet' },
   { loginId: 'MOBI-RISK', scenario: 'Risk · MFA on' },
-  { loginId: 'MOBI-CS', scenario: 'Customer Success · MFA on' },
+  { loginId: 'MOBI-CS', scenario: 'Customer Support (Mei Ling Wong): confirms go-live of others\' applications · MFA on' },
   { loginId: 'TANJUNG-ADMIN', scenario: 'FinOps · MFA on' },
   { loginId: 'MOBI-SUPPORT', scenario: 'Mobi Support · MFA on' },
   { loginId: 'MOBI-SECURITY', scenario: 'Security Admin (Tech) · MFA on' },
   { loginId: 'MOBI-TECHOPS', scenario: 'Tech Ops · Partners and Routing · MFA on' },
   { loginId: 'MOBI-ADMIN', scenario: 'Prototype admin · can switch teams with "View as" · MFA on' },
-  { loginId: 'TANJUNG-VIEWER', scenario: 'Viewer (Sales / Operations) · MFA on' },
+  { loginId: 'TANJUNG-VIEWER', scenario: 'Viewer (Customer Support) · MFA on' },
   { loginId: 'LUMI-ADMIN', scenario: 'Account with no active countries · MFA not set up yet' },
   { loginId: 'TANJUNG-RAVI', scenario: 'User access disabled' },
   { loginId: 'SERIMUTIARA-ADMIN', scenario: 'Account suspended' },

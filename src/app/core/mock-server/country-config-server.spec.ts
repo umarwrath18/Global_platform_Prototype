@@ -51,11 +51,11 @@ describe('CountryConfigServer', () => {
     expect((await get('/api/config/countries/SG')).status).toBe(404);
   });
 
-  it('only Sales / Operations can change configuration; other teams are view only', async () => {
-    for (const role of ['risk', 'cs', null] as const) {
+  it('only Customer Support can change configuration; other teams are view only', async () => {
+    for (const role of ['risk', null] as const) {
       expect((await get<CountryConfigDetail>('/api/config/countries/MY', config, role)).body.canEdit).toBe(false);
       const res = await put('MY', (i) => (i.onboardingEnabled = false), {}, role);
-      expect(res).toMatchObject({ status: 403, body: { code: 'PERMISSION_REQUIRED', message: 'Only Sales / Operations can change country configuration.' } });
+      expect(res).toMatchObject({ status: 403, body: { code: 'PERMISSION_REQUIRED', message: 'Only Customer Support can change country configuration.' } });
     }
     expect((await get<CountryConfigView>('/api/config/countries/MY')).body).toMatchObject({ onboardingEnabled: true, version: 1 });
     expect((await get<CountryConfigDetail>('/api/config/countries/MY')).body.canEdit).toBe(true);
@@ -129,7 +129,7 @@ describe('CountryConfigServer', () => {
     const detail = (await get<CountryConfigDetail>('/api/config/countries/ID')).body;
     expect(detail).toMatchObject({ version: 2, updatedBy: 'Sarah Lim', updatedAt: now });
     expect(detail.history).toEqual([
-      { at: now, country: 'ID', by: 'Sarah Lim', role: 'sales', reason: 'Approved by Risk policy update', version: 2, changes: ['Bank field added: Branch code', 'Director rules updated'] },
+      { at: now, country: 'ID', by: 'Sarah Lim', role: 'cs', reason: 'Approved by Risk policy update', version: 2, changes: ['Bank field added: Branch code', 'Director rules updated'] },
     ]);
     // A new bank field becomes part of the application data shape.
     const m = (await call<GlobalMerchant>('POST', '/api/merchants', { legalName: 'PT Teh Nusantara', registrationCountry: 'ID', registrationNumber: '9120001234999', primaryContact: { name: 'Nok', email: 'nok@teh.test', phone: '+62 21 000 0000' } })).body;

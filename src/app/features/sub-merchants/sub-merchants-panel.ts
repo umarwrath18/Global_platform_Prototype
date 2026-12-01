@@ -4,7 +4,7 @@ import { afterNextRender, ChangeDetectionStrategy, Component, computed, effect, 
 import { RouterLink } from '@angular/router';
 import { MerchantApi, toMerchantError } from '../../core/merchants/merchant-api.service';
 import { CountryApplication, FieldIssue, GlobalMerchant, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
-import { countryName, ONBOARDING_COUNTRIES, subMerchantRoutes } from '../../core/merchants/onboarding-config';
+import { countryName, ONBOARDING_COUNTRIES, subMerchantRoutes, worldCountries } from '../../core/merchants/onboarding-config';
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
 import { SUB_MERCHANT_STATUS_LABEL, SubMerchantStatus, SubMerchantView } from '../../core/merchants/sub-merchants';
 import { Icon } from '../../shared/icon';
@@ -51,6 +51,9 @@ export class SubMerchantsPanel {
   protected readonly statusLabel = SUB_MERCHANT_STATUS_LABEL;
   protected readonly tone = TONE;
   protected readonly countryName = countryName;
+  protected worldName(code: string) {
+    return worldCountries().find((c) => c.code === code)?.name ?? code;
+  }
   protected readonly dateTime = fmtDateTime;
   protected readonly teamLabel = STAFF_ROLE_LABEL as Record<string, string>;
 
@@ -62,7 +65,7 @@ export class SubMerchantsPanel {
   protected readonly busy = signal<string | null>(null);
   protected readonly error = signal<string | null>(null);
 
-  /** Countries where the parent has an application and Sales / Operations may create sub-merchants. */
+  /** Countries where the parent has an application and Customer Support may create sub-merchants. */
   protected readonly countries = computed(() =>
     [...new Set(this.applications().filter((a) => a.status !== 'rejected').map((a) => a.country))].filter((c) => subMerchantRoutes(ONBOARDING_COUNTRIES[c]).opsInitiated),
   );
@@ -70,12 +73,12 @@ export class SubMerchantsPanel {
   /** Why "Add sub-merchant" isn't available right now, phrased as what to do next. */
   protected readonly blockedReason = computed(() => {
     const m = this.merchant();
-    if (this.roles.role() !== 'sales') return 'Sales / Operations add sub-merchants. Switch "View as" to Sales / Ops to add one.';
+    if (this.roles.role() !== 'cs') return 'Customer Support adds sub-merchants here. Switch "View as" to Customer Support to add one.';
     if (m.lifecycleStatus === 'suspended') return `${m.legalName} is suspended, so it can't add sub-merchants. Risk must reactivate it first.`;
     if (this.countries().length) return null;
     const applied = [...new Set(this.applications().filter((a) => a.status !== 'rejected').map((a) => a.country))];
     if (!applied.length) return `Start a country application for ${m.legalName} first. Sub-merchants are added in countries where the parent has applied.`;
-    return `The country rules for ${applied.map(countryName).join(', ')} don't allow Sales / Operations to create sub-merchants.`;
+    return `The country rules for ${applied.map(countryName).join(', ')} don't allow Customer Support to create sub-merchants.`;
   });
 
   constructor() {
@@ -83,6 +86,7 @@ export class SubMerchantsPanel {
       const id = this.openId();
       if (id && this.subMerchants().some((s) => s.id === id)) {
         this.selected.set(id);
+        this.markReviewStarted(id);
         queueMicrotask(() => this.host.nativeElement.querySelector('.sm-detail')?.scrollIntoView?.({ block: 'nearest' }));
       }
     });
@@ -152,11 +156,12 @@ export class SubMerchantsPanel {
 
   protected toggle(id: string) {
     this.selected.set(this.selected() === id ? null : id);
+    this.markReviewStarted(id);
     this.comment.set('');
     this.error.set(null);
   }
 
-  protected async act(s: SubMerchantView, action: 'submit' | 'review' | 'checks' | 'go-live' | 'lifecycle', body: object, message: string) {
+  protected async act(s: SubMerchantView, action: 'submit' | 'review' | 'checks' | 'go-live' | 'lifecycle' | 'review-start', body: object, message: string) {
     this.busy.set(action);
     this.error.set(null);
     try {
@@ -168,6 +173,13 @@ export class SubMerchantsPanel {
     } finally {
       this.busy.set(null);
     }
+  }
+
+  /** Risk opening a waiting sub-merchant tells the merchant it's "Under review". */
+  private markReviewStarted(id: string | null) {
+    const s = this.subMerchants().find((x) => x.id === id);
+    if (!s || s.status !== 'pending_risk_review' || s.reviewStartedAt || this.roles.role() !== 'risk') return;
+    void this.api.subMerchantAction(s.id, 'review-start').then(() => this.changed.emit(''), () => undefined);
   }
 
   protected review(s: SubMerchantView, decision: 'approve' | 'reject') {

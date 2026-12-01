@@ -204,7 +204,7 @@ export interface ApprovalItem {
 }
 
 export interface ApprovalsView {
-  /** Waiting for the acting team (Risk, FinOps), the team's own open requests (Sales / Operations), or all (CS, read only). */
+  /** Waiting for the acting team (Risk, FinOps), the team's own open requests (Customer Support), or all (CS, read only). */
   pending: ApprovalItem[];
   /** Recent decisions relevant to the acting team. */
   recent: ApprovalItem[];

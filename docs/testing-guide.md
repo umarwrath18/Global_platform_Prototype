@@ -23,15 +23,15 @@ same way real staff will. To see another team's view, sign in with that team's l
 
 | Login            | Team                       | Use it to                                                               |
 | ---------------- | -------------------------- | ----------------------------------------------------------------------- |
-| `123`            | Sales / Operations         | Register merchants, submit applications, request changes and pricing changes |
+| `123`            | Customer Support (Sarah Lim) | Register merchants, submit applications, readiness, pricing changes, sub-merchants, portal access |
 | `MOBI-RISK`      | Risk                       | Approve, return or reject applications, change requests and sub-merchants |
-| `MOBI-CS`        | Customer Success           | Readiness: products, onboarding pricing, IPN, Confirm onboarding, Go live |
+| `MOBI-CS`        | Customer Support (Mei Ling Wong) | Second Customer Support person: confirms go-live of applications `123` prepared |
 | `TANJUNG-ADMIN`  | FinOps                     | Approve or reject pricing changes in **Approvals**                        |
 | `MOBI-SUPPORT`   | Mobi Support               | **User security**: open MFA reset requests for users who lost their device |
 | `MOBI-SECURITY`  | Security Admin (Tech)      | **User security**: verify and reset MFA, waive blocks, see Tech alerts  |
 | `MOBI-TECHOPS`   | Tech Ops                   | **Partners** and **Routing**: add and set up partners, set credentials and cost pricing (FinOps approves), switch partners and methods on / off, set routes and overrides |
 | `MOBI-ADMIN`     | Prototype admin            | Switch teams with **View as** to review any screen                      |
-| `TANJUNG-VIEWER` | Viewer (Sales / Operations) | Check read-only access                                                 |
+| `TANJUNG-VIEWER` | Viewer (Customer Support)  | Check read-only access                                                 |
 
 `123` has access to **Malaysia, Indonesia and Vietnam**. The sidebar shows the login's team as a
 fixed **Team** label; only `MOBI-ADMIN` gets the **View as** dropdown.
@@ -46,28 +46,36 @@ any merchant change they try.
 | -------------------- | ------------------------------------------------ |
 | `NUSANTARA-MERCHANT` | Nusantara Home Retail, live in Malaysia and Indonesia (best for testing) |
 | `TANJUNG-MERCHANT`   | Tanjung Global Trading (MFA setup on first sign-in) |
-| `LUMI-MERCHANT`      | Lumi Home Living, no live countries yet          |
+| `LUMI-MERCHANT`      | Lumi Home Living, no live countries yet (sandbox only) |
+
+New merchants don't get a demo login: their primary contact is **invited** when Risk approves the
+first country. The invitation appears in the **Email preview** with a **Set your password** link
+(opens the Merchant Portal at `/merchant/accept-invite`). The link works once and expires in 72
+hours. The authenticator is set up at the first sign-in. Mobi never creates or sends a password.
 
 Screens: **Dashboard**, **My Transactions** (PayIn | Payout, with Fee and Net amount, and details in a
-side sheet) and **Pricing & settings**. Pricing & settings is read
+side sheet), **Pricing & settings**, **Sub-merchants** and **API keys**. Until the first country is
+live, a **Sandbox mode** banner shows and only sandbox keys exist. Pricing & settings is read
 only: it shows the pricing in effect, any approved change that starts later, the settlement cycle,
 the IPN callback URL, limits and the MID for each live country. Transactions and balances are sample
 data.
 
 ## Walkthrough: from registration to a pricing change
 
-1. **Sales registers the merchant.** Sign in as `123`. Go to **Merchants**, create a merchant, then
+1. **Customer Support registers the merchant.** Sign in as `123`. Go to **Merchants**, create a merchant, then
    start a country application (Malaysia, Indonesia or Vietnam). Fill in the registration form and
    **Submit** it for Risk review.
 2. **Risk reviews it.** Sign in as `MOBI-RISK`. Open the application from **Approvals** or
-   **Applications** and approve it (or return it with a reason to test the round trip back to Sales).
-3. **CS completes readiness.** Sign in as `MOBI-CS`. Open the application. In the readiness panel:
+   **Applications** and approve it (or return it with a reason to test the round trip back to Customer Support). The first approval
+   invites the merchant's primary contact to the Merchant Portal (see the Email preview).
+3. **Customer Support completes readiness.** Still as `123`, open the application. In the readiness panel:
    - turn on products and set their pricing (onboarding pricing applies when saved, no approval);
    - set a settlement cycle for each PayIn product;
    - set the **IPN callback URL**;
-   - choose **Confirm onboarding** (this also issues the production keys);
-   - finish the go-live checks and choose **Go live**.
-4. **Sales requests a pricing change.** Sign in as `123`. Open **Merchant Pricing**, pick the
+   - choose **Confirm onboarding** (the merchant integrates with sandbox keys);
+   - finish the go-live checks. **Go live** must be confirmed by a different Customer Support
+     person: sign in as `MOBI-CS` and choose **Go live**. Production keys are issued for that country.
+4. **Customer Support requests a pricing change.** Sign in as `123`. Open **Merchant Pricing**, pick the
    merchant and submit a new rate with a start date. It goes to FinOps as *Pending approval*.
 5. **FinOps approves it.** Sign in as `TANJUNG-ADMIN`. Open **Approvals** (Waiting for FinOps), click the change
    and approve or reject it. You'll be asked for a current authenticator code. The person who
@@ -115,7 +123,7 @@ Shortcut: the seeded Nusantara Home Retail (Malaysia) is already live, so you ca
 - **IPN after go-live:** as `MOBI-CS` or `123`, open a live application and change the IPN callback
   URL in the Go-live panel. It saves directly, no Risk approval, and appears in the application
   history. As `MOBI-RISK` the field is read only.
-- **Open uploaded documents:** as `123` (Sales / Ops), open an approved application (e.g.
+- **Open uploaded documents:** as `123` (Customer Support), open an approved application (e.g.
   APP-2026-0009) → **Request a change** → **Documents**, replace a file with a real PDF, JPG or PNG
   and send it. Then, in another tab of the same window, sign in as `MOBI-RISK`: the change request
   shows the **Current** and **Proposed** files side by side; click either to open it. Seeded files
@@ -131,10 +139,31 @@ Shortcut: the seeded Nusantara Home Retail (Malaysia) is already live, so you ca
   `NUSAPANGAN-ADMIN` (account inactive), `TANJUNG-KEVIN` (service unavailable), `LUMI-ADMIN`
   (no active countries).
 
+## Portal access, API keys and sub-merchants
+
+- **Resend or move the login:** as `123`, open a merchant → **Merchant Portal access**. Resend an
+  expired invitation, or **Move login to a new contact** (needs a reason and an authenticator code;
+  the old login is disabled and signed out).
+- **Collect API keys:** in the Merchant Portal open **API keys** → **Collect keys**, enter a code
+  from the authenticator, copy the secret key and webhook signing secret (shown once). Afterwards
+  only the last 4 characters show. **Roll** (old keys stop now or after 24 hours) and **Revoke**
+  also need a fresh code and send an email alert.
+- **Share securely (fallback):** as `123`, on the merchant page under API keys choose **Share
+  securely** for keys not yet collected. The Email preview shows a one-time link and an **SMS
+  preview** shows the code. Open the link, enter the SMS code, and the keys are shown once. Staff
+  never see the keys.
+- **Sub-merchants from the portal:** as `TANJUNG-MERCHANT`, open **Sub-merchants** → **Register
+  sub-merchant**. Choose *Trades under you* or *Separate legal entity* (adds registration details and
+  a certificate of incorporation). Operating country is one of your live countries; payment methods
+  are your own. Then as `MOBI-RISK`, open Tanjung Global Trading → sub-merchant **Details** (the
+  merchant now sees *Under review*) and approve or reject with a reason. After a rejection the
+  merchant can **Fix and resubmit**. Customer Support can still add sub-merchants on the merchant page.
+
 ## What isn't real
 
-No emails are sent: OTP codes appear in an on-screen **Email preview**, and Tech alert emails are
+No emails or SMS are sent: OTP codes, invitations and secure links appear in an on-screen **Email preview**, and Tech alert emails are
 recorded as simulated. There is no transaction service: transactions are sample data generated
 from each live merchant's setup and pricing. Uploaded files are kept only in the browser they were
 uploaded from (IndexedDB); seeded documents have no file. The exchange rates used for pricing limits are fixed
-sample rates.
+sample rates. API keys are generated in the browser and don't work with any real API; only their last
+4 characters are stored. Sub-merchant documents record only the file name and size.

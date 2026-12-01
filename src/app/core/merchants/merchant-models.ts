@@ -12,10 +12,18 @@ import type { SubMerchantView } from './sub-merchants';
 /** Prototype-only: the internal team the signed-in user is acting as. */
 export type StaffRole = 'sales' | 'risk' | 'cs' | 'finops';
 
+/**
+ * Customer Support took over Sales / Operations (Dec 2026). 'sales' remains only in older records;
+ * Customer Support sees what was addressed to Sales / Operations.
+ */
+export function seesNotification(audience: readonly string[], role: string): boolean {
+  return audience.includes(role) || (role === 'cs' && audience.includes('sales'));
+}
+
 export const STAFF_ROLE_LABEL: Record<StaffRole, string> = {
   sales: 'Sales / Operations',
   risk: 'Risk',
-  cs: 'Customer Success',
+  cs: 'Customer Support',
   /** Prototype only: approves or rejects pricing changes after onboarding, nothing else. */
   finops: 'FinOps',
 };
@@ -97,7 +105,7 @@ export const APPLICATION_STATUS_LABEL: Record<ApplicationStatus, string> = {
   rejected: 'Rejected',
   risk_approved: 'Risk approved',
   cs_configuration: 'Product & Payment Config',
-  keys_generated: 'Production keys generated',
+  keys_generated: 'Ready to integrate',
   integration: 'Merchant integration',
   go_live_verification: 'Go-live verification',
   operational: 'Operational',
@@ -270,7 +278,7 @@ export interface Readiness {
   integration: ChecklistItem[];
   go_live: ChecklistItem[];
   /** Sample key-set reference only; no credentials exist. */
-  keySet: { reference: string; generatedAt: number; environment: 'production'; simulated: true } | null;
+  keySet: { reference: string; generatedAt: number; environment: 'production' | 'sandbox'; simulated: true } | null;
 }
 
 export interface HistoryEvent {
@@ -308,6 +316,8 @@ export interface CountryApplication {
   createdAt: number;
   updatedAt: number;
   createdBy: string;
+  /** Who last submitted it to Risk (they can't also confirm its go-live). */
+  preparedBy?: { userId: string | null; name: string };
   history: HistoryEvent[];
   demo: boolean;
 }
@@ -433,7 +443,8 @@ export type NotificationEvent =
   | 'merchant_reactivated'
   | 'reactivation_requested'
   | 'settlement_release_requested'
-  | 'settlement_released';
+  | 'settlement_released'
+  | 'portal_invited';
 
 export interface PortalNotification {
   id: string;
@@ -453,6 +464,13 @@ export interface PortalNotification {
 }
 
 export type MerchantApiErrorCode =
+  | 'SAME_PERSON'
+  | 'KEY_ALREADY_COLLECTED'
+  | 'SHARE_INVALID'
+  | 'SHARE_USED'
+  | 'SHARE_EXPIRED'
+  | 'SHARE_LOCKED'
+  | 'SHARE_CODE_INVALID'
   | 'VALIDATION_FAILED'
   | 'DEACTIVATION_SCHEDULED'
   | 'MFA_CODE_REQUIRED'

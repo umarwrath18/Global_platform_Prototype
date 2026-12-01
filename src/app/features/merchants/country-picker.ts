@@ -72,7 +72,7 @@ interface CountryOption {
       </div>
     }
     <div class="picker-foot">
-      <button type="button" class="btn primary" [disabled]="!selected() || busy() || roles.role() !== 'sales'" (click)="create()">
+      <button type="button" class="btn primary" [disabled]="!selected() || busy() || roles.role() !== 'cs'" (click)="create()">
         @if (busy()) {
           <span class="spinner" aria-hidden="true"></span>Creating…
         } @else {

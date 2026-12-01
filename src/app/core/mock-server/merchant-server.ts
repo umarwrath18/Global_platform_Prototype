@@ -34,13 +34,17 @@ import {
 import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } from '../merchants/onboarding-config';
 import { fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, secondarySummary, todayIso } from '../merchants/products';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
+import { APPLICATION_STATUS_LABEL, seesNotification } from '../merchants/merchant-models';
+import type { DemoEmail, MerchantAccess } from './auth-server';
 import { ApprovalItem, ChangeRequest, ChangeRequestRecord, describeChange, FieldChange, ProfileEvent } from '../merchants/change-requests';
 import { EMPTY_MCC_CATALOGUE, MccAuditEvent, MccCatalogue, MccCatalogueEntry, MccChangeRequest, mccCountryCheck, mccIssue, mccLabel, MccRef } from '../merchants/mcc';
 import { regionForCountry } from '../merchants/regions';
 import { randomToken } from './crypto';
+import { collect, ensureKeySets, findKeySet, findShare, KeySetRec, keySetView, listKeySets, openShare, revoke, roll, shareInfo, startShare } from './api-keys';
 import { entityOfApplication, GoLiveIntent, goLiveBlocker, isRuleError, issueMid, MerchantEntity, parentEntityOf, RegionalMid, toMidView } from './merchant-identity';
 import { MigrationFlag, migrationFlags, MigrationLogEntry, normaliseMerchantDb, SCHEMA_REVISION } from './merchant-migrations';
 import { addDemoSubMerchants, buildMerchantSeed, buildSeedAdditions, SEED_ADDITION_MERCHANT_IDS } from './merchant-seed';
+import { createPortalSubMerchant, portalSubMerchantOptions, portalSubMerchants, resubmitPortalSubMerchant, startSubMerchantReview } from './sub-merchants';
 import { createSubMerchant, goLiveSubMerchant, reviewSubMerchant, setSubMerchantCheck, SubMerchantContext, subMerchantsOf, subMerchantView, submitSubMerchant } from './sub-merchants';
 import { approvalsFor, ChangeContext, decideChange, merchantRiskApproved, profileEvent, requestCountryChange, requestProfileChange, toChangeView, withdrawChange } from './change-requests';
 import { cancelDeactivation, cancelPricing, checkDeactivation, checkDeactivationAction, checkDecision, deactivateMethod, reactivateMethod, decidePricing, DERIVED_CHECKLIST, mdrHistory, merchantPricingList, onboardingGaps, pricingApprovals, pricingAuditLog, subMerchantPricing, ProductContext, productState, productView, runPricingJob, saveProducts, setPricing, syncDerivedChecklist } from './product-pricing';
@@ -102,6 +106,8 @@ export interface MerchantDb {
   suspensions?: Suspension[];
   /** Demo merchants added to this data after its original seed (each is added at most once). */
   seedAdditions?: string[];
+  /** API key sets (sandbox and production); secrets are never stored, only their last 4 characters. */
+  apiKeys?: KeySetRec[];
 }
 
 export interface MerchantPortalProfile {
@@ -172,6 +178,11 @@ export interface AuthBridge {
   activateCountry(accountId: string | null, accountName: string, country: string, opts?: { merchantId?: string; reservedIds?: string[] }): Promise<string>;
   /** Re-authentication: checks a current code from the signed-in user's own authenticator. Throws when wrong. */
   verifyCode?(token: string | null, code: unknown): Promise<void>;
+  /** Merchant Portal invitations (see AuthServer.inviteMerchantOwner). */
+  inviteMerchantOwner?(o: { merchantId: string; merchantName: string; name: string; email: string; by: string; accountId: string | null; reservedIds?: string[]; linkBase: string }): Promise<MerchantAccess>;
+  resendMerchantInvite?(merchantId: string, merchantName: string, by: string, linkBase: string): Promise<MerchantAccess>;
+  transferMerchantOwner?(o: { merchantId: string; merchantName: string; name: string; email: string; by: string; linkBase: string }): Promise<MerchantAccess>;
+  merchantAccess?(merchantId: string): Promise<MerchantAccess>;
   /** Re-authentication that stays valid for 5 minutes in this session (403 MFA_CODE_REQUIRED without a code). */
   stepUp?(token: string | null, code: unknown): Promise<void>;
 }
@@ -192,11 +203,17 @@ export interface MerchantServerOptions {
    * may switch with "View as". The app turns this on; tests that switch teams with one login leave it off.
    */
   fixedTeams?: boolean;
+  /** Where invitation links point, e.g. https://app.example/merchant. */
+  portalLinkBase?: () => string;
+  /** Outgoing email and SMS (the prototype's on-screen preview). */
+  sendMessage?: (m: DemoEmail) => void;
+  /** A different person from the one who submitted the application must confirm go-live. Default: same as fixedTeams. */
+  goLiveFourEyes?: boolean;
   /** Approval items held by other services (partner cost pricing), shown in the same inbox. */
   extraApprovals?: () => ApprovalItem[];
 }
 
-const STAFF_ROLES: StaffRole[] = ['sales', 'risk', 'cs', 'finops'];
+const STAFF_ROLES: StaffRole[] = ['risk', 'cs', 'finops'];
 const EDITABLE: ApplicationStatus[] = ['draft', 'returned'];
 
 /** Team mailboxes that receive workflow emails. FinOps has none: its notifications are in-app only. */
@@ -249,10 +266,13 @@ export class MerchantServer {
     const auth = await this.opts.auth.authenticate(token);
     if (!auth.ok) return auth.response;
     const caller = auth.caller;
-    const requested = STAFF_ROLES.includes(roleHeader as StaffRole) ? (roleHeader as StaffRole) : 'sales';
+    // Customer Support took over Sales / Operations: an old 'sales' role acts as Customer Support.
+    const asked = roleHeader === 'sales' ? 'cs' : roleHeader;
+    const requested = STAFF_ROLES.includes(asked as StaffRole) ? (asked as StaffRole) : 'cs';
     // With fixed teams, a login works only as its own team; only the prototype admin may switch.
     // Mobi Support and Security Admin have no merchant permissions: they can read, never change.
-    const team = (auth.caller as Caller).team ?? 'sales';
+    const rawTeam = (auth.caller as Caller).team ?? 'cs';
+    const team = rawTeam === 'sales' ? 'cs' : rawTeam;
     if (this.opts.fixedTeams && (team === 'support' || team === 'security' || team === 'techops') && method.toUpperCase() !== 'GET') {
       return { status: 403, body: { code: 'ROLE_NOT_PERMITTED', message: 'Mobi Support and Security Admin have no merchant permissions.' } };
     }
@@ -282,6 +302,22 @@ export class MerchantServer {
           return ok(this.suspensionAction(caller, role, (ctx) => suspend(ctx, id, input)), 201);
         }
         if (id && sub === 'applications' && m === 'POST') return ok(this.createApplication(id, body, caller, role), 201);
+        if (id && sub === 'api-keys' && !subId && m === 'GET') return ok(this.withDb((db) => { this.findMerchant(db, id); return listKeySets(db, id, this.now()); }));
+        if (id && sub === 'api-keys' && subId && action === 'share' && m === 'POST') {
+          this.requireRole(role, 'cs');
+          this.withDb((db) => { const k = findKeySet(db, id, subId, this.now()); if (k.status !== 'ready') fail(409, 'KEY_ALREADY_COLLECTED', { message: 'These keys were already collected. The merchant can roll them in the portal if needed.' }); });
+          const denied = await this.stepUp(token, body?.code);
+          if (denied) return denied;
+          return ok(await this.shareKeys(id, subId, caller));
+        }
+        if (id && sub === 'portal-access' && !subId && m === 'GET') return ok(await this.portalAccess(id));
+        if (id && sub === 'portal-access' && subId === 'invite' && m === 'POST') return ok(await this.resendPortalInvite(id, caller, role));
+        if (id && sub === 'portal-access' && subId === 'transfer' && m === 'POST') {
+          const input = this.checkTransfer(id, body, role);
+          const denied = await this.stepUp(token, body?.code);
+          if (denied) return denied;
+          return ok(await this.transferPortalOwner(id, input, caller, role));
+        }
         if (id && sub === 'mcc' && !subId && m === 'PUT') return ok(this.setMcc(id, body, caller, role));
         if (id && sub === 'mcc-requests' && !subId && m === 'POST') return ok(this.requestMccChange(id, body, caller, role), 201);
         if (id && sub === 'mcc-requests' && subId && action === 'decision' && m === 'POST') return ok(this.decideMccChange(id, subId, body, caller, role));
@@ -291,7 +327,7 @@ export class MerchantServer {
         if (id && !sub && m === 'GET') return ok(this.applicationDetail(id));
         if (id && !sub && m === 'PUT') return ok(this.saveDraft(id, body, caller, role));
         if (id && sub === 'submit' && m === 'POST') return ok(this.submit(id, body, caller, role));
-        if (id && sub === 'review' && m === 'POST') return ok(this.review(id, body, caller, role));
+        if (id && sub === 'review' && m === 'POST') return ok(await this.review(id, body, caller, role));
         if (id && sub === 'readiness' && m === 'POST') return ok(await this.readiness(id, body, caller, role));
         if (id && sub === 'ipn' && m === 'PUT') return ok(this.setIpn(id, body, caller, role));
         if (id && sub === 'changes' && m === 'POST') return ok(this.changeAction(caller, role, (ctx) => requestCountryChange(ctx, id, body)), 201);
@@ -360,6 +396,7 @@ export class MerchantServer {
           review: (ctx) => reviewSubMerchant(ctx, id, body),
           checks: (ctx) => setSubMerchantCheck(ctx, id, body),
           'go-live': (ctx) => goLiveSubMerchant(ctx, id),
+          'review-start': (ctx) => startSubMerchantReview(ctx, id),
         };
         if (sub && actions[sub]) return ok(this.subMerchantAction(caller, role, actions[sub]));
         // The earlier one-step Suspend / Reactivate of a sub-merchant (now a commercial suspension).
@@ -475,7 +512,7 @@ export class MerchantServer {
     const reason = str(body?.reason, 500).trim();
     if (action !== 'suspend' && action !== 'reactivate') fail(400, 'VALIDATION_FAILED', { message: 'Choose a valid lifecycle action.' });
     if (reason.length < 5) fail(400, 'VALIDATION_FAILED', { message: 'Enter a reason with at least 5 characters.' });
-    if (action === 'suspend' && role !== 'sales' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Sales / Operations or Risk can suspend a sub-merchant.' });
+    if (action === 'suspend' && role !== 'cs' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support or Risk can suspend a sub-merchant.' });
     if (action === 'reactivate' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can reactivate a suspended sub-merchant.' });
     return this.suspensionAction(caller, role, (ctx) => {
       const subEntity = (ctx.db.entities ?? []).find((e) => e.id === id && e.kind === 'sub');
@@ -492,7 +529,7 @@ export class MerchantServer {
   }
 
   private createMerchant(body: any, caller: Caller, role: StaffRole): GlobalMerchant {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const input = this.readMerchantInput(body);
     const db = this.load();
 
@@ -535,7 +572,7 @@ export class MerchantServer {
     const reason = str(body?.reason, 500).trim();
     if (action !== 'suspend' && action !== 'reactivate') fail(400, 'VALIDATION_FAILED', { message: 'Choose a valid lifecycle action.' });
     if (reason.length < 5) fail(400, 'VALIDATION_FAILED', { message: 'Enter a reason with at least 5 characters.' });
-    if (action === 'suspend' && role !== 'sales' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Sales / Operations or Risk can suspend a merchant.' });
+    if (action === 'suspend' && role !== 'cs' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support or Risk can suspend a merchant.' });
     if (action === 'reactivate' && role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can reactivate a suspended merchant.' });
     return this.suspensionAction(caller, role, (ctx) => {
       const merchant = this.findMerchant(ctx.db, id);
@@ -556,12 +593,12 @@ export class MerchantServer {
   }
 
   /**
-   * Direct profile edits by Sales / Operations, always recorded. Contact details can change at any
+   * Direct profile edits by Customer Support, always recorded. Contact details can change at any
    * time. Once Risk has approved the merchant, the legal identity changes only through a change
    * request that Risk approves.
    */
   private updateMerchant(id: string, body: any, caller: Caller, role: StaffRole): GlobalMerchant {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const m = this.findMerchant(db, id);
     const input = this.readMerchantInput({ ...m, ...body });
@@ -586,7 +623,7 @@ export class MerchantServer {
   }
 
   /** Runs a sub-merchant action and saves it with its history and notifications in one write. */
-  private subMerchantAction<T>(caller: Caller, role: StaffRole, run: (ctx: SubMerchantContext) => T): T {
+  private subMerchantAction<T>(caller: Caller, role: StaffRole | 'merchant', run: (ctx: SubMerchantContext) => T): T {
     if (this.upgradePending) fail(503, 'MIGRATION_PENDING', { message: 'Merchant data could not be upgraded yet. Nothing has changed; try again shortly.' });
     const db = this.load();
     const result = run({
@@ -699,7 +736,7 @@ export class MerchantServer {
   }
 
   private createApplication(merchantId: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const merchant = this.findMerchant(db, merchantId);
     this.requireNotSuspended(merchant, 'start a new country application');
@@ -788,7 +825,7 @@ export class MerchantServer {
   }
 
   private saveDraft(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const app = this.findApplication(db, id);
     if (!EDITABLE.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'This application can no longer be edited.' });
@@ -803,7 +840,7 @@ export class MerchantServer {
   }
 
   private submit(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const app = this.findApplication(db, id);
     const merchant = this.findMerchant(db, app.merchantId);
@@ -828,10 +865,11 @@ export class MerchantServer {
     app.corrections = null;
     app.updatedAt = now;
     const note = [str(body?.comment, 1000).trim(), errors.length ? `Submitted with ${errors.length} incomplete item${errors.length === 1 ? '' : 's'}.` : ''].filter(Boolean).join(' ') || undefined;
+    app.preparedBy = { userId: caller.userId, name: caller.name };
     this.event(app, caller, role, resubmission ? 'Resubmitted after correction' : 'Submitted for Risk review', from, app.status, note);
     this.event(app, null, 'system', 'Verification checks completed', null, null);
     const cname = ONBOARDING_COUNTRIES[app.country].name;
-    this.notify(db, resubmission ? 'resubmitted' : 'submitted', app, merchant, ['risk', 'sales'], {
+    this.notify(db, resubmission ? 'resubmitted' : 'submitted', app, merchant, ['risk', 'cs'], {
       title: `${resubmission ? 'Resubmitted' : 'Submitted'}: ${merchant.legalName} · ${cname}`,
       body: `${app.id} is waiting for Risk review${resubmission ? ' after correction' : ''}.`,
       to: [TEAM_MAILBOX.risk],
@@ -840,7 +878,7 @@ export class MerchantServer {
     return app;
   }
 
-  private review(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
+  private async review(id: string, body: any, caller: Caller, role: StaffRole): Promise<CountryApplication> {
     this.requireRole(role, 'risk');
     const db = this.load();
     const app = this.findApplication(db, id);
@@ -873,7 +911,7 @@ export class MerchantServer {
     if (req.decision === 'approve') {
       app.status = 'risk_approved';
       this.event(app, caller, role, 'Approved by Risk', from, app.status, req.comment || undefined);
-      this.notify(db, 'approved', app, merchant, ['sales', 'cs'], {
+      this.notify(db, 'approved', app, merchant, ['cs'], {
         title: `Risk approved: ${merchant.legalName} · ${cname}`,
         body: `${app.id} is approved. CS can now start country configuration. The merchant is not operational yet.`,
         to: [TEAM_MAILBOX.sales, TEAM_MAILBOX.cs],
@@ -882,7 +920,7 @@ export class MerchantServer {
       app.status = 'returned';
       app.corrections = { reason: req.comment, sections: req.sections! };
       this.event(app, caller, role, 'Returned for correction', from, app.status, req.comment, req.sections);
-      this.notify(db, 'returned', app, merchant, ['sales'], {
+      this.notify(db, 'returned', app, merchant, ['cs'], {
         title: `Returned for correction: ${merchant.legalName} · ${cname}`,
         body: `Risk asked for corrections on ${app.id}: ${req.comment}`,
         to: [TEAM_MAILBOX.sales],
@@ -890,14 +928,226 @@ export class MerchantServer {
     } else {
       app.status = 'rejected';
       this.event(app, caller, role, 'Rejected by Risk', from, app.status, req.comment);
-      this.notify(db, 'rejected', app, merchant, ['sales'], {
+      this.notify(db, 'rejected', app, merchant, ['cs'], {
         title: `Rejected: ${merchant.legalName} · ${cname}`,
         body: `${app.id} was rejected. Reason: ${req.comment}`,
         to: [TEAM_MAILBOX.sales],
       });
     }
+    const firstApproval = req.decision === 'approve' && !db.applications.some((a) => a.merchantId === merchant.id && a.id !== app.id && a.history.some((h) => h.toStatus === 'risk_approved'));
+    this.save(db);
+    if (firstApproval) return this.inviteToPortal(app.id, merchant.id, caller);
+    return app;
+  }
+
+  // ---------------------------------------------------------- Merchant Portal access
+
+  /**
+   * Risk approved the merchant's first country: invite the primary contact to the Merchant Portal
+   * (sandbox only until a country goes live). The Global Account is created now; go-live adds the
+   * country to the same account.
+   */
+  private async inviteToPortal(appId: string, merchantId: string, caller: Caller): Promise<CountryApplication> {
+    let db = this.load();
+    const m = this.findMerchant(db, merchantId);
+    if (!this.opts.auth.inviteMerchantOwner) return this.findApplication(db, appId);
+    const reservedIds = db.merchants.map((x) => x.linkedAccountId).filter((x): x is string => !!x);
+    const access = await this.opts.auth.inviteMerchantOwner({
+      merchantId: m.id, merchantName: m.legalName, name: m.primaryContact.name, email: m.primaryContact.email, by: `${caller.name} (Risk approval)`,
+      accountId: m.linkedAccountId ?? null, reservedIds, linkBase: this.opts.portalLinkBase?.() ?? '/merchant',
+    });
+    db = this.load();
+    const merchant = this.findMerchant(db, merchantId);
+    const app = this.findApplication(db, appId);
+    merchant.linkedAccountId = access.accountId;
+    for (const k of ensureKeySets(db, merchant.id, this.now(), 'System (portal invitation)')) this.event(app, null, 'system', `${k.environment === 'sandbox' ? 'Sandbox' : 'Production'} API keys ${k.id} issued`, null, null);
+    if (access.state === 'invited') {
+      this.event(app, null, 'system', `Merchant Portal invitation sent to ${access.email} (sandbox access until go-live; link expires in 72 hours)`, null, null);
+      this.notify(db, 'portal_invited', app, merchant, ['cs'], {
+        title: `Portal invitation sent: ${merchant.legalName}`,
+        body: `${access.name} (${access.email}) was invited to the Merchant Portal as the owner login. The link expires in 72 hours; you can resend it from the merchant's page.`,
+        to: [TEAM_MAILBOX.cs],
+      });
+    }
     this.save(db);
     return app;
+  }
+
+  private async portalAccess(id: string): Promise<MerchantAccess | null> {
+    const db = this.load();
+    this.findMerchant(db, id);
+    return this.opts.auth.merchantAccess ? this.opts.auth.merchantAccess(id) : null;
+  }
+
+  /** Customer Support sends a new invitation link (or a first one for merchants approved earlier). */
+  private async resendPortalInvite(id: string, caller: Caller, role: StaffRole): Promise<MerchantAccess> {
+    this.requireRole(role, 'cs');
+    const db = this.load();
+    const m = this.findMerchant(db, id);
+    if (!this.opts.auth.merchantAccess || !this.opts.auth.inviteMerchantOwner || !this.opts.auth.resendMerchantInvite) fail(503, 'SERVICE_UNAVAILABLE', { message: 'Invitations are not available.' });
+    if (!this.riskApproved(db, m.id)) fail(409, 'INVALID_TRANSITION', { message: `${m.legalName} gets portal access when Risk approves its first country.` });
+    const current = await this.opts.auth.merchantAccess!(m.id);
+    const linkBase = this.opts.portalLinkBase?.() ?? '/merchant';
+    const by = `${caller.name} (Customer Support)`;
+    if (current.state === 'active') fail(409, 'INVALID_TRANSITION', { message: `${current.name} has already set up the portal login.` });
+    const access =
+      current.state === 'none'
+        ? await this.opts.auth.inviteMerchantOwner!({ merchantId: m.id, merchantName: m.legalName, name: m.primaryContact.name, email: m.primaryContact.email, by, accountId: m.linkedAccountId ?? null, reservedIds: [], linkBase })
+        : await this.opts.auth.resendMerchantInvite!(m.id, m.legalName, by, linkBase);
+    const after = this.load();
+    const merchant = this.findMerchant(after, id);
+    merchant.linkedAccountId = access.accountId;
+    const firstApp = after.applications.find((a) => a.merchantId === id && a.status !== 'rejected');
+    if (firstApp) this.event(firstApp, caller, role, `Merchant Portal invitation ${current.state === 'none' ? 'sent' : 'resent'} to ${access.email} (link expires in 72 hours)`, null, null);
+    this.save(after);
+    return access;
+  }
+
+  /** Reads (and saves any backfilled key sets) in one write. */
+  private withDb<T>(run: (db: MerchantDb) => T): T {
+    const db = this.load();
+    const out = run(db);
+    this.save(db);
+    return out;
+  }
+
+  /** Customer Support fallback: one-time link by email + code by SMS to the primary contact. CS never sees the keys. */
+  private async shareKeys(merchantId: string, keySetId: string, caller: Caller) {
+    const db = this.load();
+    const m = this.findMerchant(db, merchantId);
+    const k = findKeySet(db, merchantId, keySetId, this.now());
+    const { token, code } = await startShare(k, { by: `${caller.name} (Customer Support)`, now: this.now(), email: m.primaryContact.email, phone: m.primaryContact.phone });
+    this.save(db);
+    const base = this.opts.portalLinkBase?.() ?? '/merchant';
+    const what = `${k.environment === 'sandbox' ? 'sandbox' : 'production'} API keys${k.country ? ` for ${ONBOARDING_COUNTRIES[k.country]?.name ?? k.country}` : ''}`;
+    this.opts.sendMessage?.({
+      to: m.primaryContact.email,
+      subject: `Collect your Mobi ${what}`,
+      body: `Open the link and enter the code we sent by SMS to ${keySetView(k).share!.phone}. The keys are shown once. The link works once and expires in 72 hours. Mobi staff can’t see your keys.`,
+      link: `${base}/key-share?token=${token}`,
+      linkLabel: 'Collect keys',
+      expiresInMin: 60,
+    });
+    this.opts.sendMessage?.({ to: m.primaryContact.phone, subject: 'Mobi: code to collect your API keys', code, expiresInMin: 60, channel: 'sms' });
+    return keySetView(k);
+  }
+
+  // ------------------------------------------------- Merchant Portal self-service
+
+  static handlesSelf(path: string) {
+    return /^\/api\/(merchant-self|key-share)(\/|\?|$)/.test(path);
+  }
+
+  /** Merchant Portal: API keys, sub-merchants and onboarding status (merchant logins only). */
+  async handleSelf(method: string, path: string, body: any, token: string | null): Promise<ServerReply> {
+    const [rawPath, rawQuery] = path.split('?');
+    const seg = rawPath.split('/').filter(Boolean).slice(1);
+    const m = method.toUpperCase();
+    try {
+      this.ensureSeeded();
+      // Public: the secure share link (no sign-in; the SMS code is the second factor).
+      if (seg[0] === 'key-share') {
+        const q = new URLSearchParams(rawQuery ?? '');
+        const db = this.load();
+        if (m === 'GET' && !seg[1]) {
+          const k = await findShare(db, q.get('token'), this.now());
+          return ok(shareInfo(k, this.findMerchant(db, k.merchantId).legalName));
+        }
+        if (m === 'POST' && seg[1] === 'open') {
+          const k = await findShare(db, body?.token, this.now());
+          try {
+            const out = await openShare(k, body?.code, this.now());
+            return ok(out);
+          } finally {
+            this.save(db);
+          }
+        }
+        return fail(404, 'NOT_FOUND');
+      }
+      if (!this.opts.auth.authenticate) return fail(503, 'SERVICE_UNAVAILABLE');
+      const auth = await (this.opts.auth.authenticate as (t: string | null, p?: 'internal' | 'merchant') => ReturnType<AuthBridge['authenticate']>)(token, 'merchant');
+      if (!auth.ok) return auth.response;
+      const caller = auth.caller as Caller & { merchantId?: string | null };
+      const gmid = caller.merchantId ?? fail(403, 'ROLE_NOT_PERMITTED', { message: 'This login has no merchant.' });
+      const [res, id, act] = seg.slice(1);
+      const code = async () => {
+        if (body?.code === undefined || body?.code === null || body?.code === '') fail(403, 'MFA_CODE_REQUIRED', { message: 'Enter a code from your authenticator app.' });
+        if (!this.opts.auth.verifyCode) fail(503, 'SERVICE_UNAVAILABLE');
+        await this.opts.auth.verifyCode!(token, body.code);
+      };
+      if (res === 'overview' && m === 'GET') return ok(this.selfOverview(gmid));
+      if (res === 'api-keys' && !id && m === 'GET') return ok(this.withDb((db) => listKeySets(db, gmid, this.now())));
+      if (res === 'api-keys' && id && m === 'POST' && ['collect', 'roll', 'revoke'].includes(act)) {
+        this.withDb((db) => findKeySet(db, gmid, id, this.now()));
+        await code();
+        const db = this.load();
+        const k = findKeySet(db, gmid, id, this.now());
+        const by = caller.name;
+        let out: unknown;
+        if (act === 'collect') out = collect(k, by, this.now());
+        else if (act === 'roll') {
+          const r = roll(db, k, by, this.now(), body?.overlap === true);
+          out = r.secrets;
+        } else {
+          revoke(k, by, this.now());
+          out = keySetView(k);
+        }
+        this.save(db);
+        if (act !== 'collect') {
+          const merchant = this.findMerchant(db, gmid);
+          this.opts.sendMessage?.({ to: merchant.primaryContact.email, subject: act === 'roll' ? `Mobi API keys rolled (${k.id})` : `Mobi API keys revoked (${k.id})`, body: `${by} ${act === 'roll' ? 'rolled' : 'revoked'} ${k.environment} API keys ${k.id} in the Merchant Portal. If this wasn’t you, contact Mobi Customer Support now.` });
+        }
+        return ok(out);
+      }
+      if (res === 'sub-merchants' && !id && m === 'GET') {
+        const db = this.load();
+        return ok({ items: portalSubMerchants(db, gmid, this.now()), options: portalSubMerchantOptions(db, gmid) });
+      }
+      if (res === 'sub-merchants' && !id && m === 'POST') return ok(this.subMerchantAction(caller, 'merchant', (ctx) => createPortalSubMerchant(ctx, gmid, body)), 201);
+      if (res === 'sub-merchants' && id && act === 'resubmit' && m === 'POST') return ok(this.subMerchantAction(caller, 'merchant', (ctx) => resubmitPortalSubMerchant(ctx, gmid, id, body)));
+      return fail(404, 'NOT_FOUND');
+    } catch (e) {
+      if (e instanceof ApiError) return { status: e.status, body: e.body };
+      if (e && typeof (e as any).status === 'number' && (e as any).body) return { status: (e as any).status, body: (e as any).body };
+      throw e;
+    }
+  }
+
+  /** Where the merchant is: sandbox until the first country goes live. */
+  private selfOverview(gmid: string) {
+    const db = this.load();
+    const merchant = this.findMerchant(db, gmid);
+    const apps = db.applications.filter((a) => a.merchantId === gmid && a.status !== 'rejected');
+    return {
+      merchant: { id: merchant.id, name: merchant.legalName },
+      live: apps.some((a) => a.status === 'operational'),
+      countries: apps.map((a) => ({ code: a.country, name: ONBOARDING_COUNTRIES[a.country]?.name ?? a.country, status: a.status, label: APPLICATION_STATUS_LABEL[a.status], live: a.status === 'operational' })),
+    };
+  }
+
+  private checkTransfer(id: string, body: any, role: StaffRole) {
+    this.requireRole(role, 'cs');
+    const m = this.findMerchant(this.load(), id);
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+    const errors: FieldIssue[] = [];
+    if (name.length < 2) errors.push({ section: 'contact', field: 'name', message: 'Enter the new contact’s full name.' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push({ section: 'contact', field: 'email', message: 'Enter a valid email address.' });
+    if (reason.length < 10) errors.push({ section: 'contact', field: 'reason', message: 'Say why the login is moving (at least 10 characters).' });
+    if (errors.length) fail(422, 'VALIDATION_FAILED', { errors });
+    if (!this.opts.auth.transferMerchantOwner) fail(503, 'SERVICE_UNAVAILABLE', { message: 'Login transfer is not available.' });
+    return { name, email, reason, merchantName: m.legalName };
+  }
+
+  /** Customer Support moves the owner login to a new contact (authenticator code required). */
+  private async transferPortalOwner(id: string, input: { name: string; email: string; reason: string; merchantName: string }, caller: Caller, role: StaffRole): Promise<MerchantAccess> {
+    const access = await this.opts.auth.transferMerchantOwner!({ merchantId: id, merchantName: input.merchantName, name: input.name, email: input.email, by: `${caller.name} (Customer Support)`, linkBase: this.opts.portalLinkBase?.() ?? '/merchant' });
+    const db = this.load();
+    const app = db.applications.find((a) => a.merchantId === id && a.status !== 'rejected');
+    if (app) this.event(app, caller, role, `Merchant Portal login moved to ${input.name} (${input.email}); the previous login was disabled`, null, null, input.reason);
+    this.save(db);
+    return access;
   }
 
   private async readiness(id: string, body: ReadinessAction, caller: Caller, role: StaffRole): Promise<CountryApplication> {
@@ -945,7 +1195,7 @@ export class MerchantServer {
       case 'confirm_onboarding':
       case 'generate_keys': {
         // "Confirm onboarding" (§8.8): products, pricing and settlement must be complete, in guided
-        // mode too. It also issues the production keys.
+        // mode too. The merchant integrates with sandbox keys; production keys come at go-live.
         if (app.status === 'cs_configuration') {
           const gaps = onboardingGaps(db, app, now);
           if (gaps.length) {
@@ -957,11 +1207,11 @@ export class MerchantServer {
           syncDerivedChecklist(this.productContext(db, app, caller, role));
         }
         requireDone('configuration');
-        move('cs_configuration', 'keys_generated', 'Onboarding confirmed; production keys generated');
-        r.keySet = { reference: `KS-${randomToken(3).toUpperCase()}`, generatedAt: now, environment: 'production', simulated: true };
-        this.notify(db, 'configuration_ready', app, merchant, ['cs', 'sales'], {
+        move('cs_configuration', 'keys_generated', 'Onboarding confirmed; merchant integrates with sandbox keys');
+        r.keySet = { reference: `KS-${randomToken(3).toUpperCase()}`, generatedAt: now, environment: 'sandbox', simulated: true };
+        this.notify(db, 'configuration_ready', app, merchant, ['cs'], {
           title: `Configuration ready: ${merchant.legalName} · ${cname}`,
-          body: `Product & Payment Config is complete and production keys are generated for ${app.id}. Merchant integration can start.`,
+          body: `Product & Payment Config is complete for ${app.id}. The merchant can integrate with sandbox keys from the Merchant Portal; production keys are issued at go-live.`,
           to: [merchant.primaryContact.email, TEAM_MAILBOX.cs],
         });
         break;
@@ -988,11 +1238,11 @@ export class MerchantServer {
   private static readonly IPN_STATUSES: ApplicationStatus[] = ['cs_configuration', 'keys_generated', 'integration', 'go_live_verification', 'operational'];
 
   /**
-   * The IPN callback URL is a technical setting: CS or Sales / Operations change it directly,
+   * The IPN callback URL is a technical setting: Customer Support changes it directly,
    * during readiness and after go-live, and every change is recorded. No Risk approval.
    */
   private setIpn(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
-    if (role !== 'cs' && role !== 'sales') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Success or Sales / Operations can change the IPN callback URL.' });
+    if (role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support can change the IPN callback URL.' });
     const db = this.load();
     const app = this.findApplication(db, id);
     this.applyIpn(app, body?.url, caller, role);
@@ -1026,6 +1276,7 @@ export class MerchantServer {
     if (app.status !== 'go_live_verification') fail(409, 'INVALID_TRANSITION', { message: 'Go-live can only be confirmed after verification.' });
     const merchant = this.findMerchant(db, app.merchantId);
     this.requireNotSuspended(merchant, 'go live');
+    this.requireSecondPerson(app, caller);
     if (this.upgradePending || (db.schemaRevision ?? 0) < SCHEMA_REVISION) {
       fail(503, 'MIGRATION_PENDING', { message: 'Merchant data could not be upgraded yet, so go-live is paused. Nothing has changed; try again shortly.' });
     }
@@ -1071,7 +1322,10 @@ export class MerchantServer {
     this.event(app, caller, role, 'Go-live verified; country is operational', 'go_live_verification', 'operational');
     this.event(app, null, 'system', `${cname} activated on Global Account ${accountId}${created ? ' (account created)' : ''}`, null, null);
     this.event(app, null, 'system', `Live MID ${mid.mid} issued for ${cname}`, null, null);
-    this.notify(db, 'go_live', app, m, ['sales', 'cs', 'risk'], {
+    for (const k of ensureKeySets(db, m.id, now, 'System (go-live)')) {
+      if (k.environment === 'production') this.event(app, null, 'system', `Production API keys ${k.id} issued for ${cname}; the merchant collects them in the Merchant Portal`, null, null);
+    }
+    this.notify(db, 'go_live', app, m, ['cs', 'risk'], {
       title: `Live: ${m.legalName} · ${cname}`,
       body: `${app.id} passed go-live verification. ${cname} is now operational for ${m.id} with live MID ${mid.mid}.`,
       to: [m.primaryContact.email, TEAM_MAILBOX.sales, TEAM_MAILBOX.cs],
@@ -1101,7 +1355,7 @@ export class MerchantServer {
    * a change needs a change request that Risk approves. Every change is recorded.
    */
   private setMcc(id: string, body: any, caller: Caller, role: StaffRole): GlobalMerchant {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const m = this.findMerchant(db, id);
     if (this.riskApproved(db, m.id)) {
@@ -1123,7 +1377,7 @@ export class MerchantServer {
 
   /** Asks Risk to change an approved merchant's MCC. The MCC stays as it is until Risk approves. */
   private requestMccChange(id: string, body: any, caller: Caller, role: StaffRole): MccChangeRequest {
-    this.requireRole(role, 'sales');
+    this.requireRole(role, 'cs');
     const db = this.load();
     const m = this.findMerchant(db, id);
     if (!this.riskApproved(db, m.id)) {
@@ -1182,7 +1436,7 @@ export class MerchantServer {
     }
     Object.assign(request, { status: decision === 'approve' ? 'approved' : 'rejected', decidedBy: caller.name, decidedRole: role, decidedAt: now, decisionComment: comment || null });
     this.mccEvent(db, this.requestEvent(request, decision === 'approve' ? 'change_approved' : 'change_rejected', now));
-    this.notifyMerchant(db, 'mcc_change_decided', m, ['sales'], {
+    this.notifyMerchant(db, 'mcc_change_decided', m, ['cs'], {
       title: `MCC change ${decision === 'approve' ? 'approved' : 'rejected'}: ${m.legalName}`,
       body: decision === 'approve'
         ? `Risk approved the MCC change to ${mccText(request.proposed)}.${comment ? ` ${comment}` : ''}`
@@ -1245,7 +1499,7 @@ export class MerchantServer {
     const ids: string[] | null = Array.isArray(body?.ids) ? body.ids : null;
     let updated = 0;
     for (const n of db.notifications) {
-      if ((!ids || ids.includes(n.id)) && n.audience.includes(role) && !n.readBy.includes(role)) {
+      if ((!ids || ids.includes(n.id)) && seesNotification(n.audience, role) && !n.readBy.includes(role)) {
         n.readBy.push(role);
         updated++;
       }
@@ -1353,8 +1607,21 @@ export class MerchantServer {
 
   // ---------------------------------------------------------------- helpers
 
+  /**
+   * Four eyes on go-live: the Customer Support person who prepared and submitted the application
+   * can't also confirm its go-live. (On in the app; tests that use one login turn it on explicitly.)
+   */
+  private requireSecondPerson(app: CountryApplication, caller: Caller) {
+    if (!(this.opts.goLiveFourEyes ?? this.opts.fixedTeams)) return;
+    const submitted = [...app.history].reverse().find((h) => h.action === 'Submitted for Risk review' || h.action === 'Resubmitted after correction');
+    const preparer = app.preparedBy ?? (submitted ? { userId: null, name: submitted.by } : null);
+    if (preparer && (preparer.userId === caller.userId || (!preparer.userId && preparer.name === caller.name))) {
+      fail(403, 'SAME_PERSON', { message: `${preparer.name} prepared and submitted this application, so a different Customer Support colleague must confirm go-live.` });
+    }
+  }
+
   private requireRole(role: StaffRole, needed: StaffRole) {
-    if (role !== needed) fail(403, 'ROLE_NOT_PERMITTED', { message: `Only ${needed === 'sales' ? 'Sales / Operations' : needed === 'risk' ? 'Risk' : 'Customer Success'} can do this.` });
+    if (role !== needed) fail(403, 'ROLE_NOT_PERMITTED', { message: `Only ${needed === 'risk' ? 'Risk' : needed === 'finops' ? 'FinOps' : 'Customer Support'} can do this.` });
   }
 
   /**

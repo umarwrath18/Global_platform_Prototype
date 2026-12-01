@@ -4,7 +4,7 @@ import type { MerchantDb } from './merchant-server';
 import { fail } from './server-errors';
 
 /** Teams that may open and download an application's documents. */
-export const DOCUMENT_VIEWER_ROLES: readonly StaffRole[] = ['sales', 'risk', 'cs'];
+export const DOCUMENT_VIEWER_ROLES: readonly StaffRole[] = ['risk', 'cs'];
 
 /** Opening the same file again straight after, within this window, updates the entry instead of adding one. */
 const VIEW_DEDUPE_MS = 10 * 60_000;
@@ -29,7 +29,7 @@ export function stampUploads(known: DocumentRecord[], next: DocumentRecord[], by
  * one proposed in a change request for that application. Sales / Operations, Risk and CS only.
  */
 export function recordDocumentAccess(db: MerchantDb, applicationId: string, docId: string, body: any, who: { name: string; role: StaffRole }, now: number): HistoryEvent[] {
-  if (!DOCUMENT_VIEWER_ROLES.includes(who.role)) fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Sales / Operations, Risk and CS can open application documents.' });
+  if (!DOCUMENT_VIEWER_ROLES.includes(who.role)) fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support and Risk can open application documents.' });
   const action: DocumentAccess = body?.action === 'download' ? 'download' : body?.action === 'view' ? 'view' : fail(400, 'VALIDATION_FAILED', { message: 'Choose view or download.' });
   const app = db.applications.find((a) => a.id === applicationId) ?? fail(404, 'NOT_FOUND', { message: `No application ${applicationId}.` });
   const proposed = (db.changeRequests ?? []).filter((r) => r.applicationId === app.id && r.section === 'documents').flatMap((r) => [...((r.proposed as DocumentRecord[]) ?? []), ...(r.previousDocuments ?? [])]);

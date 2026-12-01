@@ -8,8 +8,9 @@ import { productPhase } from '../../core/merchants/products';
 import { ChangeRequest, FieldChange, PROFILE_ACTION_LABEL, ProfileEvent } from '../../core/merchants/change-requests';
 import { FieldIssue } from '../../core/merchants/merchant-models';
 import { PendingChanges } from '../changes/pending-changes';
+import { PortalAccessPanel } from './portal-access-panel';
 import { SubMerchantsPanel } from '../sub-merchants/sub-merchants-panel';
-import { HistoryEvent, MerchantDetail, READINESS_STATUSES, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
+import { HistoryEvent, MerchantDetail, READINESS_STATUSES, REVIEW_STATUSES, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
 import { REGISTRATION_COUNTRIES, countryName } from '../../core/merchants/onboarding-config';
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
 import { isStrictValidation } from '../../core/merchants/validation-mode';
@@ -42,7 +43,7 @@ const STAGES = ['draft', 'pending_risk_review', ...READINESS_STATUSES];
 @Component({
   selector: 'app-merchant-detail',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Icon, StatusBadge, PendingChanges, SubMerchantsPanel, SideSheet, SuspendSheet, SuspensionSheet],
+  imports: [RouterLink, Icon, StatusBadge, PendingChanges, SubMerchantsPanel, PortalAccessPanel, SideSheet, SuspendSheet, SuspensionSheet],
   templateUrl: './merchant-detail.html',
   styleUrl: './merchant-detail.scss',
 })
@@ -86,7 +87,7 @@ export class MerchantDetailPage {
   protected readonly teamLabel = (role: string | null) => (role ? (STAFF_ROLE_LABEL as Record<string, string>)[role] ?? role : '');
 
   // Profile change request (after Risk approval): legal name, registration country, registration
-  // number and MCC in one request. Sales / Operations request; Risk decides in the Profile card.
+  // number and MCC in one request. Customer Support request; Risk decides in the Profile card.
   protected readonly profileForm = signal(false);
   protected readonly pcDraft = signal<ProfileRequestDraft>({ legalName: '', registrationCountry: '', registrationNumber: '', mccCode: '' });
   protected readonly pcReason = signal('');
@@ -117,7 +118,10 @@ export class MerchantDetailPage {
 
   // ------------------------------------------------------------- suspension
   protected readonly viaLabel = VIA_LABEL;
-  protected readonly canSuspend = computed(() => (this.roles.role() === 'sales' || this.roles.role() === 'risk') && this.detail()?.merchant.globalStatus === 'active');
+  /** Risk has approved a country (the portal invitation's trigger) / a country is live. */
+  protected readonly portalApproved = computed(() => (this.detail()?.applications ?? []).some((a) => !REVIEW_STATUSES.includes(a.status)));
+  protected readonly portalLive = computed(() => (this.detail()?.applications ?? []).some((a) => a.status === 'operational'));
+  protected readonly canSuspend = computed(() => (this.roles.role() === 'cs' || this.roles.role() === 'risk') && this.detail()?.merchant.globalStatus === 'active');
   /** Open = the Suspend sheet (preset scope, or {} for the whole merchant). */
   protected readonly suspendPreset = signal<{ scope?: SuspensionScope; subMerchantId?: string | null } | null>(null);
   protected readonly openSus = signal<{ s: SuspensionView; mode: SuspensionMode } | null>(null);
@@ -399,7 +403,7 @@ export class MerchantDetailPage {
 
   protected async onChangeAction(message: string) {
     await this.load();
-    this.flash(message);
+    if (message) this.flash(message);
   }
 
   protected addSubMerchant() {

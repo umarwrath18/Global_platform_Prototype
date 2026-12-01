@@ -79,7 +79,7 @@ describe('Sub-merchants', () => {
     });
 
     it('validates the business name, email, website, trading license link and country, and only Sales / Operations can create', async () => {
-      for (const role of ['risk', 'cs', 'finops'] as StaffRole[]) expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet' }, role)).status).toBe(403);
+      for (const role of ['risk', 'finops'] as StaffRole[]) expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet' }, role)).status).toBe(403);
       expect((await create('GM-100108', { country: 'MY', displayName: 'Outlet' })).body.message).toMatch(/has no application in Malaysia/);
       expect((await create('GM-100102', { country: 'VN', displayName: 'Outlet' })).body.message).toMatch(/has no application in Vietnam/); // only rejected there
       expect((await create('GM-100101', { country: 'MY', displayName: 'X' })).body.errors).toEqual([expect.objectContaining({ field: 'displayName' })]);
@@ -97,15 +97,17 @@ describe('Sub-merchants', () => {
     it('follows the creation routes in Country configuration, with each change audited', async () => {
       const put = (routes: object, version: number) =>
         config.handle('PUT', '/api/config/countries/MY', { ...toConfigInput(ONBOARDING_COUNTRIES['MY']), subMerchantCreation: routes, version, reason: 'Sub-merchant policy update' }, token, 'sales');
-      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.code).toBe('SUB_MERCHANT_ROUTE_NOT_ALLOWED');
+      // Parent-created is allowed by default, but only from the Merchant Portal.
+      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.message).toMatch(/Merchant Portal/);
 
       expect((await put({ opsInitiated: false, parentInitiated: true }, 1)).status).toBe(200);
       expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet' })).body.code).toBe('SUB_MERCHANT_ROUTE_NOT_ALLOWED');
-      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.message).toMatch(/merchant-facing portal/);
+      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.message).toMatch(/Merchant Portal/);
       const history = ((await config.handle('GET', '/api/config/countries/MY', null, token, 'sales')).body as any).history;
       expect(history[0]).toMatchObject({ reason: 'Sub-merchant policy update', changes: ['Sub-merchant creation routes: parent merchant'] });
 
       await put({ opsInitiated: true, parentInitiated: false }, 2);
+      expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet', route: 'parent' })).body.code).toBe('SUB_MERCHANT_ROUTE_NOT_ALLOWED');
       expect((await create('GM-100101', { country: 'MY', displayName: 'Outlet' })).status).toBe(201);
     });
   });
@@ -113,7 +115,7 @@ describe('Sub-merchants', () => {
   describe('Risk review', () => {
     it('submits to Risk, who approves or rejects with a reason; Risk sees it on the Approvals page', async () => {
       const s = (await create('GM-100101', { country: 'MY', displayName: 'Tanjung Outlet KL' })).body;
-      expect((await act(s.id, 'submit', {}, 'cs')).status).toBe(403);
+      expect((await act(s.id, 'submit', {}, 'risk')).status).toBe(403);
       expect((await act(s.id, 'submit')).body.status).toBe('pending_risk_review');
       expect(db().notifications[0]).toMatchObject({ event: 'sub_merchant_submitted', audience: ['risk'], merchantId: 'GM-100101' });
       const risk = (await call<any>('GET', '/api/approvals', null, 'risk')).body;
@@ -136,7 +138,7 @@ describe('Sub-merchants', () => {
       expect((await subs('GM-100106'))[0].goLiveBlocker).toMatch(/can't go live until Hanoi Learning Hub JSC is operational/);
       await parentLiveInPh();
 
-      for (const role of ['sales', 'risk', 'finops'] as StaffRole[]) expect((await act(s.id, 'go-live', {}, role)).status).toBe(403);
+      for (const role of ['risk', 'finops'] as StaffRole[]) expect((await act(s.id, 'go-live', {}, role)).status).toBe(403);
       expect((await act(s.id, 'go-live', {}, 'cs')).body.code).toBe('CHECKLIST_INCOMPLETE');
       for (const key of ['live_transaction', 'merchant_signoff']) await act(s.id, 'checks', { key, done: true }, 'cs');
       const accounts = JSON.parse(storage.getItem('mobi.gp.mockdb')!).accounts;
@@ -169,7 +171,7 @@ describe('Sub-merchants', () => {
       const b = await approvedPh('Cebu');
 
       expect((await act(a.id, 'lifecycle', { action: 'suspend', reason: 'x' }, 'sales')).status).toBe(400);
-      expect((await act(a.id, 'lifecycle', { action: 'suspend', reason: 'Unusual refunds' }, 'cs')).status).toBe(403);
+      expect((await act(a.id, 'lifecycle', { action: 'suspend', reason: 'Unusual refunds' }, 'finops')).status).toBe(403);
       expect((await act(a.id, 'lifecycle', { action: 'suspend', reason: 'Unusual refunds' }, 'sales')).body.lifecycleStatus).toBe('suspended');
       expect((await act(a.id, 'go-live', {}, 'cs')).body.code).toBe('MERCHANT_SUSPENDED');
       const detail = (await call<MerchantDetail>('GET', '/api/merchants/GM-100106')).body;

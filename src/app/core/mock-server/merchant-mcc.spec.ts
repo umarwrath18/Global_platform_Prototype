@@ -83,7 +83,7 @@ describe('MCC management', () => {
     it('lets only Sales / Operations set it directly, only to a code available in its countries, and records each change', async () => {
       // GM-100104 has one draft application, in Vietnam.
       expect((await setMcc('GM-100104', '5411', 'risk')).status).toBe(403);
-      expect((await setMcc('GM-100104', '5411', 'cs')).status).toBe(403);
+      expect((await setMcc('GM-100104', '5411', 'finops')).status).toBe(403);
       expect(await setMcc('GM-100104', '5732')).toMatchObject({ status: 422, body: { code: 'MCC_NOT_AVAILABLE', message: 'MCC 5732 is not available in Vietnam.' } });
       expect(await setMcc('GM-100104', '0000')).toMatchObject({ status: 422, body: { code: 'MCC_NOT_AVAILABLE' } });
 
@@ -95,7 +95,7 @@ describe('MCC management', () => {
         ['set_before_approval', '5411', '8299'],
         ['set_before_approval', null, '5411'],
       ]);
-      expect(events[0]).toMatchObject({ requestedBy: 'Sarah Lim', requestedRole: 'sales', requestedAt: now, decidedBy: null, merchantId: 'GM-100104' });
+      expect(events[0]).toMatchObject({ requestedBy: 'Sarah Lim', requestedRole: 'cs', requestedAt: now, decidedBy: null, merchantId: 'GM-100104' });
     });
 
     it('requires an MCC at submission only in countries the catalogue covers', async () => {
@@ -140,7 +140,7 @@ describe('MCC management', () => {
       expect((await request('GM-100101', '5814')).body).toMatchObject({ code: 'MCC_NOT_AVAILABLE', message: 'MCC 5814 is not available in Vietnam.' });
 
       const req = (await request('GM-100101', '5411')).body;
-      expect(req).toMatchObject({ id: 'MCR-0001', status: 'pending', previous: null, proposed: { code: '5411' }, requestedBy: 'Sarah Lim', requestedRole: 'sales', requestedAt: now });
+      expect(req).toMatchObject({ id: 'MCR-0001', status: 'pending', previous: null, proposed: { code: '5411' }, requestedBy: 'Sarah Lim', requestedRole: 'cs', requestedAt: now });
       expect((await detail('GM-100101')).merchant.mcc ?? null).toBeNull();
       expect((await detail('GM-100101')).mccRequest?.id).toBe('MCR-0001');
       expect(await request('GM-100101', '8299')).toMatchObject({ status: 409, body: { code: 'MCC_CHANGE_PENDING' } });
@@ -158,11 +158,11 @@ describe('MCC management', () => {
       expect(d.mccRequest).toBeNull();
       expect(d.mccEvents[0]).toEqual({
         at: now, merchantId: 'GM-100101', outcome: 'change_approved', previous: null, next: { code: '5411', description: 'TEST – Grocery stores' },
-        reason: 'Business now mainly sells groceries online', requestId: 'MCR-0001', requestedBy: 'Sarah Lim', requestedRole: 'sales', requestedAt,
+        reason: 'Business now mainly sells groceries online', requestId: 'MCR-0001', requestedBy: 'Sarah Lim', requestedRole: 'cs', requestedAt,
         decidedBy: 'Sarah Lim', decidedRole: 'risk', decidedAt: now, comment: 'Matches the website and volumes', restrictedIn: [],
       });
       expect(d.mccEvents[1]).toMatchObject({ outcome: 'change_requested', decidedBy: null });
-      expect(db().notifications.find((n) => n.event === 'mcc_change_decided')).toMatchObject({ audience: ['sales'], applicationId: '' });
+      expect(db().notifications.find((n) => n.event === 'mcc_change_decided')).toMatchObject({ audience: ['cs'], applicationId: '' });
       expect(await decide('GM-100101', req.id, 'reject', 'Second decision attempt')).toMatchObject({ status: 409, body: { code: 'INVALID_TRANSITION' } });
     });
 

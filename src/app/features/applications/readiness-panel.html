@@ -8,7 +8,7 @@
   </div>
   <div class="panel-body">
     @if (!canAct() && a.status !== 'operational') {
-      <p class="hint-line"><app-icon name="lock" [size]="14" />Customer Success completes these steps.</p>
+      <p class="hint-line"><app-icon name="lock" [size]="14" />Customer Support completes these steps.</p>
     }
     @if (error(); as e) {
       <div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>
@@ -88,8 +88,8 @@
               <div class="keyset">
                 <app-icon name="key" [size]="18" />
                 <div>
-                  <strong>Key set {{ k.reference }}</strong> · Production · {{ dateTime(k.generatedAt) }}
-                  <p>Shared with the merchant through the merchant portal.</p>
+                  <strong>Key set {{ k.reference }}</strong> · {{ k.environment === 'sandbox' ? 'Sandbox' : 'Production' }} · {{ dateTime(k.generatedAt) }}
+                  <p>{{ k.environment === 'sandbox' ? 'The merchant collects sandbox keys in the Merchant Portal. Production keys are issued at go-live.' : 'The merchant collects keys in the Merchant Portal.' }}</p>
                 </div>
               </div>
             }
@@ -98,7 +98,7 @@
           @if (canAct()) {
             @if (s.key === 'configuration' && a.status === 'cs_configuration') {
               <div class="stage-actions">
-                <button type="button" class="btn primary" [disabled]="!canAdvance('configuration') || !!productGaps()?.length || !!busy()" (click)="run({ action: 'confirm_onboarding' }, 'confirm_onboarding', 'Onboarding confirmed – production keys issued')">
+                <button type="button" class="btn primary" [disabled]="!canAdvance('configuration') || !!productGaps()?.length || !!busy()" (click)="run({ action: 'confirm_onboarding' }, 'confirm_onboarding', 'Onboarding confirmed – merchant can integrate in sandbox')">
                   @if (busy() === 'confirm_onboarding') {<span class="spinner" aria-hidden="true"></span>} @else {<app-icon name="check-circle" [size]="16" />}Confirm onboarding
                 </button>
                 @if (productGaps()?.length) {
