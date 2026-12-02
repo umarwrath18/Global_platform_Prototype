@@ -11,7 +11,7 @@
       <p class="hint-line"><app-icon name="lock" [size]="14" />Customer Support completes these steps.</p>
     }
     @if (error(); as e) {
-      <div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>
+      @if (!errorAt()) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>}
     }
 
     @if (a.status === 'risk_approved' && canAct()) {
@@ -106,6 +106,7 @@
                     <ul>@for (g of productGaps(); track $index) {<li>{{ g.message }}</li>}</ul>
                   </div>
                 } @else if (!allDone('configuration')) {<span class="hint">{{ strict ? 'Complete every item first.' : 'Open items will be marked complete.' }}</span>}
+                @if (errorAt() === 'confirm_onboarding') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
               </div>
             }
             @if (s.key === 'integration' && a.status === 'keys_generated') {
@@ -113,6 +114,7 @@
                 <button type="button" class="btn primary" [disabled]="!!busy()" (click)="run({ action: 'start_integration' }, 'start_integration', 'Merchant integration started')">
                   @if (busy() === 'start_integration') {<span class="spinner" aria-hidden="true"></span>}Start merchant integration
                 </button>
+                @if (errorAt() === 'start_integration') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
               </div>
             }
             @if (s.key === 'integration' && a.status === 'integration') {
@@ -121,6 +123,7 @@
                   @if (busy() === 'request_go_live') {<span class="spinner" aria-hidden="true"></span>}Integration done. Start go-live checks
                 </button>
                 @if (!allDone('integration')) {<span class="hint">{{ strict ? 'Complete every item first.' : 'Open items will be marked complete.' }}</span>}
+                @if (errorAt() === 'request_go_live') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
               </div>
             }
             @if (s.key === 'go_live' && a.status === 'go_live_verification') {
@@ -131,6 +134,7 @@
                 @if (suspended()) {<span class="hint">Go-live is on hold while the merchant is suspended.</span>}
                 @else if (!a.data.transaction.ipnCallbackUrl) {<span class="hint">Set the IPN callback URL before go-live.</span>}
                 @else if (!allDone('go_live')) {<span class="hint">{{ strict ? 'Every check must pass first.' : 'Open checks will be marked complete.' }}</span>}
+                @if (errorAt() === 'confirm_go_live') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
               </div>
             }
           }

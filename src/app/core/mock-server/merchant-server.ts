@@ -207,7 +207,7 @@ export interface MerchantServerOptions {
   portalLinkBase?: () => string;
   /** Outgoing email and SMS (the prototype's on-screen preview). */
   sendMessage?: (m: DemoEmail) => void;
-  /** A different person from the one who submitted the application must confirm go-live. Default: same as fixedTeams. */
+  /** A different person from the one who submitted the application must confirm go-live (maker-checker). Off by default for now. */
   goLiveFourEyes?: boolean;
   /** Approval items held by other services (partner cost pricing), shown in the same inbox. */
   extraApprovals?: () => ApprovalItem[];
@@ -1612,7 +1612,7 @@ export class MerchantServer {
    * can't also confirm its go-live. (On in the app; tests that use one login turn it on explicitly.)
    */
   private requireSecondPerson(app: CountryApplication, caller: Caller) {
-    if (!(this.opts.goLiveFourEyes ?? this.opts.fixedTeams)) return;
+    if (!this.opts.goLiveFourEyes) return;
     const submitted = [...app.history].reverse().find((h) => h.action === 'Submitted for Risk review' || h.action === 'Resubmitted after correction');
     const preparer = app.preparedBy ?? (submitted ? { userId: null, name: submitted.by } : null);
     if (preparer && (preparer.userId === caller.userId || (!preparer.userId && preparer.name === caller.name))) {

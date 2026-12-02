@@ -23,9 +23,9 @@ same way real staff will. To see another team's view, sign in with that team's l
 
 | Login            | Team                       | Use it to                                                               |
 | ---------------- | -------------------------- | ----------------------------------------------------------------------- |
-| `123`            | Customer Support (Sarah Lim) | Register merchants, submit applications, readiness, pricing changes, sub-merchants, portal access |
+| `123`            | Customer Support (Sarah Lim) | Shows first-time authenticator (MFA) setup; same permissions as `MOBI-CS` |
 | `MOBI-RISK`      | Risk                       | Approve, return or reject applications, change requests and sub-merchants |
-| `MOBI-CS`        | Customer Support (Mei Ling Wong) | Second Customer Support person: confirms go-live of applications `123` prepared |
+| `MOBI-CS`        | Customer Support (Mei Ling Wong) | Register merchants, submit applications, setup and go-live, pricing changes, sub-merchants, portal access |
 | `TANJUNG-ADMIN`  | FinOps                     | Approve or reject pricing changes in **Approvals**                        |
 | `MOBI-SUPPORT`   | Mobi Support               | **User security**: open MFA reset requests for users who lost their device |
 | `MOBI-SECURITY`  | Security Admin (Tech)      | **User security**: verify and reset MFA, waive blocks, see Tech alerts  |
@@ -62,20 +62,20 @@ data.
 
 ## Walkthrough: from registration to a pricing change
 
-1. **Customer Support registers the merchant.** Sign in as `123`. Go to **Merchants**, create a merchant, then
+1. **Customer Support registers the merchant.** Sign in as `MOBI-CS`. Go to **Merchants**, create a merchant, then
    start a country application (Malaysia, Indonesia or Vietnam). Fill in the registration form and
    **Submit** it for Risk review.
 2. **Risk reviews it.** Sign in as `MOBI-RISK`. Open the application from **Approvals** or
    **Applications** and approve it (or return it with a reason to test the round trip back to Customer Support). The first approval
    invites the merchant's primary contact to the Merchant Portal (see the Email preview).
-3. **Customer Support completes readiness.** Still as `123`, open the application. In the readiness panel:
+3. **Customer Support completes readiness.** Still as `MOBI-CS`, open the application. In the readiness panel:
    - turn on products and set their pricing (onboarding pricing applies when saved, no approval);
    - set a settlement cycle for each PayIn product;
    - set the **IPN callback URL**;
    - choose **Confirm onboarding** (the merchant integrates with sandbox keys);
-   - finish the go-live checks. **Go live** must be confirmed by a different Customer Support
-     person: sign in as `MOBI-CS` and choose **Go live**. Production keys are issued for that country.
-4. **Customer Support requests a pricing change.** Sign in as `123`. Open **Merchant Pricing**, pick the
+   - finish the go-live checks and choose **Go live**. Production keys are issued for that country.
+     (The same Customer Support person can do every step for now; maker-checker comes later.)
+4. **Customer Support requests a pricing change.** Sign in as `MOBI-CS`. Open **Merchant Pricing**, pick the
    merchant and submit a new rate with a start date. It goes to FinOps as *Pending approval*.
 5. **FinOps approves it.** Sign in as `TANJUNG-ADMIN`. Open **Approvals** (Waiting for FinOps), click the change
    and approve or reject it. You'll be asked for a current authenticator code. The person who
@@ -109,26 +109,26 @@ Shortcut: the seeded Nusantara Home Retail (Malaysia) is already live, so you ca
   find it by ID in the Merchant Portal as `NUSANTARA-MERCHANT`: same amount, fee and status, without the
   provider details.
 
-- **Deactivate a payment method:** as `123`, open Merchant Pricing → a live merchant → **View** on an
+- **Deactivate a payment method:** as `MOBI-CS`, open Merchant Pricing → a live merchant → **View** on an
   active rule → **Deactivate**. Choose the whole MID or one sub-merchant, Immediately or On a date,
   add a reason, then enter your authenticator code. Sign in as `TANJUNG-ADMIN` to see the FinOps alert
   under Notifications. In Merchant Pricing → **Sub-merchants** you can deactivate or reactivate one sub-merchant's method.
 - **Settlement or USD fee change:** saving a settlement cycle, or submitting a Fixed Fee in USD, asks for
   your authenticator code once; for the next 5 minutes it isn't asked again.
-- **Unusual-change alert:** as `123`, submit a pricing change that drops a rate by 30% or more (e.g.
+- **Unusual-change alert:** as `MOBI-CS`, submit a pricing change that drops a rate by 30% or more (e.g.
   FPX 1% → 0.6%), or sets it to 0. FinOps gets a warning; the change is still submitted.
 - **E-wallets and payouts:** Product & Payment Config shows the e-wallets grouped, and Bank Transfer plus
   one e-wallet payout already on for the live demo merchants.
 
-- **IPN after go-live:** as `MOBI-CS` or `123`, open a live application and change the IPN callback
+- **IPN after go-live:** as `MOBI-CS` or `MOBI-CS`, open a live application and change the IPN callback
   URL in the Go-live panel. It saves directly, no Risk approval, and appears in the application
   history. As `MOBI-RISK` the field is read only.
-- **Open uploaded documents:** as `123` (Customer Support), open an approved application (e.g.
+- **Open uploaded documents:** as `MOBI-CS` (Customer Support), open an approved application (e.g.
   APP-2026-0009) → **Request a change** → **Documents**, replace a file with a real PDF, JPG or PNG
   and send it. Then, in another tab of the same window, sign in as `MOBI-RISK`: the change request
   shows the **Current** and **Proposed** files side by side; click either to open it. Seeded files
   open a *Sample document* page. Views and downloads appear in the application's Activity.
-- **Profile or bank change after Risk approval:** as `123`, request a change on an approved merchant;
+- **Profile or bank change after Risk approval:** as `MOBI-CS`, request a change on an approved merchant;
   approve it as `MOBI-RISK` from **Approvals**.
 - **Lost authenticator:** as `MOBI-SUPPORT`, open a reset request for a user in **User security**;
   as `MOBI-SECURITY`, verify and reset it. The user sets up MFA again at the next sign-in.
@@ -141,14 +141,14 @@ Shortcut: the seeded Nusantara Home Retail (Malaysia) is already live, so you ca
 
 ## Portal access, API keys and sub-merchants
 
-- **Resend or move the login:** as `123`, open a merchant → **Merchant Portal access**. Resend an
+- **Resend or move the login:** as `MOBI-CS`, open a merchant → **Merchant Portal access**. Resend an
   expired invitation, or **Move login to a new contact** (needs a reason and an authenticator code;
   the old login is disabled and signed out).
 - **Collect API keys:** in the Merchant Portal open **API keys** → **Collect keys**, enter a code
   from the authenticator, copy the secret key and webhook signing secret (shown once). Afterwards
   only the last 4 characters show. **Roll** (old keys stop now or after 24 hours) and **Revoke**
   also need a fresh code and send an email alert.
-- **Share securely (fallback):** as `123`, on the merchant page under API keys choose **Share
+- **Share securely (fallback):** as `MOBI-CS`, on the merchant page under API keys choose **Share
   securely** for keys not yet collected. The Email preview shows a one-time link and an **SMS
   preview** shows the code. Open the link, enter the SMS code, and the keys are shown once. Staff
   never see the keys.
@@ -159,9 +159,28 @@ Shortcut: the seeded Nusantara Home Retail (Malaysia) is already live, so you ca
   merchant now sees *Under review*) and approve or reject with a reason. After a rejection the
   merchant can **Fix and resubmit**. Customer Support can still add sub-merchants on the merchant page.
 
+## Check the merchant invitation (new merchant to Merchant Portal)
+
+The invitation link is **not** for creating a merchant: Customer Support creates the merchant; the
+link lets the merchant's primary contact set up their own portal login.
+
+1. As `MOBI-CS`: **Merchants → Add new merchant**. Use any email you like for the primary contact
+   (e.g. `ana@acme.test`); it becomes the portal login ID. Add a country application, fill it in
+   (or pre-fill it) and **Submit**.
+2. As `MOBI-RISK` (another tab of the same browser): approve the application. The **Email preview**
+   pops up in this tab: *You're invited to the Mobi Merchant Portal*.
+3. Click **Set your password**. The Merchant Portal opens at `/merchant/accept-invite`. Set a
+   password, then sign in with the email and that password and set up the authenticator.
+4. The portal shows **Sandbox mode** and sandbox **API keys**. As `MOBI-CS`, the merchant page shows
+   *Merchant Portal access: Active*.
+
+Missed the preview? As `MOBI-CS`, open the merchant → **Merchant Portal access → Resend
+invitation**; the new preview shows in that tab (the old link stops working). Use the shared site
+(`…vercel.app/login` and `…vercel.app/merchant/`) in one browser so both apps see the same data.
+
 ## Pre-fill an application from a document
 
-As `123`, open a draft application (e.g. **APP-2026-0015**, Malaysia). In *Fill in manually, or
+As `MOBI-CS`, open a draft application (e.g. **APP-2026-0015**, Malaysia). In *Fill in manually, or
 pre-fill from a document*, choose **Download a filled sample**, then **Upload Mobi form** with that
 file. Review the values, choose **Fill N fields**, and check the *From document* tags. Edit one value
 to see *Changed after pre-fill*, then open **Preview** to see what Risk will see. In Malaysia,
