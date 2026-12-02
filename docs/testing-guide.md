@@ -159,6 +159,14 @@ Shortcut: the seeded Nusantara Home Retail (Malaysia) is already live, so you ca
   merchant now sees *Under review*) and approve or reject with a reason. After a rejection the
   merchant can **Fix and resubmit**. Customer Support can still add sub-merchants on the merchant page.
 
+## Pre-fill an application from a document
+
+As `123`, open a draft application (e.g. **APP-2026-0015**, Malaysia). In *Fill in manually, or
+pre-fill from a document*, choose **Download a filled sample**, then **Upload Mobi form** with that
+file. Review the values, choose **Fill N fields**, and check the *From document* tags. Edit one value
+to see *Changed after pre-fill*, then open **Preview** to see what Risk will see. In Malaysia,
+**Upload SSM profile** shows the (simulated) SSM reading.
+
 ## What isn't real
 
 No emails or SMS are sent: OTP codes, invitations and secure links appear in an on-screen **Email preview**, and Tech alert emails are
@@ -166,4 +174,5 @@ recorded as simulated. There is no transaction service: transactions are sample 
 from each live merchant's setup and pricing. Uploaded files are kept only in the browser they were
 uploaded from (IndexedDB); seeded documents have no file. The exchange rates used for pricing limits are fixed
 sample rates. API keys are generated in the browser and don't work with any real API; only their last
-4 characters are stored. Sub-merchant documents record only the file name and size.
+4 characters are stored. Sub-merchant documents record only the file name and size. SSM profile reading is simulated; the
+Mobi application form PDF is read for real.

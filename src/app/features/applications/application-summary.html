@@ -2,6 +2,22 @@
 @let data = d();
 @let c = cfg();
 
+@if (extraction(); as x) {
+  <section class="sum prefill-sum" aria-label="Pre-filled from a document">
+    <header>
+      <h3><app-icon name="file" [size]="16" /> Pre-filled from a document</h3>
+      @if (x.simulated) {<span class="tag warn">Simulated reading</span>}
+    </header>
+    <p class="pf-line">{{ x.fileName }} · {{ sourceLabel[x.source] }} · by {{ x.by }}, {{ dateTime(x.extractedAt) }} · <strong>{{ x.fields.length }}</strong> field{{ x.fields.length === 1 ? '' : 's' }} from the document@if (x.changed.length) {, <strong>{{ x.changed.length }} changed after</strong>}</p>
+    @for (w of x.warnings; track w) {<p class="pf-warn"><app-icon name="alert-circle" [size]="14" />{{ w }}</p>}
+    @if (x.changed.length) {
+      <ul class="pf-changes">
+        @for (ch of x.changed; track ch.field) {<li><span>{{ ch.label }}</span>: document said <em>{{ ch.from || '—' }}</em>, now <strong>{{ ch.to || '—' }}</strong></li>}
+      </ul>
+    }
+  </section>
+}
+
 <section class="sum" [class.flag]="flagged().has('business')" [class.has-issues]="sectionIssues().business">
   <header>
     <h3>{{ label.business }}</h3>

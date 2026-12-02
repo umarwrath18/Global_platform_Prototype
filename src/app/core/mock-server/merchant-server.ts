@@ -1716,6 +1716,18 @@ export class MerchantServer {
       docs.set(d.type, { id: str(d.id, 20) || randomToken(6), type: d.type, fileName: str(d.fileName, 160), sizeKb: num(d.sizeKb) ?? 0, uploadedAt: num(d.uploadedAt) ?? this.now(), sample: d.sample !== false });
     }
     base.documents = [...docs.values()];
+    const x = raw?.extraction;
+    if (x && typeof x === 'object' && (x.source === 'mobi_form' || x.source === 'ssm_profile')) {
+      base.extraction = {
+        source: x.source,
+        fileName: str(x.fileName, 160),
+        simulated: x.simulated === true,
+        extractedAt: num(x.extractedAt) ?? this.now(),
+        by: str(x.by, 120),
+        fields: (Array.isArray(x.fields) ? x.fields : []).slice(0, 80).map((f: any) => ({ field: str(f?.field, 60), label: str(f?.label, 120), value: str(f?.value, 400) })).filter((f: { field: string }) => f.field),
+        warnings: (Array.isArray(x.warnings) ? x.warnings : []).slice(0, 10).map((w: unknown) => str(w, 300)),
+      };
+    }
     return base;
   }
 

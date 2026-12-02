@@ -2,6 +2,8 @@
 @let d = data();
 @let a = application();
 
+<app-prefill-panel [application]="application()" [merchant]="merchant()" [data]="d" (applied)="applyPrefill($event)" />
+
 <div class="wizard">
   <nav class="steps" aria-label="Application sections">
     <p class="progress-label"><strong>{{ completeCount() }} of {{ steps.length - 1 }}</strong> sections complete</p>
@@ -69,7 +71,7 @@
               <p class="f-hint" id="priority-hint">Orders the Risk review queue.</p>
             </div>
             <div class="f-field">
-              <label for="tradingName">Merchant trading name <span class="req">*</span>@if (prefilled().get('business.tradingName'); as src) {<span class="tag prefill">{{ src }}</span>}</label>
+              <label for="tradingName">Merchant trading name <span class="req">*</span>@if (prefilled().get('business.tradingName'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="tradingName" class="f-input" [class.invalid]="err('business.tradingName')" [value]="d.business.tradingName" (input)="setBusiness('tradingName', $any($event.target).value)" (blur)="touch('business.tradingName')" />
               @if (err('business.tradingName'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
@@ -80,7 +82,7 @@
             </div>
             <div class="f-field">
               <label for="localReg">{{ c.localRegistration.label }} <span class="req">*</span>
-                @if (sameCountry()) {<span class="tag prefill">From profile</span>}
+                @if (sameCountry()) {<span class="tag prefill">From profile</span>} @else {@if (prefilled().get('business.localRegistrationNumber'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}}
               </label>
               @if (sameCountry()) {
                 <input id="localReg" class="f-input" [value]="merchant().registrationNumber" readonly />
@@ -91,12 +93,12 @@
               }
             </div>
             <div class="f-field">
-              <label for="incorporated">Date of incorporation <span class="req">*</span>@if (prefilled().get('business.incorporationDate'); as src) {<span class="tag prefill">{{ src }}</span>}</label>
+              <label for="incorporated">Date of incorporation <span class="req">*</span>@if (prefilled().get('business.incorporationDate'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="incorporated" type="date" class="f-input" [max]="today" [class.invalid]="err('business.incorporationDate')" [value]="d.business.incorporationDate" (change)="setBusiness('incorporationDate', $any($event.target).value)" (blur)="touch('business.incorporationDate')" />
               @if (err('business.incorporationDate'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field">
-              <label for="businessType">Company type <span class="req">*</span></label>
+              <label for="businessType">Company type <span class="req">*</span>@if (prefilled().get('business.businessType'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <select id="businessType" class="f-input" [class.invalid]="err('business.businessType')" (change)="setBusiness('businessType', $any($event.target).value); touch('business.businessType')">
                 <option value="" [selected]="!d.business.businessType">Select company type</option>
                 @for (t of c.businessTypes; track t) {
@@ -106,24 +108,24 @@
               @if (err('business.businessType'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field">
-              <label for="taxId">{{ c.taxId.label }} @if (c.taxId.required) {<span class="req">*</span>}</label>
+              <label for="taxId">{{ c.taxId.label }} @if (c.taxId.required) {<span class="req">*</span>}@if (prefilled().get('business.taxId'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="taxId" class="f-input" [class.invalid]="err('business.taxId')" [value]="d.business.taxId" (input)="setBusiness('taxId', $any($event.target).value)" (blur)="touch('business.taxId')" />
               @if (err('business.taxId'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else if (c.taxId.hint) {<p class="f-hint">{{ c.taxId.hint }}</p>}
             </div>
             @if (c.secondaryTaxId; as st) {
               <div class="f-field">
-                <label for="taxId2">{{ st.label }} @if (st.required) {<span class="req">*</span>}</label>
+                <label for="taxId2">{{ st.label }} @if (st.required) {<span class="req">*</span>}@if (prefilled().get('business.secondaryTaxId'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
                 <input id="taxId2" class="f-input" [class.invalid]="err('business.secondaryTaxId')" [value]="d.business.secondaryTaxId" (input)="setBusiness('secondaryTaxId', $any($event.target).value)" (blur)="touch('business.secondaryTaxId')" />
                 @if (err('business.secondaryTaxId'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else if (st.hint) {<p class="f-hint">{{ st.hint }}</p>}
               </div>
             }
             <div class="f-field">
-              <label for="website">Website URL@if (prefilled().get('business.website'); as src) {<span class="tag prefill">{{ src }}</span>}</label>
+              <label for="website">Website URL@if (prefilled().get('business.website'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="website" class="f-input" type="url" placeholder="https://" [class.invalid]="err('business.website')" [value]="d.business.website" (input)="setBusiness('website', $any($event.target).value)" (blur)="touch('business.website')" />
               @if (err('business.website'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else {<p class="f-hint">Required for online businesses.</p>}
             </div>
             <div class="f-field">
-              <label for="industry">Nature of business <span class="req">*</span>@if (prefilled().get('business.industry'); as src) {<span class="tag prefill">{{ src }}</span>}</label>
+              <label for="industry">Nature of business <span class="req">*</span>@if (prefilled().get('business.industry'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <select id="industry" class="f-input" [class.invalid]="err('business.industry')" (change)="setBusiness('industry', $any($event.target).value); touch('business.industry')">
                 <option value="" [selected]="!d.business.industry">Select nature of business</option>
                 @for (t of industries; track t) {
@@ -150,7 +152,7 @@
               @else if (err('business.mcc'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field full">
-              <label for="address">Registered address <span class="req">*</span></label>
+              <label for="address">Registered address <span class="req">*</span>@if (prefilled().get('business.address'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <textarea id="address" class="f-input" rows="2" [class.invalid]="err('business.address')" [value]="d.business.address" (input)="setBusiness('address', $any($event.target).value)" (blur)="touch('business.address')"></textarea>
               @if (err('business.address'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
@@ -160,17 +162,17 @@
         @case ('contact') {
           <div class="f-grid">
             <div class="f-field">
-              <label for="cphone">Phone number <span class="req">*</span>@if (prefilled().get('contact.phone'); as src) {<span class="tag prefill">{{ src }}</span>}</label>
+              <label for="cphone">Phone number <span class="req">*</span>@if (prefilled().get('contact.phone'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <app-phone-field inputId="cphone" [value]="d.contact.phone" [defaultCode]="c.dialCode" [invalid]="!!err('contact.phone')" (valueChange)="setContact('phone', $event)" (blurred)="touch('contact.phone')" />
               @if (err('contact.phone'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field">
-              <label for="cemail">Email address <span class="req">*</span>@if (prefilled().get('contact.email'); as src) {<span class="tag prefill">{{ src }}</span>}</label>
+              <label for="cemail">Email address <span class="req">*</span>@if (prefilled().get('contact.email'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="cemail" type="email" class="f-input" [class.invalid]="err('contact.email')" [value]="d.contact.email" (input)="setContact('email', $any($event.target).value)" (blur)="touch('contact.email')" />
               @if (err('contact.email'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field full">
-              <label for="caddress">Current address <span class="req">*</span></label>
+              <label for="caddress">Current address <span class="req">*</span>@if (prefilled().get('contact.currentAddress'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <label class="check">
                 <input type="checkbox" [checked]="d.contact.sameAsRegistered" (change)="setSameAddress($any($event.target).checked)" />
                 Same as registered address
@@ -183,7 +185,7 @@
               @if (err('contact.currentAddress'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <fieldset class="f-field full emails">
-              <legend>Settlement email(s) <span class="req">*</span>@if (prefilled().get('contact.settlementEmails'); as src) {<span class="tag prefill">{{ src }}</span>}</legend>
+              <legend>Settlement email(s) <span class="req">*</span>@if (prefilled().get('contact.settlementEmails'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</legend>
               <p class="f-hint" id="settle-hint">Who receives settlement reports. Add up to {{ maxSettlementEmails }}.</p>
               @for (e of d.contact.settlementEmails; track $index; let i = $index) {
                 <div class="email-row">
@@ -207,7 +209,7 @@
           <div class="f-grid">
             @for (f of c.bankFields; track f.key) {
               <div class="f-field">
-                <label [for]="'bank-' + f.key">{{ f.label }} @if (f.required) {<span class="req">*</span>}</label>
+                <label [for]="'bank-' + f.key">{{ f.label }} @if (f.required) {<span class="req">*</span>}@if (prefilled().get('bank.' + f.key); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
                 <input [id]="'bank-' + f.key" class="f-input" [class.invalid]="err('bank.' + f.key)" [value]="d.bank[f.key] || ''" (input)="setBank(f.key, $any($event.target).value)" (blur)="touch('bank.' + f.key)" />
                 @if (err('bank.' + f.key); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else if (f.hint) {<p class="f-hint">{{ f.hint }}</p>}
               </div>
@@ -218,19 +220,19 @@
         @case ('transaction') {
           <div class="f-grid">
             <div class="f-field">
-              <label for="dailyLimit">Daily transaction limit ({{ c.currency }}) <span class="req">*</span></label>
+              <label for="dailyLimit">Daily transaction limit ({{ c.currency }}) <span class="req">*</span>@if (prefilled().get('transaction.dailyLimit'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="dailyLimit" class="f-input" type="number" min="0" step="1" inputmode="decimal" [class.invalid]="err('transaction.dailyLimit')" [value]="d.transaction.dailyLimit ?? ''" (input)="setAmount('dailyLimit', $any($event.target).value)" (blur)="touch('transaction.dailyLimit')" />
               @if (err('transaction.dailyLimit'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field">
-              <label for="minValue">Minimum transaction value ({{ c.currency }})</label>
+              <label for="minValue">Minimum transaction value ({{ c.currency }})@if (prefilled().get('transaction.minTransactionValue'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="minValue" class="f-input" type="number" min="0" step="any" inputmode="decimal" [class.invalid]="err('transaction.minTransactionValue')" [value]="d.transaction.minTransactionValue ?? ''" (input)="setAmount('minTransactionValue', $any($event.target).value)" (blur)="touch('transaction.minTransactionValue')" />
               @if (err('transaction.minTransactionValue'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else {<p class="f-hint">Optional. The smallest amount accepted per transaction.</p>}
             </div>
             <div class="f-field">
               <label for="merchantCategory">Merchant category <span class="req">*</span>
                 <span class="info-tip" tabindex="0" role="img" [attr.aria-label]="merchantCategoryHint" [title]="merchantCategoryHint"><app-icon name="info" [size]="14" /></span>
-                @if (prefilled().get('transaction.merchantCategory'); as src) {<span class="tag prefill">{{ src }}</span>}
+                @if (prefilled().get('transaction.merchantCategory'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}
               </label>
               <select id="merchantCategory" class="f-input" [class.invalid]="err('transaction.merchantCategory')" (change)="setTransaction('merchantCategory', $any($event.target).value); touch('transaction.merchantCategory')" aria-describedby="merchantCategory-hint">
                 <option value="" [selected]="!d.transaction.merchantCategory">Select merchant category</option>
@@ -242,7 +244,7 @@
               @else {<p class="f-hint" id="merchantCategory-hint">{{ merchantCategoryHint }}</p>}
             </div>
             <div class="f-field">
-              <label for="connectionType">Merchant connection type <span class="req">*</span>@if (prefilled().get('transaction.connectionType'); as src) {<span class="tag prefill">{{ src }}</span>}</label>
+              <label for="connectionType">Merchant connection type <span class="req">*</span>@if (prefilled().get('transaction.connectionType'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <select id="connectionType" class="f-input" [class.invalid]="err('transaction.connectionType')" (change)="setTransaction('connectionType', $any($event.target).value); touch('transaction.connectionType')">
                 <option value="" [selected]="!d.transaction.connectionType">Select connection type</option>
                 @for (k of connectionTypes; track k) {
@@ -252,7 +254,7 @@
               @if (err('transaction.connectionType'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field full">
-              <label for="ipn">IPN callback URL@if (prefilled().get('transaction.ipnCallbackUrl'); as src) {<span class="tag prefill">{{ src }}</span>}</label>
+              <label for="ipn">IPN callback URL@if (prefilled().get('transaction.ipnCallbackUrl'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="ipn" class="f-input" type="url" placeholder="https://" [class.invalid]="err('transaction.ipnCallbackUrl')" [value]="d.transaction.ipnCallbackUrl" (input)="setTransaction('ipnCallbackUrl', $any($event.target).value)" (blur)="touch('transaction.ipnCallbackUrl')" aria-describedby="ipn-hint" />
               @if (err('transaction.ipnCallbackUrl'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
               @else {<p class="f-hint" id="ipn-hint">Where Mobi sends payment notifications. https only. Optional now, required before go-live.</p>}
@@ -286,22 +288,22 @@
                 <button type="button" class="btn ghost sm remove" (click)="removePerson(p.id)" [attr.aria-label]="'Remove director ' + (i + 1)"><app-icon name="trash" [size]="15" />Remove</button>
                 <div class="f-grid">
                   <div class="f-field">
-                    <label [for]="'pn' + i">Director name <span class="req">*</span></label>
+                    <label [for]="'pn' + i">Director name <span class="req">*</span>@if (prefilled().get('directors.' + i + '.name'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
                     <input [id]="'pn' + i" class="f-input" [class.invalid]="err('directors.' + i + '.name')" [value]="p.name" (input)="setPerson(p.id, 'name', $any($event.target).value)" (blur)="touch('directors.' + i + '.name')" />
                     @if (err('directors.' + i + '.name'); as m) {<p class="f-error">{{ m }}</p>}
                   </div>
                   <div class="f-field">
-                    <label [for]="'pc' + i">Contact number <span class="req">*</span></label>
+                    <label [for]="'pc' + i">Contact number <span class="req">*</span>@if (prefilled().get('directors.' + i + '.contactNumber'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
                     <app-phone-field [inputId]="'pc' + i" label="Contact number" [value]="p.contactNumber" [defaultCode]="c.dialCode" [invalid]="!!err('directors.' + i + '.contactNumber')" (valueChange)="setPerson(p.id, 'contactNumber', $event)" (blurred)="touch('directors.' + i + '.contactNumber')" />
                     @if (err('directors.' + i + '.contactNumber'); as m) {<p class="f-error">{{ m }}</p>}
                   </div>
                   <div class="f-field">
-                    <label [for]="'pnat' + i">Nationality <span class="req">*</span></label>
+                    <label [for]="'pnat' + i">Nationality <span class="req">*</span>@if (prefilled().get('directors.' + i + '.nationality'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
                     <input [id]="'pnat' + i" class="f-input" [class.invalid]="err('directors.' + i + '.nationality')" [value]="p.nationality" (input)="setPerson(p.id, 'nationality', $any($event.target).value)" (blur)="touch('directors.' + i + '.nationality')" />
                     @if (err('directors.' + i + '.nationality'); as m) {<p class="f-error">{{ m }}</p>}
                   </div>
                   <div class="f-field">
-                    <label [for]="'pid' + i">{{ c.directors.idLabel }} <span class="req">*</span></label>
+                    <label [for]="'pid' + i">{{ c.directors.idLabel }} <span class="req">*</span>@if (prefilled().get('directors.' + i + '.idNumber'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
                     <input [id]="'pid' + i" class="f-input" [class.invalid]="err('directors.' + i + '.idNumber')" [value]="p.idNumber" (input)="setPerson(p.id, 'idNumber', $any($event.target).value)" (blur)="touch('directors.' + i + '.idNumber')" />
                     @if (err('directors.' + i + '.idNumber'); as m) {<p class="f-error">{{ m }}</p>}
                   </div>

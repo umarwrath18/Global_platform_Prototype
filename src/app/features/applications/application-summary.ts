@@ -1,3 +1,5 @@
+import { fmtDateTime } from '../../shared/merchant-ui';
+import { PREFILL_SOURCE_LABEL, provenance, valueAt } from '../../core/merchants/document-prefill';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
 import { registeredInCountry } from '../../core/merchants/application-rules';
 import { APPROVAL_PRIORITY_LABEL, ApplicationData, connectionTypeLabel, CountryApplication, DocumentRecord, FieldIssue, GlobalMerchant, merchantCategoryLabel, SECTION_LABEL, SectionKey } from '../../core/merchants/merchant-models';
@@ -18,6 +20,16 @@ import { DecimalPipe } from '@angular/common';
   styleUrl: './application-summary.scss',
 })
 export class ApplicationSummaryView {
+  protected readonly sourceLabel = PREFILL_SOURCE_LABEL;
+  protected readonly dateTime = fmtDateTime;
+  /** Where pre-filled values came from, and which were changed after (for Risk). */
+  protected readonly extraction = computed(() => {
+    const data = this.d();
+    const x = data.extraction;
+    if (!x?.fields.length) return null;
+    const p = provenance(data);
+    return { ...x, changed: x.fields.filter((f) => p.get(f.field) === 'edited').map((f) => ({ field: f.field, label: f.label, from: f.value, to: valueAt(data, f.field) })) };
+  });
   private readonly mccService = inject(MccService);
   readonly application = input.required<CountryApplication>();
   readonly merchant = input.required<GlobalMerchant>();
