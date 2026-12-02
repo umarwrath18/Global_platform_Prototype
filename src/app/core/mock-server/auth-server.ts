@@ -1228,6 +1228,7 @@ export class AuthServer {
       body: `${by.split(' (')[0]} at Mobi invited you to manage ${merchantName} in the Mobi Merchant Portal. Your sign-in ID is ${user.loginId}. Set your own password with the link below. It works once and expires in 72 hours. Mobi will never send you a password.`,
       link: `${linkBase}/accept-invite?token=${token}`,
       linkLabel: 'Set your password',
+      expiresInMin: 60,
     });
   }
 

@@ -113,15 +113,21 @@ export class ReadinessPanel {
     void this.run({ action: 'set_item', stage, key: item.key, done }, `${stage}:${item.key}`);
   }
 
+  /** The stage action whose error shows next to its button. */
+  protected readonly errorAt = signal<string | null>(null);
+
   protected async run(action: ReadinessAction, busyKey: string = action.action, message?: string) {
     this.busy.set(busyKey);
     this.error.set(null);
+    this.errorAt.set(null);
     try {
       const app = await this.api.readiness(this.application().id, action);
       if (action.action === 'confirm_go_live') void this.auth.refresh();
       this.changed.emit({ application: app, message });
     } catch (e) {
       this.error.set(toMerchantError(e).message ?? "We couldn't save that step. Please try again.");
+      // Stage buttons show the problem right below themselves (the top of the panel may be off screen).
+      this.errorAt.set(['confirm_onboarding', 'start_integration', 'request_go_live', 'confirm_go_live'].includes(action.action) ? action.action : null);
     } finally {
       this.busy.set(null);
     }

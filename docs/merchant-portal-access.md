@@ -7,9 +7,9 @@ key service; every value shown as simulated is simulated.
 
 - Every action Sales / Operations had is now Customer Support's (`cs`). There are no separate
   Sales / Ops logins. Old data that says `sales` is read as Customer Support.
-- **Go-live is four-eyes.** The Customer Support person who prepared and submitted an application
-  can't confirm its go-live; a different Customer Support person must (`SAME_PERSON`).
-- Demo: `123` (Sarah Lim) prepares; `MOBI-CS` (Mei Ling Wong) confirms go-live.
+- One Customer Support person can prepare, submit and (after Risk approval) take an application
+  live. A maker-checker on go-live exists behind the `goLiveFourEyes` option (off) for later.
+- Demo: `MOBI-CS` (Mei Ling Wong) for the full flow; `123` shows first-time authenticator setup.
 
 ## 2. Portal access
 
