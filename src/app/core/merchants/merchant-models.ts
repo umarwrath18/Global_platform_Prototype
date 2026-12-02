@@ -1,3 +1,4 @@
+import type { DocumentExtraction } from './document-prefill';
 import type { SuspensionEffect, SuspensionView } from './suspensions';
 // API contract for Merchant Management & Onboarding (Batch 2).
 // The UI depends only on these shapes; the simulated backend can be replaced by Mobi's
@@ -237,6 +238,8 @@ export interface ApplicationData {
   };
   directors: Director[];
   documents: DocumentRecord[];
+  /** Values pre-filled from a document (absent: typed in). See document-prefill.ts. */
+  extraction?: DocumentExtraction | null;
 }
 
 /** Where a field value was copied from when the application was created. */

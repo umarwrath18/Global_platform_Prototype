@@ -34,7 +34,8 @@
               "src/styles.scss"
             ],
             "allowedCommonJsDependencies": [
-              "qrcode"
+              "qrcode",
+              "pako"
             ]
           },
           "configurations": {
@@ -111,7 +112,8 @@
               "src/styles.scss"
             ],
             "allowedCommonJsDependencies": [
-              "qrcode"
+              "qrcode",
+              "pako"
             ],
             "index": "projects/merchant-portal/src/index.html",
             "outputPath": "dist/merchant-portal"

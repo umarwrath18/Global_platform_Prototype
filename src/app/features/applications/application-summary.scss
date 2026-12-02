@@ -161,3 +161,11 @@ span.missing {
   background: var(--danger-bg);
   color: var(--danger);
 }
+
+.prefill-sum {
+  background: var(--mobi-blue-tint);
+  h3 { display: inline-flex; align-items: center; gap: 6px; }
+  .pf-line { margin: 0; font-size: 13px; }
+  .pf-warn { display: flex; gap: 6px; align-items: center; margin: 8px 0 0; font-size: 13px; color: var(--danger); }
+  .pf-changes { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+}

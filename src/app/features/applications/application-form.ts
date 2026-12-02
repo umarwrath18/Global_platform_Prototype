@@ -27,6 +27,8 @@ import { isStrictValidation } from '../../core/merchants/validation-mode';
 import { ApplicationSummaryView } from './application-summary';
 import { MccPicker } from '../../shared/mcc-picker';
 import { PhoneField } from '../../shared/phone-field';
+import { applyValues, DocumentExtraction, provenance } from '../../core/merchants/document-prefill';
+import { PrefillApplied, PrefillPanel } from './prefill-panel';
 
 type Step = SectionKey | 'review';
 const STEPS: Step[] = [...SECTION_ORDER, 'review'];
@@ -38,7 +40,7 @@ const newId = () => `n${Date.now().toString(36)}${uid++}`;
 @Component({
   selector: 'app-application-form',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, RouterLink, ApplicationSummaryView, MccPicker, PhoneField],
+  imports: [Icon, RouterLink, ApplicationSummaryView, MccPicker, PhoneField, PrefillPanel],
   templateUrl: './application-form.html',
   styleUrl: './application-form.scss',
 })
@@ -113,6 +115,8 @@ export class ApplicationForm implements OnInit {
     for (const p of this.application().prefill) {
       map.set(p.field, p.from === 'global_profile' ? 'From profile' : `From ${p.country} application`);
     }
+    // Pre-filled from a document: still as read, or changed after.
+    for (const [field, state] of provenance(this.data())) map.set(field, state === 'document' ? 'From document' : 'Changed after pre-fill');
     return map;
   });
 
@@ -285,6 +289,30 @@ export class ApplicationForm implements OnInit {
 
   protected removeDoc(id: string) {
     this.edit((d) => (d.documents = d.documents.filter((x) => x.id !== id)));
+  }
+
+  /** Applies reviewed values from a document, records where they came from, and attaches the file if asked. */
+  protected applyPrefill(e: PrefillApplied) {
+    const d = applyValues(this.data(), e.values);
+    const kept = (this.data().extraction?.fields ?? []).filter((f) => !e.values.some((v) => v.field === f.field));
+    d.extraction = {
+      source: e.result.source,
+      fileName: e.result.fileName,
+      simulated: e.result.simulated,
+      extractedAt: Date.now(),
+      by: e.by,
+      fields: [...kept, ...e.values.map((v) => ({ field: v.field, label: v.label, value: v.value }))],
+      warnings: e.result.warnings,
+    } satisfies DocumentExtraction;
+    if (e.attach) {
+      const id = newId() + Math.random().toString(36).slice(2, 6);
+      void this.files.put(id, e.attach.file);
+      d.documents = [...d.documents.filter((x) => x.type !== e.attach!.type), { id, type: e.attach.type, fileName: e.attach.file.name, sizeKb: Math.max(1, Math.round(e.attach.file.size / 1024)), uploadedAt: Date.now(), sample: false }];
+    }
+    this.data.set(d);
+    const first = e.values[0]?.field.split('.')[0] as SectionKey | undefined;
+    if (first) this.go(first);
+    this.message.set({ tone: 'success', text: `${e.values.length} field${e.values.length === 1 ? '' : 's'} filled from ${e.result.fileName}${e.attach ? ' (file attached as a document)' : ''}. Check each section, then save the draft.` });
   }
 
   protected issuesBySection = computed(() => SECTION_ORDER.map((s) => ({ section: s, items: this.issues().filter((i) => i.section === s) })).filter((g) => g.items.length));
