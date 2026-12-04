@@ -178,6 +178,18 @@ Missed the preview? As `MOBI-CS`, open the merchant → **Merchant Portal access
 invitation**; the new preview shows in that tab (the old link stops working). Use the shared site
 (`…vercel.app/login` and `…vercel.app/merchant/`) in one browser so both apps see the same data.
 
+## Passkeys (sign in with Touch ID, Face ID, Windows Hello or a phone)
+
+1. Sign in as usual (e.g. `MOBI-CS`). Choose **Add a passkey** on the prompt, or go to **Account
+   security → Add a passkey**. Enter a code from the Demo authenticator, then confirm with your
+   device (fingerprint, face, PIN or phone).
+2. Sign out, then choose **Sign in with a passkey** on the login page: no password or code.
+3. Any **Confirm it's you** step (e.g. suspend a merchant) now offers **Use passkey instead**.
+4. Remove it from **Account security** (asks for a code or passkey).
+
+Works on a real device and browser on the shared site. A passkey made on a preview link only works
+on that link.
+
 ## Pre-fill an application from a document
 
 As `MOBI-CS`, open a draft application (e.g. **APP-2026-0015**, Malaysia). In *Fill in manually, or

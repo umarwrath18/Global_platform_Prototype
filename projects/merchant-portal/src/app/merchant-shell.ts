@@ -4,6 +4,7 @@ import { AuthService } from '@gp/core/auth/auth.service';
 import { MerchantSelfApi } from '@gp/core/merchants/merchant-self-api.service';
 import { Icon, IconName } from '@gp/shared/icon';
 import { MobiLogo } from '@gp/shared/mobi-logo';
+import { PasskeyNudge } from '@gp/shared/passkey-nudge';
 
 /** Merchant navigation. */
 const NAV: { label: string; icon: IconName; link: string }[] = [
@@ -21,7 +22,7 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
 @Component({
   selector: 'app-merchant-shell',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MobiLogo, Icon],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MobiLogo, Icon, PasskeyNudge],
   styleUrl: '../../../../src/app/shared/portal-shell.scss',
   styles: `
     .sandbox-banner { display: flex; gap: 10px; align-items: flex-start; margin: 16px 24px 0; padding: 12px 16px; border: 1px solid var(--warning-border, #f5c46b); border-radius: 10px; background: var(--warning-tint, #fff8e6); font-size: 13px; line-height: 1.5; }
@@ -100,6 +101,7 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
               <div><strong>Sandbox mode.</strong> You’re not live yet{{ sandbox() }}. Build and test with your sandbox keys under <a routerLink="/api-keys">API keys</a>. Live data and production keys appear when Mobi takes a country live.</div>
             </div>
           }
+          <app-passkey-nudge />
           <router-outlet />
         </div>
       </div>

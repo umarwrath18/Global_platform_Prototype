@@ -5,6 +5,7 @@ import { ClientError, toClientError } from '../../core/api/api-error';
 import { APP_PORTAL } from '../../core/app-portal';
 import { safeReturnUrl } from '../../core/auth/auth.guards';
 import { AuthService, SignedOutReason } from '../../core/auth/auth.service';
+import { PasskeyCancelled, PasskeyService } from '../../core/auth/passkey.service';
 import { DEMO_PASSWORD, demoAccountsFor } from '../../core/mock-server/seed';
 import { Icon } from '../../shared/icon';
 import { AuthShell } from './auth-shell';
@@ -58,6 +59,9 @@ export class Login {
   protected readonly showPassword = signal(false);
   protected readonly showSamples = signal(false);
   protected readonly error = signal<ClientError | null>(null);
+  protected readonly passkeys = inject(PasskeyService);
+  protected readonly passkeyBusy = signal(false);
+  protected readonly passkeyError = signal<string | null>(null);
   protected readonly lockedUntil = signal(0);
   protected readonly now = signal(Date.now());
   protected readonly notice = signal<Notice | null>(null);
@@ -124,6 +128,27 @@ export class Login {
   protected fillSample(loginId: string) {
     this.form.patchValue({ loginId, password: DEMO_PASSWORD });
     this.showSamples.set(false);
+  }
+
+  /** Passkey sign-in: both factors in one step (device + biometric / PIN). */
+  protected async signInWithPasskey() {
+    this.passkeyBusy.set(true);
+    this.passkeyError.set(null);
+    this.error.set(null);
+    try {
+      const session = this.auth.completePasskeySignIn(await this.passkeys.signIn());
+      await this.router.navigateByUrl(safeReturnUrl(this.route.snapshot.queryParamMap.get('returnUrl')) ?? session.landingPath);
+    } catch (e) {
+      if (e instanceof PasskeyCancelled) this.passkeyError.set(e.message);
+      else {
+        const err = toClientError(e);
+        if (err.code === 'PASSKEY_UNKNOWN') this.passkeyError.set('This passkey isn’t registered with Mobi (it may have been removed). Sign in with your password and code.');
+        else if (err.code === 'PASSKEY_INVALID' || err.code === 'PASSKEY_CHALLENGE_EXPIRED') this.passkeyError.set('The passkey couldn’t be verified. Try again.');
+        else this.error.set(err);
+      }
+    } finally {
+      this.passkeyBusy.set(false);
+    }
   }
 
   protected async submit() {

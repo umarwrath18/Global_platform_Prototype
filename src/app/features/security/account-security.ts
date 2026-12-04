@@ -6,6 +6,7 @@ import { SecurityApi } from '../../core/auth/security-api.service';
 import { AuthenticatorQr } from '../../shared/authenticator-qr';
 import { DemoAuthenticatorService } from '../../shared/demo-authenticator';
 import { Icon } from '../../shared/icon';
+import { PasskeysPanel } from './passkeys-panel';
 import { fmtDateTime, fmtRelative } from '../../shared/merchant-ui';
 
 type ReplaceStep = 'idle' | 'current' | 'new' | 'done' | 'unavailable';
@@ -14,7 +15,7 @@ type ReplaceStep = 'idle' | 'current' | 'new' | 'done' | 'unavailable';
 @Component({
   selector: 'app-account-security',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, AuthenticatorQr],
+  imports: [Icon, AuthenticatorQr, PasskeysPanel],
   templateUrl: './account-security.html',
   styleUrl: './security.scss',
 })
@@ -53,6 +54,12 @@ export class AccountSecurity {
     } catch {
       this.loadError.set(true);
     }
+  }
+
+  protected async onPasskeys(message: string) {
+    await this.load();
+    this.toast.set(message);
+    setTimeout(() => this.toast.set(null), 5000);
   }
 
   protected errorText(): string | null {

@@ -108,6 +108,20 @@ export class AuthService {
     return this.signedIn(res);
   }
 
+  /** A passkey sign-in completed both factors: start the session. */
+  completePasskeySignIn(res: SignedInResponse): SessionView {
+    return this.signedIn(res);
+  }
+
+  /** Refreshes the session view (e.g. after adding or removing a passkey). */
+  async reloadSession() {
+    try {
+      this.sessionState.set(await firstValueFrom(this.http.get<SessionView>('/api/auth/session?touch=false')));
+    } catch {
+      /* keep the current view */
+    }
+  }
+
   /** Abandons the 2FA step (sign out before access was granted). */
   cancelPending() {
     this.setPending(null);
