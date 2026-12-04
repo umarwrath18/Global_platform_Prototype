@@ -25,12 +25,14 @@
       </div>
       <div class="panel-body">
         <dl class="kv">
-          <div><dt>Method</dt><dd>Authenticator app<span class="dd-note">Time-based 6-digit code</span></dd></div>
+          <div><dt>Method</dt><dd>Authenticator app<span class="dd-note">Time-based 6-digit code{{ v.passkeys?.length ? ' · or a passkey' : '' }}</span></dd></div>
           <div><dt>Registered</dt><dd>{{ v.enrolledAt ? dateTime(v.enrolledAt) : '—' }}</dd></div>
           <div><dt>Last used</dt><dd>{{ v.lastUsedAt ? rel(v.lastUsedAt) : '—' }}</dd></div>
         </dl>
       </div>
     </section>
+
+    <app-passkeys-panel [items]="v.passkeys ?? []" (changed)="onPasskeys($event)" />
 
     <!-- ---------------------------------------------- Replace authenticator (FR-06) -->
     <section class="panel-card">

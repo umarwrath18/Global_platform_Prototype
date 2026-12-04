@@ -27,6 +27,8 @@ export interface SessionView {
   portal: 'internal' | 'merchant';
   /** The merchant a merchant user belongs to; null for internal users. */
   merchant: { id: string; name: string } | null;
+  /** Passkeys registered by this user (0: none). */
+  passkeys?: number;
   idleExpiresAt: number;
   absoluteExpiresAt: number;
 }
@@ -76,6 +78,25 @@ export interface AccountSecurityView {
   status: MfaStatus;
   enrolledAt: number | null;
   lastUsedAt: number | null;
+  passkeys?: PasskeyView[];
+}
+
+/** A passkey as the user sees it (the public key is never sent back). */
+export interface PasskeyView {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+
+/** WebAuthn options from the server (all binary values base64url). */
+export interface PasskeyOptions {
+  challenge: string;
+  rpId: string;
+  timeoutMs: number;
+  /** Credential IDs the user already has (excluded at registration, allowed at step-up). */
+  credentialIds: string[];
+  user?: { id: string; name: string; displayName: string };
 }
 
 export interface ReplaceAuthenticatorStart extends AuthenticatorEnrolment {
@@ -174,6 +195,10 @@ export interface OtpVerifyResponse {
 }
 
 export type ApiErrorCode =
+  | 'PASSKEY_INVALID'
+  | 'PASSKEY_UNKNOWN'
+  | 'PASSKEY_CHALLENGE_EXPIRED'
+  | 'PASSKEY_DUPLICATE'
   | 'INVITE_INVALID'
   | 'INVITE_EXPIRED'
   | 'INVITE_USED'

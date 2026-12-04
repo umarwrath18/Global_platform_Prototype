@@ -1,3 +1,4 @@
+import { PasskeyNudge } from './passkey-nudge';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
@@ -82,7 +83,7 @@ interface SearchHit {
 @Component({
   selector: 'app-portal-shell',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, MobiLogo, Icon],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, MobiLogo, Icon, PasskeyNudge],
   templateUrl: './portal-shell.html',
   styleUrl: './portal-shell.scss',
   host: {

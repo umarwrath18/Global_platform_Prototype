@@ -1,4 +1,6 @@
-import { AfterViewInit, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, Component, computed, DestroyRef, ElementRef, inject, input, output, signal, viewChild } from '@angular/core';
+import { AuthService } from '../core/auth/auth.service';
+import { PasskeyCancelled, PasskeyService } from '../core/auth/passkey.service';
 import { DemoAuthenticatorService } from './demo-authenticator';
 import { Icon } from './icon';
 
@@ -39,7 +41,13 @@ let nextId = 0;
           (keydown.enter)="submit()"
         />
         @if (error(); as e) {<p class="f-error" [id]="id + '-e'" role="alert">{{ e }}</p>}
+        @if (passkeyError(); as pe) {<p class="f-error" role="alert">{{ pe }}</p>}
       </div>
+      @if (canUsePasskey()) {
+        <button type="button" class="btn cp-passkey" (click)="usePasskey()" [disabled]="busy() || passkeyBusy()">
+          @if (passkeyBusy()) {<span class="spinner" aria-hidden="true"></span>} @else {<app-icon name="key" [size]="16" />}Use passkey instead
+        </button>
+      }
       <div class="sheet-confirm-actions">
         <button type="button" class="btn" (click)="cancelled.emit()" [disabled]="busy()">Back</button>
         <button type="button" class="btn" [class.primary]="tone() === 'primary'" [class.danger]="tone() === 'danger'" (click)="submit()" [disabled]="busy() || code().length !== 6">
@@ -55,6 +63,7 @@ let nextId = 0;
     .cp-field { display: flex; flex-direction: column; gap: 6px; }
     .cp-field .f-label { margin: 0; }
     .f-error { margin: 0; color: var(--danger); font-size: 13px; }
+    .cp-passkey { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
   `,
 })
 export class CodePrompt implements AfterViewInit {
@@ -68,6 +77,25 @@ export class CodePrompt implements AfterViewInit {
   readonly cancelled = output<void>();
 
   protected readonly id = `code-${++nextId}`;
+  private readonly passkeys = inject(PasskeyService);
+  private readonly session = inject(AuthService).session;
+  /** Offered when this browser supports passkeys and the user has at least one. */
+  protected readonly canUsePasskey = computed(() => this.passkeys.supported && (this.session()?.passkeys ?? 0) > 0);
+  protected readonly passkeyBusy = signal(false);
+  protected readonly passkeyError = signal<string | null>(null);
+
+  /** Confirms with a passkey: emits a "passkey:…" value the server accepts where a code would go. */
+  protected async usePasskey() {
+    this.passkeyBusy.set(true);
+    this.passkeyError.set(null);
+    try {
+      this.confirmed.emit(await this.passkeys.stepUpCode());
+    } catch (e) {
+      this.passkeyError.set(e instanceof PasskeyCancelled ? e.message : 'The passkey didn’t work. Use the 6-digit code instead.');
+    } finally {
+      this.passkeyBusy.set(false);
+    }
+  }
   protected readonly code = signal('');
   private readonly field = viewChild<ElementRef<HTMLInputElement>>('field');
 
@@ -108,5 +136,6 @@ export function codeProblem(code: string | undefined, attemptsRemaining?: number
   if (code === 'MFA_CODE_INVALID') return `Incorrect code.${attemptsRemaining ? ` ${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} left` : ''}`;
   if (code === 'MFA_CODE_REUSED') return 'Code already used. Wait for a new code.';
   if (code === 'MFA_BLOCKED') return 'Sign-in blocked. Contact Mobi Support.';
+  if (code === 'PASSKEY_INVALID' || code === 'PASSKEY_UNKNOWN' || code === 'PASSKEY_CHALLENGE_EXPIRED') return 'The passkey couldn’t be verified. Try again, or use the 6-digit code.';
   return null;
 }

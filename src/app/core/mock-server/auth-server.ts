@@ -20,6 +20,8 @@ import {
   WorkspaceContext,
 } from '../api/models';
 import { checkPassword } from '../api/password-policy';
+import type { PasskeyOptions, PasskeyView } from '../api/models';
+import { AssertionJson, AttestationJson, b64urlDecode, b64urlEncode, checkAuthData, checkClientData, COSE_ES256, COSE_RS256, decodePasskeyCode, verifyAssertionSignature, WebAuthnError } from './webauthn';
 import { constantTimeEqual, DEFAULT_PBKDF2_ITERATIONS, hashPassword, randomOtp, randomToken, sha256Hex, verifyPassword } from './crypto';
 import { BASE_CURRENCY, COUNTRY_CATALOGUE, DEMO_PASSWORD, ROLES, SEED_ACCOUNTS, SEED_USERS, SeedAccount, SeedUser, StaffTeam } from './seed';
 import { generateTotpSecret, otpauthUri, SecretVault, secondsLeftInStep, TOTP, totpAt, verifyTotp } from './totp';
@@ -243,6 +245,9 @@ interface Db {
   stepUps: StepUpRec[];
   resetRequests: ResetRequestRec[];
   alerts: AlertRec[];
+  /** Absent in data saved before passkeys. */
+  passkeys?: PasskeyRec[];
+  webauthnChallenges?: WebAuthnChallengeRec[];
 }
 
 export interface ServerResponse<T = unknown> {
@@ -279,7 +284,30 @@ export interface AuthServerOptions {
   fixedTeams?: boolean;
   /** Looks up a merchant's legal name for merchant users' sessions. */
   merchantName?: (merchantId: string) => string | null;
+  /** WebAuthn relying party: the site passkeys are bound to. Defaults to the page's origin. */
+  webauthn?: () => { rpId: string; origin: string };
 }
+
+interface PasskeyRec {
+  id: string;
+  userId: string;
+  name: string;
+  /** SPKI public key (base64url). The private key never leaves the user's device. */
+  publicKey: string;
+  alg: number;
+  signCount: number;
+  transports: string[];
+  createdAt: number;
+  lastUsedAt: number | null;
+}
+interface WebAuthnChallengeRec {
+  challenge: string;
+  purpose: 'register' | 'login' | 'step_up';
+  userId: string | null;
+  expiresAt: number;
+}
+const PASSKEY_CHALLENGE_TTL_MS = 5 * 60_000;
+const MAX_PASSKEYS = 10;
 
 class HttpError {
   constructor(
@@ -337,6 +365,14 @@ export class AuthServer {
           : { status: 204, body: await this.adminWaive(token, roleHeader, userId, body) };
       }
       switch (route) {
+        case 'POST /api/auth/passkey/options':
+          return { status: 200, body: await this.passkeyOptions(token, body) };
+        case 'POST /api/auth/passkey/login':
+          return { status: 200, body: await this.passkeyLogin(body) };
+        case 'POST /api/account/security/passkeys':
+          return { status: 201, body: await this.addPasskey(token, body) };
+        case 'POST /api/account/security/passkeys/remove':
+          return { status: 200, body: await this.removePasskey(token, body) };
         case 'POST /api/auth/login':
           return { status: 200, body: await this.login(body) };
         case 'POST /api/auth/mfa/setup':
@@ -608,6 +644,170 @@ export class AuthServer {
     return fail(400, 'MFA_CODE_INVALID', { attemptsRemaining: MFA_POLICY.maxConsecutiveFailures + 1 - mfa.failures });
   }
 
+  // ----------------------------------------------------------------- passkeys
+
+  private rp() {
+    return this.opts.webauthn?.() ?? { rpId: location.hostname, origin: location.origin };
+  }
+
+  /**
+   * One second factor for step-up: a 6-digit authenticator code, or a passkey assertion sent as
+   * "passkey:…" (see webauthn.ts). Wrong codes count towards the block; a passkey that doesn't verify
+   * is refused (it can't be guessed, so it doesn't count).
+   */
+  private async checkSecondFactor(db: Db, user: UserRec, code: unknown, context: 'sign_in' | 'step_up') {
+    const raw = typeof code === 'string' ? code.trim() : '';
+    const assertion = decodePasskeyCode(raw);
+    if (assertion) {
+      if (db.mfa[user.id]?.blockedAt) fail(423, 'MFA_BLOCKED');
+      await this.verifyPasskeyAssertion(db, assertion, 'step_up', user.id);
+      this.audit(db, 'MFA_VERIFIED', { userId: user.id, accountId: user.accountId, detail: `${context}; passkey` });
+      return;
+    }
+    if (!/^\d{6}$/.test(raw)) fail(400, 'VALIDATION_FAILED');
+    await this.checkCurrentCode(db, user, raw, context);
+  }
+
+  /** Challenge (and, for registration or step-up, the user's credentials) for a passkey ceremony. */
+  private async passkeyOptions(token: string | null, body: any): Promise<PasskeyOptions> {
+    const purpose = body?.purpose === 'register' || body?.purpose === 'step_up' ? body.purpose : 'login';
+    // Adding a sign-in method is sensitive: a fresh authenticator code or passkey (5-minute window).
+    if (purpose === 'register') await this.stepUp(token, body?.code);
+    const db = this.load();
+    const { rpId } = this.rp();
+    let user: UserRec | null = null;
+    if (purpose !== 'login') {
+      user = (await this.requireSession(db, token, false)).user;
+      if (purpose === 'register') {
+        if ((db.passkeys ?? []).filter((p) => p.userId === user!.id).length >= MAX_PASSKEYS) fail(409, 'VALIDATION_FAILED');
+      }
+    }
+    const challenge = b64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+    const now = this.now();
+    db.webauthnChallenges = [...(db.webauthnChallenges ?? []).filter((c) => c.expiresAt > now).slice(-50), { challenge, purpose, userId: user?.id ?? null, expiresAt: now + PASSKEY_CHALLENGE_TTL_MS }];
+    this.save(db);
+    const mine = user ? (db.passkeys ?? []).filter((p) => p.userId === user!.id).map((p) => p.id) : [];
+    return {
+      challenge,
+      rpId,
+      timeoutMs: PASSKEY_CHALLENGE_TTL_MS,
+      credentialIds: mine,
+      ...(purpose === 'register' && user ? { user: { id: b64urlEncode(new TextEncoder().encode(user.id)), name: user.loginId, displayName: user.name } } : {}),
+    };
+  }
+
+  /** Uses up the challenge named in the client data, if it's ours, unexpired and for this purpose. */
+  private takeChallenge(db: Db, clientDataB64: unknown, purpose: WebAuthnChallengeRec['purpose'], userId: string | null): WebAuthnChallengeRec {
+    let challenge = '';
+    try {
+      challenge = JSON.parse(new TextDecoder().decode(b64urlDecode(String(clientDataB64)))).challenge ?? '';
+    } catch {
+      fail(400, 'PASSKEY_INVALID');
+    }
+    const rec = (db.webauthnChallenges ?? []).find((c) => c.challenge === challenge && c.purpose === purpose && (userId === null || c.userId === userId));
+    db.webauthnChallenges = (db.webauthnChallenges ?? []).filter((c) => c !== rec);
+    if (!rec || rec.expiresAt <= this.now()) {
+      this.save(db);
+      fail(410, 'PASSKEY_CHALLENGE_EXPIRED');
+    }
+    return rec!;
+  }
+
+  /** Verifies a sign-in or step-up assertion; returns the passkey (counter and last use updated). */
+  private async verifyPasskeyAssertion(db: Db, a: AssertionJson, purpose: 'login' | 'step_up', userId: string | null): Promise<PasskeyRec> {
+    if (!a || typeof a.id !== 'string' || typeof a.clientDataJSON !== 'string' || typeof a.authenticatorData !== 'string' || typeof a.signature !== 'string') fail(400, 'PASSKEY_INVALID');
+    const rec = this.takeChallenge(db, a.clientDataJSON, purpose, userId);
+    const pk = (db.passkeys ?? []).find((p) => p.id === a.id && (userId === null || p.userId === userId));
+    if (!pk) {
+      this.audit(db, 'PASSKEY_UNKNOWN', { userId: userId ?? undefined, detail: purpose });
+      this.save(db);
+      fail(401, 'PASSKEY_UNKNOWN');
+    }
+    const { rpId, origin } = this.rp();
+    try {
+      checkClientData(a.clientDataJSON, 'webauthn.get', rec.challenge, origin);
+      const { signCount, bytes } = await checkAuthData(a.authenticatorData, rpId);
+      if (!(await verifyAssertionSignature(pk!.alg, pk!.publicKey, bytes, a.clientDataJSON, a.signature))) throw new WebAuthnError('signature');
+      // A counter that goes backwards suggests a cloned authenticator (synced passkeys report 0).
+      if (signCount !== 0 && pk!.signCount !== 0 && signCount <= pk!.signCount) throw new WebAuthnError('counter');
+      pk!.signCount = signCount;
+    } catch (e) {
+      this.audit(db, 'PASSKEY_FAILED', { userId: pk!.userId, detail: `${purpose}; ${(e as Error).message}` });
+      this.save(db);
+      fail(401, 'PASSKEY_INVALID');
+    }
+    pk!.lastUsedAt = this.now();
+    return pk!;
+  }
+
+  /** Sign-in with a passkey: it counts as both factors (possession + biometric / PIN). */
+  private async passkeyLogin(body: any): Promise<SignedInResponse> {
+    const db = this.load();
+    const pk = await this.verifyPasskeyAssertion(db, body?.credential, 'login', null);
+    const user = db.users.find((u) => u.id === pk.userId)!;
+    const account = db.accounts.find((a) => a.id === user.accountId)!;
+    const denial = this.statusDenial(account.status, user.status);
+    if (denial) {
+      this.save(db);
+      fail(403, denial);
+    }
+    const userPortal = user.portal === 'merchant' ? 'merchant' : 'internal';
+    if ((body?.portal === 'internal' || body?.portal === 'merchant') && body.portal !== userPortal) {
+      this.audit(db, 'LOGIN_WRONG_PORTAL', { userId: user.id, accountId: account.id, detail: `passkey; ${userPortal}_user_at_${body.portal}_portal` });
+      this.save(db);
+      fail(403, 'WRONG_PORTAL');
+    }
+    if (db.mfa[user.id]?.blockedAt) {
+      this.audit(db, 'LOGIN_BLOCKED_MFA', { userId: user.id, accountId: account.id, detail: 'passkey' });
+      this.save(db);
+      fail(423, 'MFA_BLOCKED');
+    }
+    delete db.loginThrottle[user.loginId.toUpperCase()];
+    this.audit(db, 'LOGIN_SUCCESS', { userId: user.id, accountId: account.id, detail: `passkey "${pk.name}"` });
+    return this.createSession(db, user);
+  }
+
+  /** Registers a passkey for the signed-in user (after a fresh authenticator code or passkey). */
+  private async addPasskey(token: string | null, body: any): Promise<PasskeyView> {
+    const db = this.load();
+    const { user } = await this.requireSession(db, token, false);
+    const c = body?.credential as AttestationJson;
+    if (!c || typeof c.id !== 'string' || typeof c.clientDataJSON !== 'string' || typeof c.authenticatorData !== 'string' || typeof c.publicKey !== 'string' || ![COSE_ES256, COSE_RS256].includes(c.alg)) fail(400, 'PASSKEY_INVALID');
+    const rec = this.takeChallenge(db, c.clientDataJSON, 'register', user.id);
+    const { rpId, origin } = this.rp();
+    let signCount = 0;
+    try {
+      checkClientData(c.clientDataJSON, 'webauthn.create', rec.challenge, origin);
+      signCount = (await checkAuthData(c.authenticatorData, rpId)).signCount;
+    } catch (e) {
+      this.audit(db, 'PASSKEY_FAILED', { userId: user.id, accountId: user.accountId, detail: `register; ${(e as Error).message}` });
+      this.save(db);
+      fail(400, 'PASSKEY_INVALID');
+    }
+    if ((db.passkeys ?? []).some((p) => p.id === c.id)) fail(409, 'PASSKEY_DUPLICATE');
+    const name = (typeof body?.name === 'string' ? body.name.trim() : '').slice(0, 60) || 'Passkey';
+    const pk: PasskeyRec = { id: c.id, userId: user.id, name, publicKey: c.publicKey, alg: c.alg, signCount, transports: Array.isArray(c.transports) ? c.transports.slice(0, 6).map(String) : [], createdAt: this.now(), lastUsedAt: null };
+    (db.passkeys ??= []).push(pk);
+    this.audit(db, 'PASSKEY_ADDED', { userId: user.id, accountId: user.accountId, detail: name });
+    this.notify(db, user, 'A passkey was added to your Mobi account', `A passkey (“${name}”) was added to your account. If this wasn't you, contact Mobi Support now.`);
+    this.save(db);
+    return { id: pk.id, name: pk.name, createdAt: pk.createdAt, lastUsedAt: null };
+  }
+
+  /** Removes one of the signed-in user's passkeys (fresh authenticator code or passkey). */
+  private async removePasskey(token: string | null, body: any): Promise<{ removed: string }> {
+    await this.stepUp(token, body?.code);
+    const db = this.load();
+    const { user } = await this.requireSession(db, token, false);
+    const pk = (db.passkeys ?? []).find((p) => p.id === body?.id && p.userId === user.id);
+    if (!pk) fail(404, 'NOT_FOUND');
+    db.passkeys = db.passkeys!.filter((p) => p !== pk);
+    this.audit(db, 'PASSKEY_REMOVED', { userId: user.id, accountId: user.accountId, detail: pk!.name });
+    this.notify(db, user, 'A passkey was removed from your Mobi account', `The passkey “${pk!.name}” was removed. If this wasn't you, contact Mobi Support now.`);
+    this.save(db);
+    return { removed: pk!.id };
+  }
+
   private async createSession(db: Db, user: UserRec): Promise<SignedInResponse> {
     const token = randomToken();
     const now = this.now();
@@ -637,6 +837,7 @@ export class AuthServer {
       status: m.blockedAt ? 'blocked' : m.status,
       enrolledAt: m.enrolledAt,
       lastUsedAt: m.lastUsedAt,
+      passkeys: (db.passkeys ?? []).filter((p) => p.userId === user.id).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt })),
     };
   }
 
@@ -769,10 +970,10 @@ export class AuthServer {
   /** FR-07 identity verification of the administrator: a fresh code from their own authenticator. */
   private async adminStepUp(token: string | null, roleHeader: string | null, body: any): Promise<StepUpResponse> {
     const code = typeof body?.code === 'string' ? body.code.trim() : '';
-    if (!/^\d{6}$/.test(code)) fail(400, 'VALIDATION_FAILED');
+    if (!code) fail(400, 'VALIDATION_FAILED');
     const db = this.load();
     const { user, actor } = await this.requireStaff(db, token, roleHeader, ['support', 'security']);
-    await this.checkCurrentCode(db, user, code, 'step_up');
+    await this.checkSecondFactor(db, user, code, 'step_up');
     const stepUpToken = randomToken();
     db.stepUps = db.stepUps.filter((s) => !(s.userId === user.id && s.purpose === 'admin'));
     db.stepUps.push({ tokenHash: await sha256Hex(stepUpToken), userId: user.id, purpose: 'admin', expiresAt: this.now() + MFA_POLICY.stepUpTtlMs, pendingSecretEnc: null, attempts: 0 });
@@ -823,6 +1024,9 @@ export class AuthServer {
 
     // The old secret is deleted; the user must register a new authenticator.
     db.mfa[target.id] = emptyMfa();
+    const passkeysRemoved = (db.passkeys ?? []).filter((p) => p.userId === target.id).length;
+    db.passkeys = (db.passkeys ?? []).filter((p) => p.userId !== target.id);
+    if (passkeysRemoved) this.audit(db, 'PASSKEY_REMOVED', { userId: target.id, accountId: target.accountId, detail: `admin reset; ${passkeysRemoved} passkey(s)` });
     db.challenges = db.challenges.filter((c) => c.userId !== target.id);
     db.stepUps = db.stepUps.filter((s) => s.userId !== target.id);
     const revoked = this.revokeSessions(db, (s) => s.userId === target.id, 'MFA_RESET');
@@ -941,6 +1145,7 @@ export class AuthServer {
       landingPath: '/dashboard',
       portal: user.portal === 'merchant' ? 'merchant' : 'internal',
       merchant: user.portal === 'merchant' && user.merchantId ? { id: user.merchantId, name: this.opts.merchantName?.(user.merchantId) ?? account.name } : null,
+      passkeys: (db.passkeys ?? []).filter((p) => p.userId === user.id).length,
       idleExpiresAt: session.lastSeenAt + AUTH_POLICY.sessionIdleMs,
       absoluteExpiresAt: session.absoluteExpiresAt,
     };
@@ -1281,9 +1486,8 @@ export class AuthServer {
     await this.ensureSeeded();
     const db = this.load();
     const { user } = await this.requireSession(db, token, false);
-    if (typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) fail(400, 'VALIDATION_FAILED');
     try {
-      await this.checkCurrentCode(db, user, (code as string).trim(), 'step_up');
+      await this.checkSecondFactor(db, user, code, 'step_up');
     } finally {
       this.save(db);
     }
@@ -1302,9 +1506,8 @@ export class AuthServer {
     const now = this.now();
     if (db.stepUps.some((s) => s.tokenHash === hash && s.userId === user.id && s.purpose === 'pricing' && s.expiresAt > now)) return;
     if (code === undefined || code === null || code === '') fail(403, 'MFA_CODE_REQUIRED');
-    if (typeof code !== 'string' || !/^\d{6}$/.test(code.trim())) fail(400, 'VALIDATION_FAILED');
     try {
-      await this.checkCurrentCode(db, user, (code as string).trim(), 'step_up');
+      await this.checkSecondFactor(db, user, code, 'step_up');
       db.stepUps = db.stepUps.filter((s) => !(s.userId === user.id && s.purpose === 'pricing'));
       db.stepUps.push({ tokenHash: hash, userId: user.id, purpose: 'pricing', expiresAt: now + MFA_POLICY.stepUpTtlMs, pendingSecretEnc: null, attempts: 0 });
     } finally {

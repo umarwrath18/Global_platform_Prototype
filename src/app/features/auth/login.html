@@ -118,6 +118,16 @@
     </button>
   </form>
 
+  @if (passkeys.supported) {
+    <div class="or" aria-hidden="true"><span>or</span></div>
+    @if (passkeyError(); as pe) {<p class="field-error passkey-error" role="alert"><app-icon name="alert-circle" [size]="16" />{{ pe }}</p>}
+    <button type="button" class="btn-secondary passkey-btn" (click)="signInWithPasskey()" [disabled]="busy() || passkeyBusy() || isLocked()">
+      @if (passkeyBusy()) {<span class="spinner" aria-hidden="true"></span>} @else {<app-icon name="key" [size]="18" />}
+      Sign in with a passkey
+    </button>
+    <p class="passkey-hint">Use Touch ID, Face ID, Windows Hello or your phone. No password or code needed.</p>
+  }
+
   <hr class="divider" />
   <p class="help">
     Need help accessing your account?
