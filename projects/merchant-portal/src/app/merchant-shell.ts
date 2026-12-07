@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, signa
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '@gp/core/auth/auth.service';
 import { MerchantSelfApi } from '@gp/core/merchants/merchant-self-api.service';
+import { PortalAccountService } from '@gp/core/merchants/portal-account.service';
 import { Icon, IconName } from '@gp/shared/icon';
 import { MobiLogo } from '@gp/shared/mobi-logo';
 import { PasskeyNudge } from '@gp/shared/passkey-nudge';
@@ -25,6 +26,11 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
   imports: [RouterOutlet, RouterLink, RouterLinkActive, MobiLogo, Icon, PasskeyNudge],
   styleUrl: '../../../../src/app/shared/portal-shell.scss',
   styles: `
+    .acct-switch { display: inline-flex; align-items: center; gap: 8px; padding: 0 10px; height: 38px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text-muted); max-width: min(420px, 60vw); }
+    .acct-switch select { border: 0; background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: var(--text); min-width: 0; max-width: 100%; text-overflow: ellipsis; cursor: pointer; }
+    .acct-switch select:focus { outline: none; }
+    .acct-switch:focus-within { border-color: var(--mobi-blue); }
+    .acct-one { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--text-muted); }
     .sandbox-banner { display: flex; gap: 10px; align-items: flex-start; margin: 16px 24px 0; padding: 12px 16px; border: 1px solid var(--warning-border, #f5c46b); border-radius: 10px; background: var(--warning-tint, #fff8e6); font-size: 13px; line-height: 1.5; }
     @media (max-width: 600px) { .sandbox-banner { margin: 12px 16px 0; } }
   `,
@@ -92,6 +98,20 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
       <div class="main-col">
         <header class="topbar">
           <button type="button" class="icon-btn hamburger" (click)="mobileOpen.set(true)" aria-label="Open navigation"><app-icon name="menu" [size]="20" /></button>
+          @if (account.accounts().length > 1) {
+            <label class="acct-switch">
+              <span class="sr-only">Account</span>
+              <app-icon name="store" [size]="16" />
+              <select (change)="account.select($any($event.target).value || null)" aria-label="Account">
+                <option value="" [selected]="!account.selected()">All accounts ({{ account.accounts().length }})</option>
+                @for (a of account.accounts(); track a.applicationId) {
+                  <option [value]="a.applicationId" [selected]="a.applicationId === account.selected()">{{ a.countryName }} · {{ a.accountName }}{{ a.mid ? ' · ' + a.mid : '' }}</option>
+                }
+              </select>
+            </label>
+          } @else if (account.accounts().length === 1) {
+            <span class="acct-one"><app-icon name="store" [size]="16" />{{ account.accounts()[0].countryName }} · {{ account.accounts()[0].accountName }}</span>
+          }
           <span class="spacer"></span>
         </header>
         <div class="content">
@@ -102,7 +122,10 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
             </div>
           }
           <app-passkey-nudge />
-          <router-outlet />
+          <!-- Switching account re-opens the page so it loads that account's data. -->
+          @for (k of [account.selected() ?? 'all']; track k) {
+            <router-outlet />
+          }
         </div>
       </div>
     }
@@ -117,12 +140,14 @@ export class MerchantShell {
   protected readonly menuOpen = signal(false);
   protected readonly mobileOpen = signal(false);
   private readonly self = inject(MerchantSelfApi);
+  protected readonly account = inject(PortalAccountService);
   /** Null when live; otherwise the countries in onboarding (e.g. " (Malaysia: Merchant integration)"). */
   protected readonly sandbox = signal<string | null>(null);
 
   constructor() {
+    void this.account.load();
     this.self.overview().then(
-      (o) => this.sandbox.set(o.live ? null : o.countries.length ? ` (${o.countries.map((c) => `${c.name}: ${c.label}`).join('; ')})` : ''),
+      (o) => this.sandbox.set(o.live ? null : o.countries.length ? ` (${o.countries.map((c) => `${c.name} · ${c.accountName}: ${c.label}`).join('; ')})` : ''),
       () => this.sandbox.set(null),
     );
   }

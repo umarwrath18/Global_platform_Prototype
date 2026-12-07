@@ -291,7 +291,7 @@ export function approvalsFor(db: MerchantDb, role: StaffRole, extra: ApprovalIte
     if (!app) continue;
     const method = ONBOARDING_COUNTRIES[app.country]?.paymentMethods.find((p) => p.code === v.methodCode)?.name ?? v.methodCode;
     items.push({
-      kind: 'pricing', id: v.id, title: `Pricing change · ${countryName(app.country)}`, merchantId: app.merchantId, merchantName: name(app.merchantId), applicationId: app.id, country: app.country,
+      kind: 'pricing', id: v.id, title: `Pricing change · ${countryName(app.country)}${app.account?.name ? ` · ${app.account.name}` : ''}`, merchantId: app.merchantId, merchantName: name(app.merchantId), applicationId: app.id, country: app.country,
       summary: `${method}: ${pricingSummary(v)} from ${fmtDay(v.startDate)}`, requestedBy: v.createdBy, requestedRole: v.createdRole, requestedAt: v.createdAt,
       status: v.status === 'pending_approval' ? 'pending' : v.status === 'cancelled' ? 'withdrawn' : v.status === 'rejected' ? 'rejected' : 'approved', approverTeam: 'finops', decidedAt: v.approvedAt ?? v.rejectedAt ?? v.cancelledAt,
       // Decided in the Approvals inbox itself (side sheet).

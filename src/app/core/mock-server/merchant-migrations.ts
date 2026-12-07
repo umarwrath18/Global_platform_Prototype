@@ -96,7 +96,10 @@ export function normaliseMerchantDb(stored: MerchantDb, now: number): NormaliseR
   for (const { a, evidence } of operational) {
     const entity = entityOfApplication(db.entities, a);
     if (!evidence || !entity || !a.regionCode) continue; // reported by migrationFlags()
-    if (db.mids.some((m) => m.entityId === entity.id && m.regionCode === a.regionCode)) continue; // reported
+    // One MID per merchant account; a second account of the same company in a region gets its own.
+    if (db.mids.some((m) => m.applicationId === a.id)) continue;
+    // Two unnamed (main) accounts live in the same region is an old data error: reported, no second MID.
+    if (!a.account && db.mids.some((m) => m.entityId === entity.id && m.regionCode === a.regionCode && !db.applications.find((x) => x.id === m.applicationId)?.account)) continue;
     const issued = issueMid(db, {
       entityId: entity.id,
       gmid: entity.gmid,
@@ -139,7 +142,8 @@ export function migrationFlags(db: MerchantDb): MigrationFlag[] {
     if (!a.history.some((h) => h.toStatus === 'operational')) {
       flags.push({ reason: 'GO_LIVE_RECORD_MISSING', recordId: a.id, detail: 'Operational, but the history has no go-live event. No MID was assigned.' });
     }
-    const key = `${entity?.id}|${a.regionCode}`;
+    // Several merchant accounts per country are allowed (each has its own MID); only one per account name.
+    const key = `${entity?.id}|${a.regionCode}|${(a.account?.name ?? '').toLowerCase()}`;
     if (entity && a.regionCode && regionUse.has(key)) {
       flags.push({ reason: 'SECOND_OPERATIONAL_IN_REGION', recordId: a.id, detail: `${regionUse.get(key)} is already operational for this entity and region. No second MID was assigned.` });
     } else if (entity && a.regionCode) regionUse.set(key, a.id);

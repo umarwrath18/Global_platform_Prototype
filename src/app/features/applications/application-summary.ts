@@ -1,7 +1,7 @@
 import { fmtDateTime } from '../../shared/merchant-ui';
 import { PREFILL_SOURCE_LABEL, provenance, valueAt } from '../../core/merchants/document-prefill';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output } from '@angular/core';
-import { registeredInCountry } from '../../core/merchants/application-rules';
+import { companyOf, registeredInCountry } from '../../core/merchants/application-rules';
 import { APPROVAL_PRIORITY_LABEL, ApplicationData, connectionTypeLabel, CountryApplication, DocumentRecord, FieldIssue, GlobalMerchant, merchantCategoryLabel, SECTION_LABEL, SectionKey } from '../../core/merchants/merchant-models';
 import { MccService } from '../../core/merchants/mcc.service';
 import type { MccRef } from '../../core/merchants/mcc';
@@ -49,10 +49,11 @@ export class ApplicationSummaryView {
 
   protected readonly d = computed(() => this.data() ?? this.application().data);
   protected readonly cfg = computed(() => rulesFor(this.application()));
-  protected readonly profile = computed(() => this.application().submittedProfile ?? this.merchant());
+  /** The company this account is for (submitted values once submitted). */
+  protected readonly profile = computed(() => this.application().submittedProfile ?? companyOf(this.merchant(), this.application()));
   protected readonly sameCountry = computed(() => registeredInCountry(this.profile(), this.application().country));
   /** The MCC Risk reviewed (once submitted) or the merchant's current one (drafts). */
-  protected readonly mcc = computed(() => (this.currentMcc() !== undefined ? this.currentMcc()! : (this.profile().mcc ?? null)));
+  protected readonly mcc = computed(() => (this.currentMcc() !== undefined ? this.currentMcc()! : (this.profile().mcc ?? this.application().account?.mcc ?? null)));
   protected readonly mccRestricted = computed(() => {
     const m = this.mcc();
     return !!m && this.mccService.availability(m.code, this.application().country) === 'restricted';

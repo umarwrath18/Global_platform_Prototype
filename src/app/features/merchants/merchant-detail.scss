@@ -349,3 +349,13 @@
   color: var(--warning);
   font-size: 13px;
 }
+
+tr.grp th {
+  padding-top: 14px;
+  background: var(--surface-muted);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  .grp-n { margin-left: 8px; font-weight: 500; color: var(--text-muted); }
+  .mini-link { margin-left: 12px; font-weight: 600; }
+}

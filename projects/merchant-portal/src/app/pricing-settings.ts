@@ -22,10 +22,10 @@ import { Icon } from '@gp/shared/icon';
         <div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>We couldn’t load your pricing and settings. <button type="button" class="link-button" (click)="load()">Try again</button></div></div>
       } @else if (view(); as v) {
         @for (c of v.countries; track c.country) {
-          <section class="panel-card ps-card" [attr.aria-labelledby]="'ps-' + c.country">
+          <section class="panel-card ps-card" [attr.aria-labelledby]="'ps-' + c.applicationId">
             <div class="panel-head">
               <div>
-                <h2 [id]="'ps-' + c.country">{{ c.countryName }}</h2>
+                <h2 [id]="'ps-' + c.applicationId">{{ c.countryName }} · {{ c.accountName }}</h2>
                 <p>{{ c.mid ? 'MID ' + c.mid : 'MID not issued yet' }} · {{ c.currency }}</p>
               </div>
             </div>

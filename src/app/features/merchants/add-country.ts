@@ -30,6 +30,8 @@ export class AddCountry {
   protected readonly error = signal<MerchantClientError | null>(null);
   protected readonly countryName = countryName;
   protected readonly date = fmtDate;
+  /** From the merchant page's "Add account" (a country with an account already). */
+  protected readonly preselect = inject(ActivatedRoute).snapshot.queryParamMap.get('country');
 
   protected readonly results = computed(() => {
     const q = this.q().trim().toLowerCase();

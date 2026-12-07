@@ -11,7 +11,7 @@ const sub = (over: Partial<SubMerchantView> = {}): SubMerchantView => ({
   id: 'ME-000090', displayName: 'Makati branch', legalEntity: null, email: 'makati@manila.test', website: 'https://makati.example', tradingLicenseUrl: null, country: 'PH', status: 'approved', createdVia: 'ops', createdBy: 'Sarah Lim', createdAt: 0,
   lifecycleStatus: 'active', lifecycleReason: null, goLiveChecks: [{ key: 'live_transaction', label: 'Live low-value test transaction succeeded', done: false, doneAt: null, doneBy: null }],
   history: [], mid: null, goLiveBlocker: null, parentApplicationId: 'APP-7', inherited: { products: [{ name: 'VietQR', pricing: 'Percentage: 0.6%', settlement: 'T+1' }] },
-  description: null, jurisdiction: null, methods: null, documents: [], submittedRole: 'cs', reviewStartedAt: null, decisionComment: null, resubmissions: 0, portalStatus: null, ...over,
+  description: null, jurisdiction: null, methods: null, documents: [], submittedRole: 'cs', reviewStartedAt: null, decisionComment: null, resubmissions: 0, portalStatus: null, accountName: null, ...over,
 });
 
 async function render(role: StaffRole, subs: SubMerchantView[], merchant: Partial<GlobalMerchant> = {}, applications = [{ id: 'APP-7', country: 'PH', status: 'operational' }] as CountryApplication[], openId: string | null = null) {
@@ -51,7 +51,7 @@ describe('Sub-merchants panel', () => {
     type('#sm-website', 'https://cebu.example');
     button('Save and send to Risk')!.click();
     await settle();
-    expect(api.createSubMerchant).toHaveBeenCalledWith('GM-1', { country: 'PH', displayName: 'Cebu branch', email: 'cebu@manila.test', website: 'https://cebu.example', tradingLicenseUrl: null, submit: true });
+    expect(api.createSubMerchant).toHaveBeenCalledWith('GM-1', { country: 'PH', displayName: 'Cebu branch', email: 'cebu@manila.test', website: 'https://cebu.example', tradingLicenseUrl: null, applicationId: 'APP-7', submit: true });
   });
 
   it('shows the registration details, and the legal identity only on older sub-merchants that have one', async () => {

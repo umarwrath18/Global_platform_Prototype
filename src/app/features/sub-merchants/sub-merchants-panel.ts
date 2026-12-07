@@ -58,7 +58,7 @@ export class SubMerchantsPanel {
   protected readonly teamLabel = STAFF_ROLE_LABEL as Record<string, string>;
 
   protected readonly adding = signal(false);
-  protected readonly form = signal({ displayName: '', email: '', website: '', country: '', tradingLicenseUrl: '' });
+  protected readonly form = signal({ displayName: '', email: '', website: '', country: '', tradingLicenseUrl: '', applicationId: '' });
   protected readonly issues = signal<FieldIssue[]>([]);
   protected readonly selected = signal<string | null>(null);
   protected readonly comment = signal('');
@@ -107,12 +107,17 @@ export class SubMerchantsPanel {
   }
   protected readonly current = computed(() => this.subMerchants().find((s) => s.id === this.selected()) ?? null);
 
+  /** The parent's accounts in a country (several are possible). */
+  protected accountsIn(country: string) {
+    return this.applications().filter((a) => a.country === country && a.status !== 'rejected').sort((a, b) => a.createdAt - b.createdAt);
+  }
+
   protected issue(field: string) {
     return this.issues().find((i) => i.field === field)?.message ?? null;
   }
 
   protected openAdd() {
-    this.form.set({ displayName: '', email: '', website: '', country: this.countries()[0] ?? '', tradingLicenseUrl: '' });
+    this.form.set({ displayName: '', email: '', website: '', country: this.countries()[0] ?? '', tradingLicenseUrl: '', applicationId: '' });
     this.issues.set([]);
     this.error.set(null);
     this.adding.set(true);
@@ -140,6 +145,7 @@ export class SubMerchantsPanel {
         email: f.email.trim(),
         website: f.website.trim(),
         tradingLicenseUrl: f.tradingLicenseUrl.trim() || null,
+        applicationId: f.applicationId || (this.accountsIn(f.country)[0]?.id ?? null),
         submit,
       });
       this.adding.set(false);

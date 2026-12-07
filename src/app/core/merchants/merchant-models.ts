@@ -307,6 +307,7 @@ export interface WebhookTest {
 /** IPN callback URL per country, as the merchant sees it in the Merchant Portal. */
 export interface WebhookSetting {
   applicationId: string;
+  accountName: string;
   country: string;
   countryName: string;
   live: boolean;
@@ -314,7 +315,33 @@ export interface WebhookSetting {
   lastTest: WebhookTest | null;
 }
 
+/**
+ * A merchant account: one business in one country with its own MID. A merchant can have several
+ * per country, each a full application. Absent on older records: the merchant's main account,
+ * for the company in the global profile.
+ */
+export interface MerchantAccountInfo {
+  name: string;
+  /** Null: the company in the global profile. Otherwise a different company (its own KYB). */
+  legalEntity: { legalName: string; registrationNumber: string } | null;
+  /** The account's MCC. Absent: the merchant's MCC. */
+  mcc?: MccRef | null;
+}
+
+export const DEFAULT_ACCOUNT_NAME = 'Main account';
+
+/** "Acme Online Store" (or "Main account"). */
+export const accountName = (app: Pick<CountryApplication, 'account'>) => app.account?.name || DEFAULT_ACCOUNT_NAME;
+
+/** Other non-rejected accounts of the merchant, and records elsewhere that share key details (Risk review). */
+export interface AccountContext {
+  siblings: { id: string; name: string; country: string; status: ApplicationStatus; company: string; mid: string | null }[];
+  duplicates: string[];
+}
+
 export interface CountryApplication {
+  /** Account name, company and MCC (several accounts per country). */
+  account?: MerchantAccountInfo | null;
   /** The merchant's last test notification (Merchant Portal → API keys → Webhooks). */
   webhookTest?: WebhookTest | null;
   id: string;
@@ -350,6 +377,8 @@ export interface ApplicationSummary {
   id: string;
   merchantId: string;
   merchantName: string;
+  /** Merchant account name ("Main account" for the first one). */
+  accountName?: string;
   country: string;
   currency: string;
   status: ApplicationStatus;
@@ -420,6 +449,8 @@ export interface ApplicationDetail {
   productGaps: ProductGap[] | null;
   /** Change requests for this country after Risk approval, latest first. */
   changes: ChangeRequest[];
+  /** The merchant's other accounts and duplicate warnings, for Risk. */
+  accountContext?: AccountContext;
 }
 
 export type ReviewDecision = 'approve' | 'return' | 'reject';
@@ -489,6 +520,7 @@ export interface PortalNotification {
 
 export type MerchantApiErrorCode =
   | 'SAME_PERSON'
+  | 'ACCOUNT_EXISTS'
   | 'KEY_ALREADY_COLLECTED'
   | 'SHARE_INVALID'
   | 'SHARE_USED'

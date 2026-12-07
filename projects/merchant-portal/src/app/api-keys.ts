@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal, viewChild } from '@angular/core';
 import { KEY_STATUS_LABEL, KeySetStatus, KeySetView, RevealedSecrets } from '@gp/core/merchants/api-keys';
 import { MerchantSelfApi } from '@gp/core/merchants/merchant-self-api.service';
+import { PortalAccountService } from '@gp/core/merchants/portal-account.service';
 import { CodePrompt, codeProblem } from '@gp/shared/code-prompt';
 import { Icon } from '@gp/shared/icon';
 import { fmtDateTime } from '@gp/shared/merchant-ui';
@@ -47,7 +48,7 @@ type Mode = 'collect' | 'roll' | 'revoke';
                 <tbody>
                   @for (k of group.items; track k.id) {
                     <tr>
-                      <td>{{ k.countryName ?? 'All countries' }}<div class="sub-line">{{ k.id }}{{ k.mid ? ' · MID ' + k.mid : '' }}</div></td>
+                      <td>{{ k.countryName ?? 'All countries' }}@if (k.accountName) {<div class="sub-line">{{ k.accountName }}</div>}<div class="sub-line">{{ k.id }}{{ k.mid ? ' · MID ' + k.mid : '' }}</div></td>
                       <td><code class="ak-code">{{ k.publicKey }}</code></td>
                       <td>@if (k.secretLast4) {<code class="ak-code">••••{{ k.secretLast4 }}</code>} @else {<span class="muted">Not collected</span>}</td>
                       <td>@if (k.webhookLast4) {<code class="ak-code">••••{{ k.webhookLast4 }}</code>} @else {<span class="muted">Not collected</span>}</td>
@@ -135,6 +136,7 @@ type Mode = 'collect' | 'roll' | 'revoke';
 })
 export class MerchantApiKeys {
   private readonly api = inject(MerchantSelfApi);
+  private readonly account = inject(PortalAccountService);
   protected readonly statusLabel = KEY_STATUS_LABEL;
   protected readonly tone = TONE;
   protected readonly dateTime = fmtDateTime;
@@ -152,7 +154,7 @@ export class MerchantApiKeys {
   protected readonly groups = computed(() => {
     const k = this.keys();
     return [
-      { title: 'Production', sub: 'One key set per live country, tied to its live MID.', empty: 'Production keys are issued for each country when it goes live. Until then, build with your sandbox keys.', items: k.filter((x) => x.environment === 'production') },
+      { title: 'Production', sub: 'One key set per live account, tied to its MID.', empty: this.account.selected() ? 'This account has no production keys yet. They are issued when it goes live.' : 'Production keys are issued for each account when it goes live. Until then, build with your sandbox keys.', items: k.filter((x) => x.environment === 'production' && (!this.account.selected() || x.applicationId === this.account.selected())) },
       { title: 'Sandbox', sub: 'For building and testing. No real money moves.', empty: 'Sandbox keys appear here once your portal access is set up.', items: k.filter((x) => x.environment === 'sandbox') },
     ];
   });

@@ -70,14 +70,14 @@ describe('merchant data upgrade (schema revision 3)', () => {
     await get('/api/merchants');
     const db = stored();
     const byApp = new Map(db.mids!.map((m) => [m.applicationId, m]));
-    expect([...byApp.keys()].sort()).toEqual(['APP-2026-0001', 'APP-2026-0002', 'APP-2026-0003', 'APP-2026-9001', 'APP-2026-9002']);
+    expect([...byApp.keys()].sort()).toEqual(['APP-2026-0001', 'APP-2026-0002', 'APP-2026-0003', 'APP-2026-9001', 'APP-2026-9002', 'APP-2026-9003']);
     for (const id of byApp.keys()) {
       const app = original.applications.find((a) => a.id === id)!;
       const evidence = app.history.find((h) => h.toStatus === 'operational')!;
       expect(byApp.get(id)).toMatchObject({ source: 'migrated', issuedAt: upgradeAt, issuedBy: UPGRADE_ACTOR, goLiveEvidenceAt: evidence.at, regionCode: app.country, country: app.country, environment: 'live', demo: true });
       expect(byApp.get(id)!.mid).toMatch(MID_PATTERN);
     }
-    expect(new Set(db.mids!.map((m) => m.mid)).size).toBe(5);
+    expect(new Set(db.mids!.map((m) => m.mid)).size).toBe(6);
     // No MID for anything that hasn't gone live.
     expect(db.applications.filter((a) => a.status !== 'operational').every((a) => !byApp.has(a.id))).toBe(true);
   });
@@ -216,7 +216,7 @@ describe('merchant data upgrade (schema revision 3)', () => {
     expect((await s.handle('GET', '/api/merchants', null, 'token', 'sales')).status).toBe(200);
     const db = JSON.parse(fresh.getItem(KEY)!) as MerchantDb;
     expect(db).toMatchObject({ version: 6, schemaRevision: 3 });
-    expect(db.mids!.map((m) => m.applicationId).sort()).toEqual(['APP-2026-0001', 'APP-2026-0002', 'APP-2026-0003', 'APP-2026-9001', 'APP-2026-9002']);
+    expect(db.mids!.map((m) => m.applicationId).sort()).toEqual(['APP-2026-0001', 'APP-2026-0002', 'APP-2026-0003', 'APP-2026-9001', 'APP-2026-9002', 'APP-2026-9003']);
     expect(fresh.getItem(BACKUP)).toBeNull();
     expect(migrationFlags(db)).toEqual([]);
   });
@@ -236,6 +236,6 @@ describe('merchant data upgrade (schema revision 3)', () => {
     expect(a).toEqual(b);
     const order = a.mids!.map((m) => (a.applications.find((x) => x.id === m.applicationId) as CountryApplication).id);
     // By recorded go-live time: Tanjung MY, ID, Nusantara MY, Tanjung VN, Nusantara ID.
-    expect(order).toEqual(['APP-2026-0001', 'APP-2026-0002', 'APP-2026-9001', 'APP-2026-0003', 'APP-2026-9002']);
+    expect(order).toEqual(['APP-2026-0001', 'APP-2026-0002', 'APP-2026-9001', 'APP-2026-0003', 'APP-2026-9002', 'APP-2026-9003']);
   });
 });

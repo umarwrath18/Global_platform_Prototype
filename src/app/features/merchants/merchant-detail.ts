@@ -121,6 +121,15 @@ export class MerchantDetailPage {
   /** Risk has approved a country (the portal invitation's trigger) / a country is live. */
   protected readonly portalApproved = computed(() => (this.detail()?.applications ?? []).some((a) => !REVIEW_STATUSES.includes(a.status)));
   protected readonly portalLive = computed(() => (this.detail()?.applications ?? []).some((a) => a.status === 'operational'));
+  /** Accounts grouped by country (several accounts per country are possible). */
+  protected readonly accountGroups = computed(() => {
+    const groups: { country: string; apps: MerchantDetail['applications'] }[] = [];
+    for (const a of this.detail()?.applications ?? []) {
+      const g = groups.find((x) => x.country === a.country) ?? (groups.push({ country: a.country, apps: [] }), groups[groups.length - 1]);
+      g.apps.push(a);
+    }
+    return groups;
+  });
   protected readonly canSuspend = computed(() => (this.roles.role() === 'cs' || this.roles.role() === 'risk') && this.detail()?.merchant.globalStatus === 'active');
   /** Open = the Suspend sheet (preset scope, or {} for the whole merchant). */
   protected readonly suspendPreset = signal<{ scope?: SuspensionScope; subMerchantId?: string | null } | null>(null);

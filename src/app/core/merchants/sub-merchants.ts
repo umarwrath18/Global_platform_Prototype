@@ -72,6 +72,8 @@ export interface SubMerchantView {
   goLiveBlocker: string | null;
   /** The parent's application in this country, whose products, pricing and settlement apply. */
   parentApplicationId: string | null;
+  /** The parent's account it trades under (when the parent has several in the country). */
+  accountName: string | null;
   inherited: { products: { name: string; pricing: string | null; settlement: string | null }[] };
   /** Merchant Portal registrations (absent on ones added by Customer Support before these fields). */
   description: string | null;
@@ -97,6 +99,8 @@ export interface PortalSubMerchantRequest {
   jurisdiction: string;
   /** Operating country: one where the parent is live (sets the MID and currency). */
   country: string;
+  /** The parent's account in that country (when it has several). */
+  accountId?: string;
   methods: string[];
   legalName?: string;
   registrationNumber?: string;
@@ -105,7 +109,7 @@ export interface PortalSubMerchantRequest {
 
 export interface PortalSubMerchantOptions {
   /** Operating countries: where the parent is live, with the parent's pay-in methods there. */
-  countries: { code: string; name: string; currency: string; methods: { code: string; name: string }[] }[];
+  countries: { code: string; name: string; currency: string; applicationId: string; accountName: string; methods: { code: string; name: string }[] }[];
   /** Why the merchant can't register one right now, or null. */
   blocked: string | null;
 }
@@ -118,6 +122,8 @@ export interface CreateSubMerchantRequest {
   email: string;
   website: string;
   tradingLicenseUrl?: string | null;
+  /** The parent's account in the country (when it has several). Default: the main account. */
+  applicationId?: string | null;
   /** Send straight to Risk instead of saving a draft. */
   submit?: boolean;
   route?: 'ops' | 'parent';

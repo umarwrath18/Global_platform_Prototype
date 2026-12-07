@@ -60,7 +60,7 @@
                   <a class="row-link" [routerLink]="['/applications', a.id]">{{ a.merchantName }}</a>
                   <div class="meta">{{ a.merchantId }}</div>
                 </td>
-                <td>{{ countryName(a.country) }}<span class="cur">{{ a.currency }}</span></td>
+                <td>{{ countryName(a.country) }}<span class="cur">{{ a.currency }}</span>@if (a.accountName && a.accountName !== 'Main account') {<div class="muted">{{ a.accountName }}</div>}</td>
                 <td class="mono muted">{{ a.id }}</td>
                 <td><app-status [status]="a.status" /></td>
                 <td><span class="prio" [class]="'prio ' + a.priority">{{ priorityLabel[a.priority] }}</span></td>

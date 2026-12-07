@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, signal, viewChild } from '@angular/core';
 import { WebhookSetting } from '@gp/core/merchants/merchant-models';
 import { MerchantSelfApi } from '@gp/core/merchants/merchant-self-api.service';
+import { PortalAccountService } from '@gp/core/merchants/portal-account.service';
 import { CodePrompt, codeProblem } from '@gp/shared/code-prompt';
 import { Icon } from '@gp/shared/icon';
 import { fmtDateTime } from '@gp/shared/merchant-ui';
@@ -31,7 +32,7 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
           @for (w of items(); track w.applicationId) {
             <li>
               <div class="wh-head">
-                <strong>{{ w.countryName }}</strong>
+                <strong>{{ w.countryName }} · {{ w.accountName }}</strong>
                 <span [class]="'status ' + (w.live ? 'success' : 'info')">{{ w.live ? 'Live' : 'Sandbox' }}</span>
               </div>
               @if (editing() === w.applicationId) {
@@ -85,6 +86,7 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
 })
 export class WebhooksPanel {
   private readonly api = inject(MerchantSelfApi);
+  private readonly account = inject(PortalAccountService);
   protected readonly dateTime = fmtDateTime;
   protected readonly items = signal<WebhookSetting[]>([]);
   protected readonly editing = signal<string | null>(null);
@@ -102,7 +104,8 @@ export class WebhooksPanel {
 
   private async load() {
     try {
-      this.items.set(await this.api.webhooks());
+      const sel = this.account.selected();
+      this.items.set((await this.api.webhooks()).filter((w) => !sel || w.applicationId === sel));
     } catch {
       this.error.set('We couldn’t load your webhook settings.');
     }
@@ -129,7 +132,7 @@ export class WebhooksPanel {
       this.replace(updated);
       this.editing.set(null);
       this.pending.set(false);
-      this.toast.set(`Callback URL for ${w.countryName} saved. Send a test notification to check it.`);
+      this.toast.set(`Callback URL for ${w.countryName} · ${w.accountName} saved. Send a test notification to check it.`);
     } catch (e: any) {
       const b = e?.error ?? {};
       if (b.code === 'MFA_CODE_REQUIRED') this.pending.set(true);

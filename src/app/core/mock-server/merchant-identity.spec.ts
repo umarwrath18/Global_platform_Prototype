@@ -69,25 +69,30 @@ describe('merchant identity rules', () => {
   });
 
   describe('live MIDs', () => {
-    it('issues one opaque MID per entity per region, unique across regions and entities', () => {
+    it('issues one opaque MID per merchant account (and per sub-merchant entity per region), unique everywhere', () => {
       const store: MidStore = { seq: {} };
       const first = issueMid(store, mid()) as RegionalMid;
       expect(first.mid).toBe('MID-000000001');
       expect(first.mid).toMatch(MID_PATTERN);
-      expect(issueMid(store, mid({ applicationId: 'APP-2' }))).toMatchObject({ code: 'MID_CONFLICT' });
-      const otherRegion = issueMid(store, mid({ regionCode: 'TH', country: 'TH' })) as RegionalMid;
-      const childSameRegion = issueMid(store, mid({ entityId: 'ME-000002' })) as RegionalMid;
-      expect([otherRegion.mid, childSameRegion.mid]).toEqual(['MID-000000002', 'MID-000000003']);
-      expect(new Set(store.mids!.map((m) => m.mid)).size).toBe(3);
+      // The same account can't get a second MID…
+      expect(issueMid(store, mid())).toMatchObject({ code: 'MID_CONFLICT' });
+      // …but a second account of the same company in the same country gets its own.
+      const secondAccount = issueMid(store, mid({ applicationId: 'APP-2' })) as RegionalMid;
+      const otherRegion = issueMid(store, mid({ regionCode: 'TH', country: 'TH', applicationId: 'APP-3' })) as RegionalMid;
+      // Sub-merchants (no application): one per entity per region.
+      const child1 = issueMid(store, mid({ entityId: 'ME-000002', applicationId: null })) as RegionalMid;
+      expect(issueMid(store, mid({ entityId: 'ME-000002', applicationId: null }))).toMatchObject({ code: 'MID_CONFLICT' });
+      expect([secondAccount.mid, otherRegion.mid, child1.mid]).toEqual(['MID-000000002', 'MID-000000003', 'MID-000000004']);
+      expect(new Set(store.mids!.map((m) => m.mid)).size).toBe(4);
       expect(midProblems(store.mids!, [parent, child()])).toEqual([]);
     });
 
     it('never reuses a value, even if the sequence was set back', () => {
       const store: MidStore = { seq: {} };
       issueMid(store, mid());
-      issueMid(store, mid({ entityId: 'ME-000002' }));
+      issueMid(store, mid({ entityId: 'ME-000002', applicationId: null }));
       store.seq.mid = 1; // e.g. edited data
-      const next = issueMid(store, mid({ regionCode: 'TH', country: 'TH' }));
+      const next = issueMid(store, mid({ regionCode: 'TH', country: 'TH', applicationId: 'APP-9' }));
       expect(isRuleError(next)).toBe(false);
       expect((next as RegionalMid).mid).toBe('MID-000000003');
       expect(new Set(store.mids!.map((m) => m.mid)).size).toBe(3);

@@ -9,7 +9,7 @@ export interface SelfOverview {
   merchant: { id: string; name: string };
   /** False until the first country goes live: the portal is sandbox only. */
   live: boolean;
-  countries: { code: string; name: string; status: ApplicationStatus; label: string; live: boolean }[];
+  countries: { code: string; applicationId: string; accountName: string; name: string; status: ApplicationStatus; label: string; live: boolean }[];
 }
 
 /** Merchant Portal self-service: API keys, sub-merchants, onboarding status. The merchant comes from the session. */

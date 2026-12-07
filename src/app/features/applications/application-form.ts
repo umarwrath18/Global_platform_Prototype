@@ -197,6 +197,13 @@ export class ApplicationForm implements OnInit {
     this.mccError.set(null);
     this.mccSavedNote.set(null);
     try {
+      if (this.application().account) {
+        // An added account has its own MCC.
+        const app = await this.api.setAccountMcc(this.application().id, code);
+        this.mccSaved.set(app.account?.mcc ? ({ ...app.account.mcc } as MerchantMcc) : null);
+        this.mccSavedNote.set(app.account?.mcc ? `MCC ${app.account.mcc.code} saved to this account.` : null);
+        return;
+      }
       const m = await this.api.setMcc(this.merchant().id, code);
       this.mccSaved.set(m.mcc ?? null);
       this.mccSavedNote.set(m.mcc ? `MCC ${m.mcc.code} saved to ${this.merchant().legalName}.` : null);

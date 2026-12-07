@@ -53,9 +53,12 @@ describe('Merchant Pricing (Part A)', () => {
     const list = (await call<MerchantPricingList>('GET', '/api/pricing/merchants?country=MY')).body;
     expect(list.rows.map((r) => [r.merchantName, r.mid !== null, r.subMerchantCount, r.status, `${r.activeRules}/${r.totalRules}`, r.mdr, r.pendingCount])).toEqual([
       ['Nusantara Home Retail Sdn Bhd', true, 2, 'active', '7/7', '0.8%–2.2%', 0],
+      // The second Malaysia account (Nusantara Kids): its own MID and pricing, no sub-merchants.
+      ['Nusantara Home Retail Sdn Bhd', true, 0, 'active', '5/5', '0.8%–1.5%', 0],
       ['Tanjung Global Trading Sdn Bhd', true, 0, 'active', '6/7', '0.8%–2.2%', 1],
     ]);
-    expect([list.activeRules, list.pendingApprovals, list.canConfigure]).toEqual([13, 1, true]);
+    expect(list.rows.map((r) => r.accountName ?? null)).toEqual([null, 'Nusantara Kids', null]);
+    expect([list.activeRules, list.pendingApprovals, list.canConfigure]).toEqual([18, 1, true]);
     expect((await call<MerchantPricingList>('GET', '/api/pricing/merchants?country=MY', null, 'finops')).body.canConfigure).toBe(false);
     expect((await call('GET', '/api/pricing/merchants')).body.code).toBe('COUNTRY_NOT_SUPPORTED');
   });

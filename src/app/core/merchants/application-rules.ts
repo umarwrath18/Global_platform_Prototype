@@ -22,6 +22,15 @@ export function registeredInCountry(merchant: Pick<GlobalMerchant, 'registration
   return merchant.registrationCountry === country;
 }
 
+/**
+ * The company an application is for: the global profile, or the account's own company. A different
+ * company never takes its registration number from the profile, so it's entered in the form.
+ */
+export function companyOf<T extends Pick<GlobalMerchant, 'legalName' | 'registrationCountry' | 'registrationNumber'>>(merchant: T, app: { account?: { legalEntity: { legalName: string; registrationNumber: string } | null } | null }): T {
+  const le = app.account?.legalEntity;
+  return le ? { ...merchant, legalName: le.legalName, registrationCountry: '', registrationNumber: le.registrationNumber } : merchant;
+}
+
 function checkRule(rule: FieldRule, value: string | undefined, section: FieldIssue['section'], field: string, out: FieldIssue[]) {
   const v = (value ?? '').trim();
   if (!v) {

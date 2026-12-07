@@ -1,3 +1,5 @@
+import { companyOf } from '../../core/merchants/application-rules';
+import { countryName } from '../../core/merchants/onboarding-config';
 import { SideSheet } from '../../shared/side-sheet';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -49,6 +51,15 @@ const NEXT_OWNER: Partial<Record<ApplicationStatus, { role: StaffRole; text: str
   styleUrl: './application-page.scss',
 })
 export class ApplicationPage implements HasUnsavedChanges {
+  protected readonly countryName = countryName;
+  /** The company and MCC this account is for: the profile, or the account's own company / MCC. */
+  protected readonly formMerchant = computed(() => {
+    const d = this.detail();
+    if (!d) return null;
+    const c = companyOf(d.merchant, d.application);
+    const mcc = d.application.account?.mcc;
+    return d.application.account ? { ...c, mcc: mcc ? { ...(d.merchant.mcc ?? {}), ...mcc } as typeof d.merchant.mcc : null } : c;
+  });
   private readonly api = inject(MerchantApi);
   private readonly router = inject(Router);
   protected readonly roles = inject(StaffRoleService);
