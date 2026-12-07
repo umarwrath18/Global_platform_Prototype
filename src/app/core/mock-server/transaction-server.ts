@@ -757,10 +757,10 @@ export class TransactionServer {
   // ------------------------------------------------------------- merchant portal
 
   /** The merchant's own transactions (newest first), for the Dashboard. */
-  merchantRows(merchantId: string, flow: TxnFlow, account: string | null = null): { createdAt: number; status: TxnStatus; amount: number; net: number | null; currency: string }[] {
+  merchantRows(merchantId: string, flow: TxnFlow, account: string | null = null, region: string | null = null): { createdAt: number; status: TxnStatus; amount: number; net: number | null; currency: string }[] {
     const now = this.now();
     return this.rows(flow)
-      .filter((t) => t.gmid === merchantId && (!account || t.applicationId === account))
+      .filter((t) => t.gmid === merchantId && (!account || t.applicationId === account) && (!region || t.country === region))
       .map((t) => {
         const status = statusAt(t, now);
         return { createdAt: t.createdAt, status, amount: t.amount, net: status === 'successful' && t.fee !== null ? netOf(t) : null, currency: t.currency };
@@ -770,14 +770,15 @@ export class TransactionServer {
   merchantList(merchantId: string, flow: TxnFlow, q: URLSearchParams): MerchantTxnListResponse {
     // Merchant Portal account switcher: one merchant account (application) or all of them.
     const account = q.get('account');
-    const mine = this.rows(flow).filter((t) => t.gmid === merchantId && (!account || t.applicationId === account));
+    const region = q.get('region');
+    const mine = this.rows(flow).filter((t) => t.gmid === merchantId && (!account || t.applicationId === account) && (!region || t.country === region));
     const countries = new Set(mine.map((t) => t.country));
     const f = this.filters(q, flow, countries.size ? countries : new Set(['MY', 'ID', 'VN']), false);
     f.gmid = null;
     const rows = this.apply(mine, f, null, true);
     const { items, page, pageSize } = this.page(rows, q);
     const now = this.now();
-    const sources = this.opts.sources().filter((s) => s.gmid === merchantId && (!account || s.applicationId === account));
+    const sources = this.opts.sources().filter((s) => s.gmid === merchantId && (!account || s.applicationId === account) && (!region || s.country === region));
     const methods = new Map<string, { code: string; name: string; type: PaymentType; country: string }>();
     const types = new Set<PaymentType>();
     for (const s of sources) {
@@ -813,7 +814,8 @@ export class TransactionServer {
 
   merchantExport(merchantId: string, merchantName: string, flow: TxnFlow, q: URLSearchParams): TxnExport {
     const account = q.get('account');
-    const mine = this.rows(flow).filter((t) => t.gmid === merchantId && (!account || t.applicationId === account));
+    const region = q.get('region');
+    const mine = this.rows(flow).filter((t) => t.gmid === merchantId && (!account || t.applicationId === account) && (!region || t.country === region));
     const f = this.filters(q, flow, new Set(mine.map((t) => t.country)), false);
     const rows = this.apply(mine, f, null, true);
     if (rows.length > MAX_EXPORT_ROWS) fail(413, 'EXPORT_TOO_LARGE', `Exports are limited to ${MAX_EXPORT_ROWS.toLocaleString('en-US')} rows. Narrow the filters and try again.`);

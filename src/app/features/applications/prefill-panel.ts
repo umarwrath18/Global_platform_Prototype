@@ -180,7 +180,8 @@ export class PrefillPanel {
   protected readonly country = computed(() => this.application().country);
   protected readonly countryName = computed(() => ONBOARDING_COUNTRIES[this.country()].name);
   /** The registration number comes from the global profile when registered in this country. */
-  private readonly lockedFields = computed(() => (registeredInCountry(this.merchant(), this.country()) ? new Set(['business.localRegistrationNumber']) : new Set<string>()));
+  /** Nothing is locked: the registration number can differ (a different company). */
+  private readonly lockedFields = computed(() => new Set<string>());
 
   protected readonly rows = computed(() => (this.result()?.values ?? []).filter((v) => !this.lockedFields().has(v.field)));
   protected readonly groups = computed(() => {

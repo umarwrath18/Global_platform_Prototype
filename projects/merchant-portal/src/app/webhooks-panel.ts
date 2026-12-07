@@ -104,8 +104,7 @@ export class WebhooksPanel {
 
   private async load() {
     try {
-      const sel = this.account.selected();
-      this.items.set((await this.api.webhooks()).filter((w) => !sel || w.applicationId === sel));
+      this.items.set((await this.api.webhooks()).filter((w) => this.account.includes(w.applicationId, w.country)));
     } catch {
       this.error.set('We couldn’t load your webhook settings.');
     }

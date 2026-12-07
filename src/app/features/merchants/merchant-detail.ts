@@ -10,7 +10,7 @@ import { FieldIssue } from '../../core/merchants/merchant-models';
 import { PendingChanges } from '../changes/pending-changes';
 import { PortalAccessPanel } from './portal-access-panel';
 import { SubMerchantsPanel } from '../sub-merchants/sub-merchants-panel';
-import { HistoryEvent, MerchantDetail, READINESS_STATUSES, REVIEW_STATUSES, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
+import { accountName, HistoryEvent, MerchantDetail, READINESS_STATUSES, regionalId, REVIEW_STATUSES, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
 import { REGISTRATION_COUNTRIES, countryName } from '../../core/merchants/onboarding-config';
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
 import { isStrictValidation } from '../../core/merchants/validation-mode';
@@ -121,7 +121,46 @@ export class MerchantDetailPage {
   /** Risk has approved a country (the portal invitation's trigger) / a country is live. */
   protected readonly portalApproved = computed(() => (this.detail()?.applications ?? []).some((a) => !REVIEW_STATUSES.includes(a.status)));
   protected readonly portalLive = computed(() => (this.detail()?.applications ?? []).some((a) => a.status === 'operational'));
-  /** Accounts grouped by country (several accounts per country are possible). */
+  protected readonly rid = regionalId;
+  protected readonly bizName = accountName;
+  /** "+ Add business" side panel. */
+  protected readonly addBiz = signal<{ country: string; existing: MerchantDetail['applications'] } | null>(null);
+  protected readonly bizNameDraft = signal('');
+  protected readonly bizBusy = signal(false);
+  protected readonly bizError = signal<string | null>(null);
+
+  protected openAddBusiness(country: string) {
+    this.bizNameDraft.set('');
+    this.bizError.set(null);
+    this.addBiz.set({ country, existing: (this.detail()?.applications ?? []).filter((a) => a.country === country && a.status !== 'rejected') });
+    queueMicrotask(() => document.getElementById('biz-name')?.focus());
+  }
+
+  protected closeAddBusiness() {
+    if (!this.bizBusy()) this.addBiz.set(null);
+  }
+
+  /** Creates the business's application and opens it. */
+  protected async startBusiness() {
+    const ab = this.addBiz();
+    const d = this.detail();
+    const name = this.bizNameDraft().trim();
+    if (!ab || !d || name.length < 2 || this.bizBusy()) return;
+    this.bizBusy.set(true);
+    this.bizError.set(null);
+    try {
+      const app = await this.api.createApplication(d.merchant.id, ab.country, { accountName: name });
+      this.addBiz.set(null);
+      await this.router.navigate(['/applications', app.id]);
+    } catch (e) {
+      const err = toMerchantError(e);
+      this.bizError.set(err.code === 'ACCOUNT_EXISTS' ? `${d.merchant.legalName} already has a business called “${name}” in ${countryName(ab.country)}.` : (err.message ?? "We couldn't start the application. Please try again."));
+    } finally {
+      this.bizBusy.set(false);
+    }
+  }
+
+  /** Businesses grouped by country (Regional ID). */
   protected readonly accountGroups = computed(() => {
     const groups: { country: string; apps: MerchantDetail['applications'] }[] = [];
     for (const a of this.detail()?.applications ?? []) {

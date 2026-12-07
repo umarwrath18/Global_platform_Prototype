@@ -109,6 +109,7 @@ const shown = (v: string | number | null | undefined) => (v === null || v === un
 const BUSINESS_LABEL: Record<keyof ApplicationData['business'], string> = {
   approvalPriority: 'Approval priority',
   tradingName: 'Merchant trading name',
+  legalName: 'Registered company name',
   localRegistrationNumber: 'Business registration number',
   incorporationDate: 'Date of incorporation',
   businessType: 'Company type',

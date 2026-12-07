@@ -198,6 +198,8 @@ export interface ApplicationData {
   business: {
     approvalPriority: ApprovalPriority;
     tradingName: string;
+    /** Registered company name. Absent: the merchant's (global profile). A different name or number makes it a different company (full KYB). */
+    legalName?: string;
     /** Local registration number (e.g. SSM, NIB, ERC). Taken from the profile when registered in the same country. */
     localRegistrationNumber: string;
     /** YYYY-MM-DD. */
@@ -328,10 +330,18 @@ export interface MerchantAccountInfo {
   mcc?: MccRef | null;
 }
 
-export const DEFAULT_ACCOUNT_NAME = 'Main account';
+/** Shown only if a business has neither a name nor a trading name yet. */
+export const DEFAULT_ACCOUNT_NAME = 'Business';
 
-/** "Acme Online Store" (or "Main account"). */
-export const accountName = (app: Pick<CountryApplication, 'account'>) => app.account?.name || DEFAULT_ACCOUNT_NAME;
+/** A business's name: the name it was given, else its trading name ("Nusantara Kids", "Nusantara Home Retail"). */
+export const accountName = (app: { account?: { name?: string } | null; data?: { business?: { tradingName?: string } } }) =>
+  app.account?.name || app.data?.business?.tradingName?.trim() || DEFAULT_ACCOUNT_NAME;
+
+/**
+ * Regional ID: one per merchant per country, grouping the merchant's businesses there
+ * (e.g. RID-MY-109001 for GM-109001 in Malaysia). Exists from the first business in the country.
+ */
+export const regionalId = (gmid: string, country: string) => `RID-${country}-${gmid.replace(/\D/g, '')}`;
 
 /** Other non-rejected accounts of the merchant, and records elsewhere that share key details (Risk review). */
 export interface AccountContext {
@@ -377,7 +387,7 @@ export interface ApplicationSummary {
   id: string;
   merchantId: string;
   merchantName: string;
-  /** Merchant account name ("Main account" for the first one). */
+  /** Business name (its trading name unless it was given one). */
   accountName?: string;
   country: string;
   currency: string;

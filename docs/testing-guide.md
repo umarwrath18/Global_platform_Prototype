@@ -200,16 +200,16 @@ emails an alert), then **Send test notification** (simulated; hosts ending in `.
 Customer Support sees the URL and the merchant's last test in the application's integration step,
 can still enter it there, and go-live still requires it. Try it as `NUSANTARA-MERCHANT`.
 
-## Several accounts in one country
+## Several businesses in one country (Regional ID)
 
-- **Staff:** as `MOBI-CS`, open **Merchants → Nusantara Home Retail**. *Accounts* shows Malaysia with
-  two accounts (*Main account* and *Nusantara Kids*, a different company). Choose **+ Add account**
-  next to Malaysia, name it, pick *Same company* or *A different company*, and start the application.
-  As `MOBI-RISK`, the review shows the merchant's other accounts and any shared bank account or
+- **Staff:** as `MOBI-CS`, open **Merchants → Nusantara Home Retail**. *Businesses* groups them by
+  country with the Regional ID (e.g. `RID-MY-109001`). Choose **+ Add business** next to Malaysia,
+  type the business name and **Start application**. In Business information, change the
+  **Registered company name** to see it tagged *Different company · full KYB*.
+- **Risk:** the review shows the merchant's other businesses and any shared bank account or
   registration number.
-- **Merchant Portal:** as `NUSANTARA-MERCHANT`, use the **account switcher** at the top (*All
-  accounts* or one account). Dashboard, transactions, pricing, API keys & webhooks and sub-merchants
-  follow it.
+- **Merchant Portal:** as `NUSANTARA-MERCHANT`, the switcher offers *All businesses*, *All Malaysia
+  businesses* or one business.
 
 ## Pre-fill an application from a document
 

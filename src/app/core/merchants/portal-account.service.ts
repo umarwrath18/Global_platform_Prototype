@@ -10,13 +10,23 @@ export interface PortalAccount {
   countryName: string;
   currency: string;
   mid: string | null;
+  /** The merchant's Regional ID for this country (groups its businesses there). */
+  regionalId: string;
+}
+
+/** A country group in the switcher: its Regional ID and businesses. */
+export interface PortalRegion {
+  regionalId: string;
+  country: string;
+  countryName: string;
+  businesses: PortalAccount[];
 }
 
 const KEY = 'mobi.portalAccount.';
 
 /**
- * Merchant Portal account switcher: "All accounts" or one merchant account (several per country are
- * possible). The choice is remembered per user in this browser; every portal API call carries it.
+ * Merchant Portal switcher: all businesses, all of a country's businesses (its Regional ID), or one
+ * business. The choice is remembered per user in this browser; every portal API call carries it.
  */
 @Injectable({ providedIn: 'root' })
 export class PortalAccountService {
@@ -25,12 +35,32 @@ export class PortalAccountService {
 
   readonly accounts = signal<PortalAccount[]>([]);
   private readonly chosen = signal<string | null>(null);
-  /** The selected account, or null for all accounts. */
+  /** The selection: a business (application ID), a Regional ID, or null for all businesses. */
   readonly selected = computed(() => {
     const id = this.chosen();
-    return id && this.accounts().some((a) => a.applicationId === id) ? id : null;
+    return id && (this.accounts().some((a) => a.applicationId === id) || this.accounts().some((a) => a.regionalId === id)) ? id : null;
   });
+  /** The selected business, if one is selected. */
   readonly current = computed(() => this.accounts().find((a) => a.applicationId === this.selected()) ?? null);
+  /** The selected country (Regional ID), if a whole country is selected. */
+  readonly region = computed(() => this.accounts().find((a) => a.regionalId === this.selected())?.country ?? null);
+  /** Businesses grouped by country (Regional ID). */
+  readonly regions = computed<PortalRegion[]>(() => {
+    const out: PortalRegion[] = [];
+    for (const a of this.accounts()) {
+      const g = out.find((r) => r.regionalId === a.regionalId) ?? (out.push({ regionalId: a.regionalId, country: a.country, countryName: a.countryName, businesses: [] }), out[out.length - 1]);
+      g.businesses.push(a);
+    }
+    return out;
+  });
+
+  /** Whether a business (or a country) is within the current selection. */
+  includes(applicationId: string | null, country: string | null) {
+    const sel = this.selected();
+    if (!sel) return true;
+    if (this.region()) return country === this.region();
+    return applicationId === sel;
+  }
 
   async load() {
     try {
@@ -58,7 +88,8 @@ export class PortalAccountService {
   /** Query parameter for API calls. */
   params(): Record<string, string> {
     const id = this.selected();
-    return id ? { account: id } : {};
+    if (!id) return {};
+    return this.region() ? { region: this.region()! } : { account: id };
   }
 
   private storageKey() {

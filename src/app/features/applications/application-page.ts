@@ -1,4 +1,4 @@
-import { companyOf } from '../../core/merchants/application-rules';
+import { accountName, regionalId } from '../../core/merchants/merchant-models';
 import { countryName } from '../../core/merchants/onboarding-config';
 import { SideSheet } from '../../shared/side-sheet';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, viewChild } from '@angular/core';
@@ -52,13 +52,14 @@ const NEXT_OWNER: Partial<Record<ApplicationStatus, { role: StaffRole; text: str
 })
 export class ApplicationPage implements HasUnsavedChanges {
   protected readonly countryName = countryName;
-  /** The company and MCC this account is for: the profile, or the account's own company / MCC. */
+  protected readonly bizName = accountName;
+  protected readonly rid = regionalId;
+  /** The merchant, with this business's own MCC when it has one. The form handles the company itself. */
   protected readonly formMerchant = computed(() => {
     const d = this.detail();
     if (!d) return null;
-    const c = companyOf(d.merchant, d.application);
     const mcc = d.application.account?.mcc;
-    return d.application.account ? { ...c, mcc: mcc ? { ...(d.merchant.mcc ?? {}), ...mcc } as typeof d.merchant.mcc : null } : c;
+    return d.application.account ? { ...d.merchant, mcc: mcc ? ({ ...(d.merchant.mcc ?? {}), ...mcc } as typeof d.merchant.mcc) : null } : d.merchant;
   });
   private readonly api = inject(MerchantApi);
   private readonly router = inject(Router);

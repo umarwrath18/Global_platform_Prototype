@@ -6,7 +6,7 @@
 
   <div class="portal-head">
     <div>
-      <h1>Add a country or account</h1>
+      <h1>Add a country</h1>
       <p class="sub">Take an existing merchant into a new country. Their details carry over.</p>
     </div>
   </div>
@@ -60,7 +60,7 @@
                   @for (a of d.applications; track a.id) {
                     <tr>
                       <td class="mono"><a class="row-link" [routerLink]="['/applications', a.id]">{{ a.id }}</a></td>
-                      <td>{{ countryName(a.country) }} · {{ a.currency }}<div class="muted">{{ a.account?.name || 'Main account' }}</div></td>
+                      <td>{{ countryName(a.country) }} · {{ a.currency }}<div class="muted">{{ bizName(a) }}</div></td>
                       <td><app-status [status]="a.status" /></td>
                       <td class="muted">{{ date(a.updatedAt) }}</td>
                     </tr>
@@ -87,8 +87,8 @@
     <section class="panel-card">
       <div class="panel-head">
         <div>
-          <h2>Choose the country</h2>
-          <p>A new country, or another account in a country the merchant already has. Contact details, nature of business, website, settlement emails and directors carry over (except for a different company).</p>
+          <h2>Choose the new country</h2>
+          <p>Contact details, nature of business, website, settlement emails and directors carry over. To add another business in a country the merchant already has, use “+ Add business” on the merchant page.</p>
         </div>
       </div>
       <div class="panel-body">

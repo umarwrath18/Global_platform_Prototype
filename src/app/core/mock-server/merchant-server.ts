@@ -35,7 +35,7 @@ import {
 import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } from '../merchants/onboarding-config';
 import { fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, secondarySummary, todayIso } from '../merchants/products';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
-import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, DEFAULT_ACCOUNT_NAME, seesNotification } from '../merchants/merchant-models';
+import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, seesNotification } from '../merchants/merchant-models';
 import type { DemoEmail, MerchantAccess } from './auth-server';
 import { ApprovalItem, ChangeRequest, ChangeRequestRecord, describeChange, FieldChange, ProfileEvent } from '../merchants/change-requests';
 import { EMPTY_MCC_CATALOGUE, MccAuditEvent, MccCatalogue, MccCatalogueEntry, MccChangeRequest, mccCountryCheck, mccIssue, mccLabel, MccRef } from '../merchants/mcc';
@@ -761,7 +761,28 @@ export class MerchantServer {
     return { siblings, duplicates };
   }
 
-  /** An added account's MCC (draft or returned). The main account uses the merchant's MCC. */
+  /**
+   * The company a business is for, from its form: the merchant's (global profile) unless the
+   * registered name, or (for a merchant registered in this country) the registration number,
+   * differs. A different company gets its own full KYB in the same application.
+   */
+  private syncCompany(app: CountryApplication, merchant: MerchantRecord, caller: Caller, role: StaffRole) {
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const name = app.data.business.legalName?.trim() || merchant.legalName;
+    const reg = app.data.business.localRegistrationNumber.trim();
+    const sameName = norm(name) === norm(merchant.legalName);
+    const sameReg = !registeredInCountry(merchant, app.country) || !reg || norm(reg) === norm(merchant.registrationNumber);
+    const before = app.account?.legalEntity?.legalName ?? null;
+    if (sameName && sameReg) {
+      if (app.account?.legalEntity) app.account.legalEntity = null;
+    } else {
+      app.account = { name: app.account?.name ?? '', ...app.account, legalEntity: { legalName: name, registrationNumber: reg } };
+    }
+    const after = app.account?.legalEntity?.legalName ?? null;
+    if (before !== after) this.event(app, caller, role, after ? `Different company: ${after} (full KYB)` : `Company set to ${merchant.legalName} (the merchant's)`, null, null);
+  }
+
+  /** A business's own MCC (draft or returned). The merchant's first business uses the merchant's MCC. */
   private setAccountMcc(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
     this.requireRole(role, 'cs');
     const db = this.load();
@@ -817,7 +838,7 @@ export class MerchantServer {
     if (open.length && !account) {
       fail(409, 'APPLICATION_EXISTS', { existingApplicationId: open[0].id, message: `${merchant.legalName} already has an account in ${cfg.name} (${open[0].id}). To open another one, give it an account name.` });
     }
-    const sameName = (a: CountryApplication) => accountNameOf(a).toLowerCase() === (accountName || DEFAULT_ACCOUNT_NAME).toLowerCase();
+    const sameName = (a: CountryApplication) => accountNameOf(a).toLowerCase() === (accountName || merchant.legalName).toLowerCase();
     const clash = open.find(sameName);
     if (clash) fail(409, 'ACCOUNT_EXISTS', { existingApplicationId: clash.id, message: `${merchant.legalName} already has an account called “${accountNameOf(clash)}” in ${cfg.name}.` });
     const previous = existing.filter((a) => a.status === 'rejected' && sameName(a)).sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
@@ -847,7 +868,7 @@ export class MerchantServer {
       history: [],
       demo: false,
     };
-    this.event(app, caller, role, `${previous ? `Application created (new attempt after rejected ${previous.id})` : 'Application created'}${account ? ` · account “${account.name}”${account.legalEntity ? ` for ${account.legalEntity.legalName}` : ''}` : ''}`, null, 'draft');
+    this.event(app, caller, role, `${previous ? `Application created (new attempt after rejected ${previous.id})` : 'Application created'}${account ? ` · business “${account.name}”${account.legalEntity ? ` for ${account.legalEntity.legalName}` : ''}` : ''}`, null, 'draft');
     db.applications.push(app);
     merchant.updatedAt = now;
     this.save(db);
@@ -863,7 +884,7 @@ export class MerchantServer {
     const merchant = companyOf(profile, { account });
 
     data.business.tradingName = account?.name && !account.legalEntity ? account.name : merchant.legalName;
-    if (!account?.legalEntity) fromProfile('business.tradingName');
+    if (!account?.legalEntity && !account?.name) fromProfile('business.tradingName');
     if (account?.legalEntity) data.business.localRegistrationNumber = account.legalEntity.registrationNumber;
     data.contact.email = merchant.primaryContact.email;
     data.contact.phone = merchant.primaryContact.phone;
@@ -901,6 +922,7 @@ export class MerchantServer {
     const app = this.findApplication(db, id);
     if (!EDITABLE.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'This application can no longer be edited.' });
     app.data = this.withUploaders(app, this.readData(app.country, body?.data), caller, role);
+    this.syncCompany(app, this.findMerchant(db, app.merchantId), caller, role);
     app.updatedAt = this.now();
     // Collapse repeated saves into one history entry per editing session.
     const last = app.history[app.history.length - 1];
@@ -916,7 +938,10 @@ export class MerchantServer {
     const app = this.findApplication(db, id);
     const merchant = this.findMerchant(db, app.merchantId);
     if (!EDITABLE.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'Only draft or returned applications can be submitted.' });
-    if (body?.data) app.data = this.withUploaders(app, this.readData(app.country, body.data), caller, role);
+    if (body?.data) {
+      app.data = this.withUploaders(app, this.readData(app.country, body.data), caller, role);
+      this.syncCompany(app, merchant, caller, role);
+    }
     const company = companyOf(merchant, app);
     const errors = validateApplication(app.country, app.data, company);
     const mccProblem = mccIssue(this.catalogue(), app.country, app.account?.mcc ?? merchant.mcc);
@@ -1807,6 +1832,7 @@ export class MerchantServer {
     base.business = {
       approvalPriority: APPROVAL_PRIORITIES.includes(b.approvalPriority) ? b.approvalPriority : 'medium',
       tradingName: str(b.tradingName, 160),
+      ...(typeof b.legalName === 'string' && b.legalName.trim() ? { legalName: str(b.legalName, 160).trim() } : {}),
       localRegistrationNumber: str(b.localRegistrationNumber, 40).trim(),
       incorporationDate: str(b.incorporationDate, 10).trim(),
       businessType: str(b.businessType, 80),

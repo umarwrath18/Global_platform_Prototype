@@ -102,15 +102,20 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
             <label class="acct-switch">
               <span class="sr-only">Account</span>
               <app-icon name="store" [size]="16" />
-              <select (change)="account.select($any($event.target).value || null)" aria-label="Account">
-                <option value="" [selected]="!account.selected()">All accounts ({{ account.accounts().length }})</option>
-                @for (a of account.accounts(); track a.applicationId) {
-                  <option [value]="a.applicationId" [selected]="a.applicationId === account.selected()">{{ a.countryName }} · {{ a.accountName }}{{ a.mid ? ' · ' + a.mid : '' }}</option>
+              <select (change)="account.select($any($event.target).value || null)" aria-label="Business">
+                <option value="" [selected]="!account.selected()">All businesses ({{ account.accounts().length }})</option>
+                @for (r of account.regions(); track r.regionalId) {
+                  <optgroup [label]="r.countryName + ' · ' + r.regionalId">
+                    @if (r.businesses.length > 1) {<option [value]="r.regionalId" [selected]="r.regionalId === account.selected()">All {{ r.countryName }} businesses ({{ r.businesses.length }})</option>}
+                    @for (a of r.businesses; track a.applicationId) {
+                      <option [value]="a.applicationId" [selected]="a.applicationId === account.selected()">{{ a.accountName }}{{ a.mid ? ' · ' + a.mid : '' }}</option>
+                    }
+                  </optgroup>
                 }
               </select>
             </label>
           } @else if (account.accounts().length === 1) {
-            <span class="acct-one"><app-icon name="store" [size]="16" />{{ account.accounts()[0].countryName }} · {{ account.accounts()[0].accountName }}</span>
+            <span class="acct-one"><app-icon name="store" [size]="16" />{{ account.accounts()[0].countryName }} · {{ account.accounts()[0].accountName }} · {{ account.accounts()[0].regionalId }}</span>
           }
           <span class="spacer"></span>
         </header>
