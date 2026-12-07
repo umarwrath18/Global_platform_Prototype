@@ -60,7 +60,7 @@ export const routes: Routes = [
       },
       {
         path: 'api-keys',
-        title: 'API keys · Mobi Merchant Portal',
+        title: 'API keys & webhooks · Mobi Merchant Portal',
         loadComponent: () => import('./api-keys').then((m) => m.MerchantApiKeys),
       },
       {

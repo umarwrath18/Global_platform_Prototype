@@ -97,7 +97,7 @@
     <div><dt>Minimum transaction value</dt><dd [class.missing]="miss('transaction.minTransactionValue')">{{ miss('transaction.minTransactionValue') ?? (t.minTransactionValue !== null ? c.currency + ' ' + (t.minTransactionValue | number) : '—') }}</dd></div>
     <div><dt>Merchant category</dt><dd [class.missing]="miss('transaction.merchantCategory')">{{ miss('transaction.merchantCategory') ?? categoryLabel(t.merchantCategory) }}</dd></div>
     <div><dt>Merchant connection type</dt><dd [class.missing]="miss('transaction.connectionType')">{{ miss('transaction.connectionType') ?? connectionLabel(t.connectionType) }}</dd></div>
-    <div class="wide"><dt>IPN callback URL</dt><dd [class.missing]="miss('transaction.ipnCallbackUrl')">{{ miss('transaction.ipnCallbackUrl') ?? (t.ipnCallbackUrl || 'Not set yet (required before go-live)') }}</dd></div>
+    @if (t.ipnCallbackUrl) {<div class="wide"><dt>IPN callback URL</dt><dd>{{ t.ipnCallbackUrl }}</dd></div>}
     <div><dt>Send payment receipts to customers</dt><dd>{{ t.sendReceipts ? 'On' : 'Off' }}</dd></div>
   </dl>
 </section>

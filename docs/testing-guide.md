@@ -71,7 +71,8 @@ data.
 3. **Customer Support completes readiness.** Still as `MOBI-CS`, open the application. In the readiness panel:
    - turn on products and set their pricing (onboarding pricing applies when saved, no approval);
    - set a settlement cycle for each PayIn product;
-   - set the **IPN callback URL**;
+   - the **IPN callback URL**: the merchant sets it in the Merchant Portal (API keys & webhooks →
+     Webhooks), or Customer Support enters it in the integration step;
    - choose **Confirm onboarding** (the merchant integrates with sandbox keys);
    - finish the go-live checks and choose **Go live**. Production keys are issued for that country.
      (The same Customer Support person can do every step for now; maker-checker comes later.)
@@ -189,6 +190,15 @@ invitation**; the new preview shows in that tab (the old link stops working). Us
 
 Works on a real device and browser on the shared site. A passkey made on a preview link only works
 on that link.
+
+## Webhooks (IPN callback URL)
+
+The callback URL isn't on the onboarding form any more. After Risk approval and once setup has
+started, the merchant sets it per country in the Merchant Portal: **API keys & webhooks →
+Webhooks → Set callback URL / Change** (https only, needs an authenticator code or passkey, and
+emails an alert), then **Send test notification** (simulated; hosts ending in `.invalid` fail).
+Customer Support sees the URL and the merchant's last test in the application's integration step,
+can still enter it there, and go-live still requires it. Try it as `NUSANTARA-MERCHANT`.
 
 ## Pre-fill an application from a document
 

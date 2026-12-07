@@ -68,7 +68,7 @@ export class ApplicationPage implements HasUnsavedChanges {
   protected readonly retrying = signal(false);
   protected readonly retryError = signal<string | null>(null);
 
-  protected readonly roleLabel = { ...STAFF_ROLE_LABEL, system: 'System' } as Record<HistoryEvent['role'], string>;
+  protected readonly roleLabel = { ...STAFF_ROLE_LABEL, system: 'System', merchant: 'Merchant' } as Record<HistoryEvent['role'], string>;
   protected readonly sectionLabel = SECTION_LABEL;
   protected readonly date = fmtDate;
   protected readonly dateTime = fmtDateTime;

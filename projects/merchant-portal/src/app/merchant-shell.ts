@@ -12,7 +12,7 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
   { label: 'My Transactions', icon: 'swap', link: '/transactions' },
   { label: 'Pricing & settings', icon: 'card', link: '/pricing-settings' },
   { label: 'Sub-merchants', icon: 'store', link: '/sub-merchants' },
-  { label: 'API keys', icon: 'key', link: '/api-keys' },
+  { label: 'API keys & webhooks', icon: 'key', link: '/api-keys' },
 ];
 
 /**

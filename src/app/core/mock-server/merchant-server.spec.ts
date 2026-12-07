@@ -151,7 +151,9 @@ describe('MerchantServer', () => {
     const res = await call<CountryApplication>('PUT', `/api/applications/${id}`, { data });
     expect(res.body.data.contact.settlementEmails).toHaveLength(4);
     const fields = (await call('POST', `/api/applications/${id}/submit`, {})).body.errors.map((e: any) => e.field);
-    expect(fields).toEqual(expect.arrayContaining(['business.incorporationDate', 'contact.settlementEmails.1', 'transaction.ipnCallbackUrl']));
+    expect(fields).toEqual(expect.arrayContaining(['business.incorporationDate', 'contact.settlementEmails.1']));
+    // The IPN callback URL isn't checked at onboarding: it's set during integration.
+    expect(fields).not.toContain('transaction.ipnCallbackUrl');
   });
 
   it('keeps one file per document type', async () => {
