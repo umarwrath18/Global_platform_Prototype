@@ -147,7 +147,8 @@ interface CountryOption {
     .c-card:focus-within {
       border-color: var(--mobi-blue);
     }
-    input {
+    /* Only the country cards' radio buttons are hidden (the card is the control). */
+    .c-card input {
       position: absolute;
       opacity: 0;
       pointer-events: none;
@@ -186,7 +187,6 @@ interface CountryOption {
     .co legend { margin-bottom: 6px; }
     .co label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; cursor: pointer; }
     .co label.on { border-color: var(--mobi-blue); background: var(--mobi-blue-tint); }
-    .co input { position: static; opacity: 1; pointer-events: auto; }
     @media (max-width: 600px) { .co { grid-template-columns: 1fr; } }
     .picker-foot {
       display: flex;
