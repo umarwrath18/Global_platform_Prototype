@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { KeySetView, RevealedSecrets } from './api-keys';
-import { ApplicationStatus } from './merchant-models';
+import { ApplicationStatus, WebhookSetting } from './merchant-models';
 import { PortalSubMerchantOptions, PortalSubMerchantRequest, SubMerchantView } from './sub-merchants';
 
 export interface SelfOverview {
@@ -35,6 +35,18 @@ export class MerchantSelfApi {
 
   revoke(id: string, code?: string) {
     return firstValueFrom(this.http.post<KeySetView>(`/api/merchant-self/api-keys/${encodeURIComponent(id)}/revoke`, code ? { code } : {}));
+  }
+
+  webhooks() {
+    return firstValueFrom(this.http.get<WebhookSetting[]>('/api/merchant-self/webhooks'));
+  }
+
+  setWebhookUrl(applicationId: string, url: string, code?: string) {
+    return firstValueFrom(this.http.put<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}`, { url, ...(code ? { code } : {}) }));
+  }
+
+  testWebhook(applicationId: string) {
+    return firstValueFrom(this.http.post<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}/test`, {}));
   }
 
   subMerchants() {

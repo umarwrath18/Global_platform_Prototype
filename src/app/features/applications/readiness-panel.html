@@ -79,7 +79,12 @@
               } @else {
                 <p class="mono">{{ a.data.transaction.ipnCallbackUrl || 'Not set yet' }}</p>
               }
-              <p class="hint" id="ipn-help">{{ a.data.transaction.ipnCallbackUrl ? 'Where Mobi sends payment notifications. https only. Changes apply at once and are recorded in the history.' : 'Not set yet. Required before go-live. https only.' }}</p>
+              <p class="hint" id="ipn-help">{{ a.data.transaction.ipnCallbackUrl ? 'Where Mobi sends payment notifications. https only. Changes apply at once and are recorded in the history.' : 'Not set yet. The merchant sets it in the Merchant Portal (API keys → Webhooks), or you can enter it here. Required before go-live.' }}</p>
+              @if (a.webhookTest; as wt) {
+                <p class="hint wt" [class.bad]="!wt.ok"><app-icon [name]="wt.ok ? 'check-circle' : 'alert-circle'" [size]="14" />Merchant's test notification: {{ wt.ok ? 'delivered' : 'failed' }} · {{ dateTime(wt.at) }} · {{ wt.detail }}</p>
+              } @else if (a.data.transaction.ipnCallbackUrl) {
+                <p class="hint">The merchant hasn't sent a test notification yet.</p>
+              }
             </div>
           }
 

@@ -247,4 +247,35 @@ describe('Merchant Portal self-service: invitation, API keys, sub-merchants', ()
       expect(r.status).toBe(201);
     });
   });
+
+  describe('webhooks (IPN callback URL)', () => {
+    it('the merchant sets it after Risk approval (with a code), tests it, and Customer Support sees the result', async () => {
+      const { appId } = await approvedMerchant();
+      const owner = await acceptAndSignIn();
+      // Approved but setup not started yet: not offered.
+      expect((await self<any[]>(owner, 'GET', '/api/merchant-self/webhooks')).body).toEqual([]);
+      await call('POST', `/api/applications/${appId}/readiness`, { action: 'start_configuration' });
+      let list = (await self<any[]>(owner, 'GET', '/api/merchant-self/webhooks')).body;
+      expect(list).toEqual([expect.objectContaining({ applicationId: appId, country: 'MY', live: false, lastTest: null })]);
+
+      expect((await self(owner, 'PUT', `/api/merchant-self/webhooks/${appId}`, { url: 'https://acme.test/mobi/ipn' })).body.code).toBe('MFA_CODE_REQUIRED');
+      expect((await self(owner, 'PUT', `/api/merchant-self/webhooks/${appId}`, { url: 'http://acme.test/ipn', code: await fresh(owner) })).body.code).toBe('VALIDATION_FAILED');
+      const saved = await self(owner, 'PUT', `/api/merchant-self/webhooks/${appId}`, { url: 'https://acme.test/mobi/ipn', code: await fresh(owner) });
+      expect(saved.body).toMatchObject({ url: 'https://acme.test/mobi/ipn', lastTest: null });
+      expect(lastMail((e) => /callback URL changed/.test(e.subject)).to).toBe('ana@acme.test');
+
+      const tested = await self(owner, 'POST', `/api/merchant-self/webhooks/${appId}/test`);
+      expect(tested.body.lastTest).toMatchObject({ ok: true, detail: expect.stringMatching(/HTTP 200 \(simulated\)/) });
+      const app = (await call<CountryApplication>('GET', `/api/applications/${appId}`)).body as any;
+      const a = app.application ?? app;
+      expect(a.data.transaction.ipnCallbackUrl).toBe('https://acme.test/mobi/ipn');
+      expect(a.webhookTest.ok).toBe(true);
+      expect(a.history.map((h: any) => [h.action, h.role])).toEqual(expect.arrayContaining([['IPN callback URL changed', 'merchant'], ['Test notification delivered to the callback URL', 'merchant']]));
+
+      // A host that can't exist fails the test.
+      await self(owner, 'PUT', `/api/merchant-self/webhooks/${appId}`, { url: 'https://acme.invalid/ipn', code: await fresh(owner) });
+      list = (await self<any[]>(owner, 'POST', `/api/merchant-self/webhooks/${appId}/test`)).body as any;
+      expect((list as any).lastTest.ok).toBe(false);
+    });
+  });
 });

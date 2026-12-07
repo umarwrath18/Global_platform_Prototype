@@ -288,14 +288,35 @@ export interface HistoryEvent {
   at: number;
   action: string;
   by: string;
-  role: StaffRole | 'system';
+  role: StaffRole | 'system' | 'merchant';
   fromStatus: ApplicationStatus | null;
   toStatus: ApplicationStatus | null;
   comment?: string;
   sections?: SectionKey[];
 }
 
+/** The merchant's last test notification to the IPN callback URL (simulated). */
+export interface WebhookTest {
+  at: number;
+  by: string;
+  url: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** IPN callback URL per country, as the merchant sees it in the Merchant Portal. */
+export interface WebhookSetting {
+  applicationId: string;
+  country: string;
+  countryName: string;
+  live: boolean;
+  url: string;
+  lastTest: WebhookTest | null;
+}
+
 export interface CountryApplication {
+  /** The merchant's last test notification (Merchant Portal → API keys → Webhooks). */
+  webhookTest?: WebhookTest | null;
   id: string;
   merchantId: string;
   /** Internal merchant entity (ME) the application is for. Absent on older records: the merchant's parent entity. Never shown. */

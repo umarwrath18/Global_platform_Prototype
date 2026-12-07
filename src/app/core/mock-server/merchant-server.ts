@@ -2,6 +2,7 @@ import { recordDocumentAccess, stampUploads } from './documents';
 import { emptyApplicationData, ipnIssue, registeredInCountry, SECTION_ORDER, validateApplication, validateRegistrationNumber, isEmail, isPhone } from '../merchants/application-rules';
 import {
   APPROVAL_PRIORITIES,
+  WebhookSetting,
   ApplicationData,
   ApplicationDetail,
   ApplicationStatus,
@@ -1099,6 +1100,14 @@ export class MerchantServer {
         }
         return ok(out);
       }
+      if (res === 'webhooks' && !id && m === 'GET') return ok(this.webhookSettings(gmid));
+      if (res === 'webhooks' && id && !act && m === 'PUT') {
+        // Where payment notifications go is sensitive: a fresh authenticator code or passkey.
+        this.selfApplication(gmid, id);
+        await code();
+        return ok(this.setWebhookUrl(gmid, id, body?.url, caller));
+      }
+      if (res === 'webhooks' && id && act === 'test' && m === 'POST') return ok(this.testWebhook(gmid, id, caller));
       if (res === 'sub-merchants' && !id && m === 'GET') {
         const db = this.load();
         return ok({ items: portalSubMerchants(db, gmid, this.now()), options: portalSubMerchantOptions(db, gmid) });
@@ -1111,6 +1120,59 @@ export class MerchantServer {
       if (e && typeof (e as any).status === 'number' && (e as any).body) return { status: (e as any).status, body: (e as any).body };
       throw e;
     }
+  }
+
+  /** The merchant's application, if it's at a stage where the callback URL can be set. */
+  private selfApplication(gmid: string, appId: string, db = this.load()) {
+    const app = db.applications.find((a) => a.id === appId && a.merchantId === gmid) ?? fail(404, 'NOT_FOUND', { message: 'No such country.' });
+    if (!MerchantServer.IPN_STATUSES.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'You can set the callback URL once Mobi has approved this country.' });
+    return app;
+  }
+
+  private webhookView(app: CountryApplication): WebhookSetting {
+    return { applicationId: app.id, country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null };
+  }
+
+  /** Merchant Portal → API keys → Webhooks: the callback URL per approved country. */
+  private webhookSettings(gmid: string): WebhookSetting[] {
+    return this.load().applications.filter((a) => a.merchantId === gmid && MerchantServer.IPN_STATUSES.includes(a.status)).map((a) => this.webhookView(a));
+  }
+
+  private setWebhookUrl(gmid: string, appId: string, url: unknown, caller: Caller): WebhookSetting {
+    const db = this.load();
+    const app = this.selfApplication(gmid, appId, db);
+    const before = app.data.transaction.ipnCallbackUrl;
+    this.applyIpn(app, url, caller, 'merchant');
+    if (app.data.transaction.ipnCallbackUrl !== before) {
+      app.webhookTest = null; // a new URL needs a new test
+      const m = this.findMerchant(db, gmid);
+      this.opts.sendMessage?.({ to: m.primaryContact.email, subject: `Mobi callback URL changed (${ONBOARDING_COUNTRIES[app.country]?.name ?? app.country})`, body: `${caller.name} changed where Mobi sends payment notifications for ${ONBOARDING_COUNTRIES[app.country]?.name ?? app.country} to ${app.data.transaction.ipnCallbackUrl}. If this wasn't you, contact Mobi Customer Support now.` });
+    }
+    this.save(db);
+    return this.webhookView(app);
+  }
+
+  /**
+   * SIMULATED test notification: no request leaves this prototype. It succeeds for any https URL,
+   * except hosts under the reserved ".invalid" domain, which show a connection failure.
+   */
+  private testWebhook(gmid: string, appId: string, caller: Caller): WebhookSetting {
+    const db = this.load();
+    const app = this.selfApplication(gmid, appId, db);
+    const url = app.data.transaction.ipnCallbackUrl;
+    if (!url) fail(409, 'IPN_REQUIRED', { message: 'Set the callback URL first.' });
+    let host = '';
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      host = '';
+    }
+    const ok = !!host && !host.endsWith('.invalid');
+    const eventId = `EVT-TEST-${randomToken(3).toUpperCase()}`;
+    app.webhookTest = { at: this.now(), by: caller.name, url, ok, detail: ok ? `Delivered test event ${eventId}: HTTP 200 (simulated)` : `Couldn't connect to ${host || url} (simulated)` };
+    this.event(app, caller, 'merchant', ok ? 'Test notification delivered to the callback URL' : 'Test notification to the callback URL failed', null, null, app.webhookTest.detail);
+    this.save(db);
+    return this.webhookView(app);
   }
 
   /** Where the merchant is: sandbox until the first country goes live. */
@@ -1250,7 +1312,7 @@ export class MerchantServer {
     return app;
   }
 
-  private applyIpn(app: CountryApplication, raw: unknown, caller: Caller, role: StaffRole) {
+  private applyIpn(app: CountryApplication, raw: unknown, caller: Caller, role: StaffRole | 'merchant') {
     if (!MerchantServer.IPN_STATUSES.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'The IPN callback URL can be changed once Risk has approved the application and setup has started.' });
     const url = str(raw, 600).trim();
     const problem = url ? ipnIssue(url) : 'Enter the IPN callback URL.';
@@ -1655,7 +1717,7 @@ export class MerchantServer {
     return { ...data, documents: stampUploads(app.data.documents, data.documents, caller.name, role) };
   }
 
-  private event(app: CountryApplication, caller: Caller | null, role: StaffRole | 'system', action: string, from: ApplicationStatus | null, to: ApplicationStatus | null, comment?: string, sections?: SectionKey[]) {
+  private event(app: CountryApplication, caller: Caller | null, role: StaffRole | 'system' | 'merchant', action: string, from: ApplicationStatus | null, to: ApplicationStatus | null, comment?: string, sections?: SectionKey[]) {
     const e: HistoryEvent = { at: this.now(), action, by: caller?.name ?? 'System', role, fromStatus: from, toStatus: to };
     if (comment) e.comment = comment;
     if (sections?.length) e.sections = sections;

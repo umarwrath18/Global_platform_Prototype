@@ -6,6 +6,7 @@ import { Icon } from '@gp/shared/icon';
 import { fmtDateTime } from '@gp/shared/merchant-ui';
 import { SideSheet } from '@gp/shared/side-sheet';
 import { SecretReveal } from './secret-reveal';
+import { WebhooksPanel } from './webhooks-panel';
 
 const TONE: Record<KeySetStatus, string> = { ready: 'info', active: 'success', expiring: 'warning', revoked: 'danger' };
 type Mode = 'collect' | 'roll' | 'revoke';
@@ -17,13 +18,13 @@ type Mode = 'collect' | 'roll' | 'revoke';
 @Component({
   selector: 'app-merchant-api-keys',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, SideSheet, CodePrompt, SecretReveal],
+  imports: [Icon, SideSheet, CodePrompt, SecretReveal, WebhooksPanel],
   styleUrl: './merchant-portal.scss',
   template: `
     <main class="page">
       <div class="portal-head">
         <div>
-          <h1>API keys</h1>
+          <h1>API keys &amp; webhooks</h1>
           <p class="sub">Use sandbox keys to build and test. Production keys are issued for each country when it goes live. Secrets are shown once; Mobi never sends them by email.</p>
         </div>
         <span class="sample-tag" title="Keys are generated in this prototype and don't work with any real API.">Simulated keys</span>
@@ -69,6 +70,8 @@ type Mode = 'collect' | 'roll' | 'revoke';
           }
         </section>
       }
+
+      <app-webhooks-panel />
 
       <section class="panel-card">
         <div class="panel-head"><div><h2>Good practice</h2></div></div>

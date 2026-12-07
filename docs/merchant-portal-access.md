@@ -72,3 +72,15 @@ data and invitation / secure-share links open the portal on the same site:
   `POST …/api-keys/:id/collect|roll|revoke` (code), `GET|POST /api/merchant-self/sub-merchants`,
   `POST …/sub-merchants/:id/resubmit`.
 - Secure share (public, SMS code): `GET /api/key-share?token=`, `POST /api/key-share/open`.
+
+## 5. Webhooks (IPN callback URL)
+
+- Not collected at onboarding (Risk doesn't need it; merchants build the endpoint during sandbox).
+- Merchant Portal → **API keys & webhooks → Webhooks**: per country, once Risk has approved it and
+  setup has started. Set or change the https URL (fresh authenticator code or passkey; email alert;
+  recorded in the application history as *Merchant*), then **Send test notification**
+  (simulated: no request is sent; hosts ending in `.invalid` fail).
+- Customer Support sees the URL and the merchant's last test in the integration step and can still
+  set it there. Go-live still requires a URL.
+- Endpoints: `GET /api/merchant-self/webhooks`, `PUT /api/merchant-self/webhooks/:applicationId`
+  (code), `POST /api/merchant-self/webhooks/:applicationId/test`.

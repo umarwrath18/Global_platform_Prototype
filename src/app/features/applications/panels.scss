@@ -451,3 +451,13 @@ fieldset {
     min-width: 0;
   }
 }
+
+.hint.wt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success, #137a43);
+  &.bad {
+    color: var(--danger);
+  }
+}

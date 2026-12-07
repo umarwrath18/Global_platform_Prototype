@@ -79,7 +79,7 @@ export class MerchantDetailPage {
   protected midFor(applicationId: string) {
     return this.mids().get(applicationId) ?? null;
   }
-  protected readonly roleLabel = { ...STAFF_ROLE_LABEL, system: 'System' } as Record<HistoryEvent['role'], string>;
+  protected readonly roleLabel = { ...STAFF_ROLE_LABEL, system: 'System', merchant: 'Merchant' } as Record<HistoryEvent['role'], string>;
   protected readonly mccLabel = mccLabel;
   protected readonly profileActionLabel = PROFILE_ACTION_LABEL;
 

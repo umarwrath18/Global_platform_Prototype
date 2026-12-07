@@ -254,12 +254,6 @@
               @if (err('transaction.connectionType'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field full">
-              <label for="ipn">IPN callback URL@if (prefilled().get('transaction.ipnCallbackUrl'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
-              <input id="ipn" class="f-input" type="url" placeholder="https://" [class.invalid]="err('transaction.ipnCallbackUrl')" [value]="d.transaction.ipnCallbackUrl" (input)="setTransaction('ipnCallbackUrl', $any($event.target).value)" (blur)="touch('transaction.ipnCallbackUrl')" aria-describedby="ipn-hint" />
-              @if (err('transaction.ipnCallbackUrl'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
-              @else {<p class="f-hint" id="ipn-hint">Where Mobi sends payment notifications. https only. Optional now, required before go-live.</p>}
-            </div>
-            <div class="f-field full">
               <label class="toggle">
                 <input type="checkbox" role="switch" [checked]="d.transaction.sendReceipts" (change)="setReceipts($any($event.target).checked)" />
                 <span class="track" aria-hidden="true"></span>

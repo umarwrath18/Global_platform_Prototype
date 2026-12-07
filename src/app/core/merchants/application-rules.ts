@@ -120,8 +120,8 @@ function validateTransaction(cfg: CountryOnboardingConfig, data: ApplicationData
   }
   if (!merchantCategoryLabel(t.merchantCategory)) out.push({ section: 'transaction', field: 'transaction.merchantCategory', message: 'Select the merchant category.' });
   if (!connectionTypeLabel(t.connectionType)) out.push({ section: 'transaction', field: 'transaction.connectionType', message: 'Select the merchant connection type.' });
-  const ipn = ipnIssue(t.ipnCallbackUrl);
-  if (ipn) out.push({ section: 'transaction', field: 'transaction.ipnCallbackUrl', message: ipn });
+  // The IPN callback URL isn't part of onboarding: the merchant sets it in the Merchant Portal during
+  // integration (or Customer Support does), and go-live requires it.
 }
 
 /** The IPN callback URL is optional at submission, but must be https when given. */
