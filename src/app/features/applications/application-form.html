@@ -76,21 +76,19 @@
               @if (err('business.tradingName'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
             </div>
             <div class="f-field">
-              <label for="businessName">Business name <span class="req">*</span><span class="tag prefill">From profile</span></label>
-              <input id="businessName" class="f-input" [value]="merchant().legalName" readonly aria-describedby="businessName-hint" />
-              <p class="f-hint" id="businessName-hint">The legal name from the merchant profile. <a [routerLink]="['/merchants', merchant().id]">Edit profile</a></p>
+              <label for="businessName">Registered company name <span class="req">*</span>
+                @if (differentCompany()) {<span class="tag warn">Different company · full KYB</span>} @else {<span class="tag prefill">From profile</span>}
+              </label>
+              <input id="businessName" class="f-input" [class.invalid]="err('business.legalName')" [value]="d.business.legalName ?? ''" (input)="setBusiness('legalName', $any($event.target).value)" (blur)="touch('business.legalName')" aria-describedby="businessName-hint" />
+              @if (err('business.legalName'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
+              @else {<p class="f-hint" id="businessName-hint">{{ differentCompany() ? 'Not ' + merchant().legalName + ': Risk reviews this company in full (its own documents and directors).' : 'The merchant’s company. Change it if this business is a separate company.' }}</p>}
             </div>
             <div class="f-field">
               <label for="localReg">{{ c.localRegistration.label }} <span class="req">*</span>
-                @if (sameCountry()) {<span class="tag prefill">From profile</span>} @else {@if (prefilled().get('business.localRegistrationNumber'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}}
+                @if (!differentCompany() && sameCountry()) {<span class="tag prefill">From profile</span>} @else {@if (prefilled().get('business.localRegistrationNumber'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}}
               </label>
-              @if (sameCountry()) {
-                <input id="localReg" class="f-input" [value]="merchant().registrationNumber" readonly />
-                <p class="f-hint">Taken from the merchant profile, since they're registered in {{ c.name }}.</p>
-              } @else {
-                <input id="localReg" class="f-input" [class.invalid]="err('business.localRegistrationNumber')" [value]="d.business.localRegistrationNumber" (input)="setBusiness('localRegistrationNumber', $any($event.target).value)" (blur)="touch('business.localRegistrationNumber')" />
-                @if (err('business.localRegistrationNumber'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else if (c.localRegistration.hint) {<p class="f-hint">{{ c.localRegistration.hint }}</p>}
-              }
+              <input id="localReg" class="f-input" [class.invalid]="err('business.localRegistrationNumber')" [value]="d.business.localRegistrationNumber" (input)="setBusiness('localRegistrationNumber', $any($event.target).value)" (blur)="touch('business.localRegistrationNumber')" />
+              @if (err('business.localRegistrationNumber'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else if (c.localRegistration.hint) {<p class="f-hint">{{ c.localRegistration.hint }}</p>}
             </div>
             <div class="f-field">
               <label for="incorporated">Date of incorporation <span class="req">*</span>@if (prefilled().get('business.incorporationDate'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>

@@ -1,3 +1,4 @@
+import { regionalId } from '@gp/core/merchants/merchant-models';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { formatAmount, MerchantSettingsView } from '@gp/core/merchants/merchant-portal';
 import { MerchantPortalApi } from '@gp/core/merchants/merchant-portal-api.service';
@@ -25,7 +26,8 @@ import { Icon } from '@gp/shared/icon';
           <section class="panel-card ps-card" [attr.aria-labelledby]="'ps-' + c.applicationId">
             <div class="panel-head">
               <div>
-                <h2 [id]="'ps-' + c.applicationId">{{ c.countryName }} · {{ c.accountName }}</h2>
+                <h2 [id]="'ps-' + c.applicationId">{{ c.accountName }} · {{ c.countryName }}</h2>
+                <p class="sub-line">Regional ID {{ rid(view()!.merchant.id, c.country) }}</p>
                 <p>{{ c.mid ? 'MID ' + c.mid : 'MID not issued yet' }} · {{ c.currency }}</p>
               </div>
             </div>
@@ -66,6 +68,7 @@ import { Icon } from '@gp/shared/icon';
 })
 export class MerchantPricingSettings {
   private readonly api = inject(MerchantPortalApi);
+  protected readonly rid = regionalId;
   protected readonly view = signal<MerchantSettingsView | null>(null);
   protected readonly error = signal(false);
   protected readonly amount = formatAmount;

@@ -196,11 +196,11 @@
         <section class="panel-card">
           <div class="panel-head">
             <div>
-              <h2>Accounts</h2>
-              <p>One or more merchant accounts per country. Each is reviewed and goes live on its own, with its own MID.</p>
+              <h2>Businesses</h2>
+              <p>Grouped by country, each country with its Regional ID. Each business is reviewed and goes live on its own, with its own MID.</p>
             </div>
             @if (roles.role() === 'cs' && d.applications.length && d.merchant.lifecycleStatus !== 'suspended') {
-              <a class="btn" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }"><app-icon name="plus" [size]="16" />Add country or account</a>
+              <a class="btn" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }"><app-icon name="plus" [size]="16" />Add country</a>
             }
           </div>
           @if (d.applications.length) {
@@ -208,7 +208,7 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Account</th>
+                    <th scope="col">Business</th>
                     <th scope="col">Application</th>
                     <th scope="col">Status</th>
                     <th scope="col">Live MID</th>
@@ -221,14 +221,15 @@
                   @for (g of accountGroups(); track g.country) {
                     <tr class="grp">
                       <th scope="rowgroup" colspan="7">
-                        {{ countryName(g.country) }} <span class="cur">{{ g.apps[0].currency }}</span>
-                        <span class="grp-n">{{ g.apps.length }} account{{ g.apps.length === 1 ? '' : 's' }}</span>
-                        @if (roles.role() === 'cs' && d.merchant.lifecycleStatus !== 'suspended') {<a class="mini-link" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id, country: g.country }">+ Add account</a>}
+                        <span class="grp-title">{{ countryName(g.country) }} <span class="cur">{{ g.apps[0].currency }}</span></span>
+                        <span class="rid" title="Regional ID: all of this merchant's businesses in {{ countryName(g.country) }}">{{ rid(d.merchant.id, g.country) }}</span>
+                        <span class="grp-n">{{ g.apps.length }} business{{ g.apps.length === 1 ? '' : 'es' }}</span>
+                        @if (roles.role() === 'cs' && d.merchant.lifecycleStatus !== 'suspended') {<button type="button" class="link-button mini-link" (click)="openAddBusiness(g.country)">+ Add business</button>}
                       </th>
                     </tr>
                   @for (a of g.apps; track a.id) {
                     <tr>
-                      <td><a class="row-link" [routerLink]="['/applications', a.id]">{{ a.account?.name || 'Main account' }}</a><div class="mid-note">{{ a.account?.legalEntity ? a.account!.legalEntity!.legalName : d.merchant.legalName }}{{ a.account?.mcc && a.account!.mcc!.code !== d.merchant.mcc?.code ? ' · MCC ' + a.account!.mcc!.code : '' }}</div></td>
+                      <td><a class="row-link" [routerLink]="['/applications', a.id]">{{ bizName(a) }}</a><div class="mid-note">{{ a.account?.legalEntity ? a.account!.legalEntity!.legalName + ' · different company' : d.merchant.legalName }}{{ a.account?.mcc && a.account!.mcc!.code !== d.merchant.mcc?.code ? ' · MCC ' + a.account!.mcc!.code : '' }}</div></td>
                       <td class="mono muted">
                         {{ a.id }}
                         @if (handedOff(a.status)) {<a class="mini-link" [routerLink]="['/applications', a.id, 'products']">Products &amp; pricing</a>}
@@ -343,6 +344,35 @@
     @if (suspendPreset(); as p) {
       <app-suspend-sheet [detail]="d" [preset]="p" (done)="onSuspensionDone($event)" (closed)="suspendPreset.set(null)" />
     }
+    @if (addBiz(); as ab) {
+      <app-side-sheet [label]="'Add a business in ' + countryName(ab.country)" (dismiss)="closeAddBusiness()">
+        <header class="sheet-head">
+          <div class="sheet-titles">
+            <p class="sheet-eyebrow">{{ countryName(ab.country) }} · {{ rid(d.merchant.id, ab.country) }}</p>
+            <h2 class="sheet-title">Add a business</h2>
+            <p class="sheet-sub">{{ d.merchant.legalName }} · {{ d.merchant.id }}</p>
+          </div>
+          <button type="button" class="sheet-close" (click)="closeAddBusiness()" aria-label="Close"><app-icon name="x" [size]="18" /></button>
+        </header>
+        <div class="sheet-body">
+          @if (ab.existing.length) {
+            <div class="biz-existing"><span class="f-label">Already in {{ countryName(ab.country) }}</span>
+              <ul>@for (x of ab.existing; track x.id) {<li>{{ bizName(x) }} <app-status [status]="x.status" /></li>}</ul>
+            </div>
+          }
+          <label class="f-label" for="biz-name">Business name <span class="req">*</span></label>
+          <input id="biz-name" class="f-input" maxlength="80" placeholder="e.g. Nusantara Online, Nusantara Kids" [value]="bizNameDraft()" (input)="bizNameDraft.set($any($event.target).value)" (keydown.enter)="startBusiness()" />
+          <p class="f-hint">How the merchant and Mobi will tell this business apart (it's also its trading name to start with). It gets its own application, Risk review, MID, bank account and pricing.</p>
+          <div class="alert info compact" role="note"><app-icon name="info" /><div>The application opens with {{ d.merchant.legalName }}'s details. If this business is a separate company, change the registered company name and registration number in Business information. Risk then reviews it as a different company (full KYB).</div></div>
+          @if (bizError(); as e) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>}
+        </div>
+        <footer class="sheet-foot">
+          <button type="button" class="btn" (click)="closeAddBusiness()" [disabled]="bizBusy()">Cancel</button>
+          <button type="button" class="btn primary" (click)="startBusiness()" [disabled]="bizBusy() || bizNameDraft().trim().length < 2">@if (bizBusy()) {<span class="spinner" aria-hidden="true"></span>}Start application<app-icon name="arrow-right" [size]="16" /></button>
+        </footer>
+      </app-side-sheet>
+    }
+
     @if (openSus(); as o) {
       <app-suspension-sheet [suspension]="o.s" [detail]="d" [mode]="o.mode" (done)="onSuspensionDone($event)" (closed)="closeSuspension()" />
     }

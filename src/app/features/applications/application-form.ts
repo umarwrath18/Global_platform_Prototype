@@ -89,6 +89,16 @@ export class ApplicationForm implements OnInit {
 
   protected readonly cfg = computed(() => ONBOARDING_COUNTRIES[this.application().country]);
   protected readonly sameCountry = computed(() => registeredInCountry(this.merchant(), this.application().country));
+  /** The business is a different company from the merchant's (name, or registration number in its home country, differs): full KYB. */
+  protected readonly differentCompany = computed(() => {
+    const m = this.merchant();
+    const b = this.data().business;
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const nameDiffers = !!b.legalName?.trim() && norm(b.legalName) !== norm(m.legalName ?? '');
+    const reg = b.localRegistrationNumber ?? '';
+    const regDiffers = this.sameCountry() && !!reg.trim() && norm(reg) !== norm(m.registrationNumber ?? '');
+    return nameDiffers || regDiffers;
+  });
   /** The merchant's MCC, including a change made in this form (it is saved to the merchant straight away). */
   private readonly mccSaved = signal<MerchantMcc | null | undefined>(undefined);
   protected readonly currentMcc = computed(() => (this.mccSaved() !== undefined ? this.mccSaved()! : (this.merchant().mcc ?? null)));
@@ -104,7 +114,9 @@ export class ApplicationForm implements OnInit {
   protected readonly mccSavedNote = signal<string | null>(null);
   protected readonly mccError = signal<string | null>(null);
   protected readonly issues = computed(() => {
-    const out = validateApplication(this.application().country, this.data(), this.merchant());
+    // A different company never takes its registration from the merchant's profile.
+    const out = validateApplication(this.application().country, this.data(), this.differentCompany() ? { registrationCountry: '' } : this.merchant());
+    if (!this.data().business.legalName?.trim()) out.push({ section: 'business', field: 'business.legalName', message: 'Enter the registered company name.' });
     const mccProblem = mccIssue(this.mcc.catalogue(), this.application().country, this.currentMcc());
     return mccProblem ? [...out, mccProblem] : out;
   });
@@ -133,6 +145,10 @@ export class ApplicationForm implements OnInit {
 
   ngOnInit() {
     const d = structuredClone(this.application().data);
+    // The company starts as the merchant's (or the one already chosen for this business).
+    const le = this.application().account?.legalEntity;
+    if (!d.business.legalName?.trim() && (le?.legalName ?? this.merchant().legalName)) d.business.legalName = le?.legalName ?? this.merchant().legalName;
+    if (!(d.business.localRegistrationNumber ?? '').trim() && !le && this.sameCountry() && this.merchant().registrationNumber) d.business.localRegistrationNumber = this.merchant().registrationNumber;
     this.data.set(d);
     this.savedJson.set(JSON.stringify(d));
     const flagged = this.corrections()?.sections[0];

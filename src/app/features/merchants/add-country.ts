@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MerchantApi, MerchantClientError, toMerchantError } from '../../core/merchants/merchant-api.service';
-import { MerchantDetail, MerchantSummary } from '../../core/merchants/merchant-models';
+import { accountName, MerchantDetail, MerchantSummary } from '../../core/merchants/merchant-models';
 import { countryName } from '../../core/merchants/onboarding-config';
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
 import { Icon } from '../../shared/icon';
@@ -30,6 +30,7 @@ export class AddCountry {
   protected readonly error = signal<MerchantClientError | null>(null);
   protected readonly countryName = countryName;
   protected readonly date = fmtDate;
+  protected readonly bizName = accountName;
   /** From the merchant page's "Add account" (a country with an account already). */
   protected readonly preselect = inject(ActivatedRoute).snapshot.queryParamMap.get('country');
 

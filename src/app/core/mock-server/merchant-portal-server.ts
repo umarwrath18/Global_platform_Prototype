@@ -1,3 +1,4 @@
+import { regionalId } from '../merchants/merchant-models';
 import { DatePreset, MerchantPortalOverview, PortalPaymentMethod, TransactionSummary } from '../merchants/merchant-portal';
 import { TXN_FLOWS, TxnFlow } from '../transactions/transactions';
 import type { AuthServer } from './auth-server';
@@ -64,23 +65,27 @@ export class MerchantPortalServer {
       const [rawPath, rawQuery] = path.split('?');
       const q = new URLSearchParams(rawQuery ?? '');
       // Account switcher: one merchant account (application) or all of them.
+      // or all of the merchant's businesses in one country (Regional ID).
       const account = q.get('account') || null;
+      const region = q.get('region') || null;
       if (account && !full!.countries.some((c) => c.applicationId === account)) fail(404, 'NOT_FOUND');
-      const profile: MerchantPortalProfile | null = account
-        ? { ...full!, countries: full!.countries.filter((c) => c.applicationId === account), settings: { ...full!.settings, countries: full!.settings.countries.filter((c) => c.applicationId === account) } }
+      if (region && !full!.countries.some((c) => c.code === region)) fail(404, 'NOT_FOUND');
+      const keep = (id: string, country: string) => (!account || id === account) && (!region || country === region);
+      const profile: MerchantPortalProfile | null = account || region
+        ? { ...full!, countries: full!.countries.filter((c) => keep(c.applicationId, c.code)), settings: { ...full!.settings, countries: full!.settings.countries.filter((c) => keep(c.applicationId, c.country)) } }
         : full;
       if (method.toUpperCase() !== 'GET') return fail(404, 'NOT_FOUND');
       const seg = rawPath.split('/').filter(Boolean); // api, merchant-portal, ...
       const flowOf = (v: string | null): TxnFlow => (TXN_FLOWS.includes((v ?? 'payin') as TxnFlow) ? ((v ?? 'payin') as TxnFlow) : fail(400, 'VALIDATION_FAILED', 'Unknown flow.'));
       switch (seg.slice(2).join('/')) {
         case 'accounts':
-          return { status: 200, body: full!.settings.countries.map((c) => ({ applicationId: c.applicationId, accountName: c.accountName, country: c.country, countryName: c.countryName, currency: c.currency, mid: c.mid })) };
+          return { status: 200, body: full!.settings.countries.map((c) => ({ applicationId: c.applicationId, accountName: c.accountName, country: c.country, countryName: c.countryName, currency: c.currency, mid: c.mid, regionalId: regionalId(full!.id, c.country) })) };
         case 'settings':
           return { status: 200, body: profile!.settings };
         case 'overview':
-          return { status: 200, body: this.overview(profile!, account) };
+          return { status: 200, body: this.overview(profile!, account, region) };
         case 'summary':
-          return { status: 200, body: this.summary(profile!, q, account) };
+          return { status: 200, body: this.summary(profile!, q, account, region) };
         case 'transactions':
           return { status: 200, body: this.opts.transactions.merchantList(profile!.id, flowOf(q.get('flow')), q) };
         case 'transactions/export':
@@ -99,9 +104,9 @@ export class MerchantPortalServer {
 
   // ----------------------------------------------------------------- reads
 
-  private overview(profile: MerchantPortalProfile, account: string | null): MerchantPortalOverview {
+  private overview(profile: MerchantPortalProfile, account: string | null, region: string | null = null): MerchantPortalOverview {
     const since = this.now() - 7 * 86_400_000;
-    const rows = this.opts.transactions.merchantRows(profile.id, 'payin', account).filter((t) => t.createdAt >= since && t.status === 'successful');
+    const rows = this.opts.transactions.merchantRows(profile.id, 'payin', account, region).filter((t) => t.createdAt >= since && t.status === 'successful');
     // SAMPLE balance: net of the last 7 days' successful pay-ins, per currency. A real available
     // balance comes from the ledger (settlements, payouts, reserves), not from this.
     const balances = [...new Map(profile.countries.map((c) => [c.currency, c])).values()].map((c) => {
@@ -112,11 +117,11 @@ export class MerchantPortalServer {
   }
 
   /** Dashboard figures: pay-ins in the period. */
-  private summary(profile: MerchantPortalProfile, q: URLSearchParams, account: string | null): TransactionSummary {
+  private summary(profile: MerchantPortalProfile, q: URLSearchParams, account: string | null, region: string | null = null): TransactionSummary {
     const range = q.get('range') ?? 'today';
     if (!['today', '7d', '30d'].includes(range)) fail(400, 'VALIDATION_FAILED', 'Unknown date range.');
     const { from, to } = this.presetBounds(range as DatePreset);
-    const inRange = this.opts.transactions.merchantRows(profile.id, 'payin', account).filter((t) => t.createdAt >= from && t.createdAt <= to);
+    const inRange = this.opts.transactions.merchantRows(profile.id, 'payin', account, region).filter((t) => t.createdAt >= from && t.createdAt <= to);
     return {
       from,
       to,

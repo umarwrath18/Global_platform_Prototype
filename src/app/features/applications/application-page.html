@@ -24,17 +24,19 @@
 
     <div class="portal-head">
       <div>
-        <h1>{{ cfg()!.name }} · {{ a.account?.name || 'Main account' }}</h1>
+        <h1>{{ bizName(a) }}<span class="h1-sub"> · {{ cfg()!.name }}</span></h1>
         <p class="sub meta">
           <app-status [status]="a.status" />
           <span class="id">{{ a.id }}</span>
+          <span class="dot" aria-hidden="true"></span>
+          <span title="Regional ID: all of this merchant's businesses in {{ cfg()!.name }}">Regional ID <span class="id">{{ rid(m.id, a.country) }}</span></span>
           @if (d.mid; as mid) {
             <span class="dot" aria-hidden="true"></span>
             <span>Live MID <span class="id">{{ mid.mid }}</span>@if (mid.source === 'migrated') { <span class="mid-note">(assigned during data upgrade)</span>}</span>
           }
           <span class="dot" aria-hidden="true"></span>
           <a [routerLink]="['/merchants', m.id]">{{ m.legalName }}</a>
-          @if (a.account?.legalEntity; as le) {<span class="dot" aria-hidden="true"></span><span>Company: {{ le.legalName }}</span>}
+          @if (a.account?.legalEntity; as le) {<span class="dot" aria-hidden="true"></span><span class="tag warn">Different company · {{ le.legalName }} · full KYB</span>}
           <span class="dot" aria-hidden="true"></span>
           <span>{{ a.currency }}</span>
           <span class="dot" aria-hidden="true"></span>
@@ -136,7 +138,7 @@
             @if (d.accountContext; as ac) {
               @if (ac.siblings.length || ac.duplicates.length) {
                 <section class="panel-card acct-ctx" aria-label="Other accounts">
-                  <div class="panel-head"><div><h2>Other accounts of {{ m.legalName }}</h2><p>Check this account against the merchant's others and against records that share its details.</p></div></div>
+                  <div class="panel-head"><div><h2>Other businesses of {{ m.legalName }}</h2><p>Check this business against the merchant's others and against records that share its details.</p></div></div>
                   <div class="panel-body">
                     @for (w of ac.duplicates; track w) {<div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div><strong>Shared details.</strong> {{ w }}</div></div>}
                     @if (ac.siblings.length) {

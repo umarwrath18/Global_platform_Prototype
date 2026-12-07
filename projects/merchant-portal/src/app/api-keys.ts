@@ -154,7 +154,7 @@ export class MerchantApiKeys {
   protected readonly groups = computed(() => {
     const k = this.keys();
     return [
-      { title: 'Production', sub: 'One key set per live account, tied to its MID.', empty: this.account.selected() ? 'This account has no production keys yet. They are issued when it goes live.' : 'Production keys are issued for each account when it goes live. Until then, build with your sandbox keys.', items: k.filter((x) => x.environment === 'production' && (!this.account.selected() || x.applicationId === this.account.selected())) },
+      { title: 'Production', sub: 'One key set per live business, tied to its MID.', empty: this.account.selected() ? 'No production keys here yet. They are issued when a business goes live.' : 'Production keys are issued for each business when it goes live. Until then, build with your sandbox keys.', items: k.filter((x) => x.environment === 'production' && this.account.includes(x.applicationId, x.country)) },
       { title: 'Sandbox', sub: 'For building and testing. No real money moves.', empty: 'Sandbox keys appear here once your portal access is set up.', items: k.filter((x) => x.environment === 'sandbox') },
     ];
   });

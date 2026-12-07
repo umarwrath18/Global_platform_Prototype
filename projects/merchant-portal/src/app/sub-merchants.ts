@@ -226,8 +226,7 @@ export class MerchantSubMerchants {
   protected readonly multi = computed(() => this.account.accounts().length > 1);
   /** Sub-merchants of the account chosen in the switcher (all when "All accounts"). */
   protected readonly visible = computed(() => {
-    const sel = this.account.selected();
-    return sel ? this.items().filter((s) => s.parentApplicationId === sel) : this.items();
+    return this.items().filter((s) => this.account.includes(s.parentApplicationId, s.country));
   });
 
   constructor() {
@@ -292,7 +291,7 @@ export class MerchantSubMerchants {
     this.formError.set(null);
     this.form.set({ ...EMPTY, documents: [] });
     const ops = this.options()?.countries ?? [];
-    const pick = ops.find((c) => c.applicationId === this.account.selected()) ?? ops[0];
+    const pick = ops.find((c) => this.account.includes(c.applicationId, c.code)) ?? ops[0];
     if (pick) this.setAccount(pick.applicationId);
   }
 

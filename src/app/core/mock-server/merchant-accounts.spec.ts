@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { KeySetView } from '../merchants/api-keys';
-import { ApplicationDetail, CountryApplication, MerchantDetail, StaffRole } from '../merchants/merchant-models';
+import { accountName, ApplicationDetail, CountryApplication, MerchantDetail, regionalId, StaffRole } from '../merchants/merchant-models';
 import { TransactionPage } from '../merchants/merchant-portal';
 import { AuthServer } from './auth-server';
 import { MerchantPortalServer } from './merchant-portal-server';
@@ -47,7 +47,9 @@ describe('Merchant accounts (several per country)', () => {
   it('opens a further account in a country only with a unique name; a different company brings its own details', async () => {
     // Tanjung already has its main account in Malaysia.
     expect((await call('POST', '/api/merchants/GM-100101/applications', { country: 'MY' })).body).toMatchObject({ code: 'APPLICATION_EXISTS', message: expect.stringMatching(/give it an account name/) });
-    expect((await call('POST', '/api/merchants/GM-100101/applications', { country: 'MY', accountName: 'Main account' })).body.code).toBe('ACCOUNT_EXISTS');
+    // A business takes its trading name unless named: the same name can't be used twice in a country.
+    const main = (await call<ApplicationDetail>('GET', '/api/applications/APP-2026-0001')).body.application;
+    expect((await call('POST', '/api/merchants/GM-100101/applications', { country: 'MY', accountName: accountName(main) })).body.code).toBe('ACCOUNT_EXISTS');
     expect((await call('POST', '/api/merchants/GM-100101/applications', { country: 'MY', accountName: 'Kids', company: 'different' })).body.errors.map((e: any) => e.field)).toEqual(['legalName', 'registrationNumber']);
 
     const same = await call<CountryApplication>('POST', '/api/merchants/GM-100101/applications', { country: 'MY', accountName: 'Online store' });
@@ -60,11 +62,26 @@ describe('Merchant accounts (several per country)', () => {
     // Its own company: name and number, nothing carried over from the group's company.
     expect(other.body.data.business).toMatchObject({ tradingName: 'Tanjung Kids Sdn Bhd', localRegistrationNumber: '202401099999' });
     expect(other.body.data.directors).toEqual([]);
-    expect(other.body.history[0].action).toMatch(/account “Tanjung Kids” for Tanjung Kids Sdn Bhd/);
+    expect(other.body.history[0].action).toMatch(/business “Tanjung Kids” for Tanjung Kids Sdn Bhd/);
 
     // Its own MCC (draft only); the main account can't take one.
     expect((await call('PUT', `/api/applications/${other.body.id}/mcc`, { code: '5732' })).body.account.mcc.code).toBe('5732');
     expect((await call('PUT', '/api/applications/APP-2026-0001/mcc', { code: '5732' })).status).toBe(409);
+  });
+
+  it('turns a business into a different company when its registered name changes in the form', async () => {
+    const id = (await call<CountryApplication>('POST', '/api/merchants/GM-100101/applications', { country: 'MY', accountName: 'Tanjung Kids' })).body.id;
+    const data = completeApplicationData('MY', 'Tanjung Global Trading Sdn Bhd');
+    data.business.legalName = 'Tanjung Kids Sdn Bhd';
+    data.business.localRegistrationNumber = '202401099999';
+    const saved = (await call<CountryApplication>('PUT', `/api/applications/${id}`, { data })).body;
+    expect(saved.account).toMatchObject({ name: 'Tanjung Kids', legalEntity: { legalName: 'Tanjung Kids Sdn Bhd', registrationNumber: '202401099999' } });
+    expect(saved.history.map((h) => h.action)).toContain('Different company: Tanjung Kids Sdn Bhd (full KYB)');
+    // Back to the merchant's own company.
+    data.business.legalName = 'Tanjung Global Trading Sdn Bhd';
+    const main = (await call<ApplicationDetail>('GET', '/api/applications/APP-2026-0001')).body;
+    data.business.localRegistrationNumber = main.merchant.registrationNumber;
+    expect((await call<CountryApplication>('PUT', `/api/applications/${id}`, { data })).body.account!.legalEntity).toBeNull();
   });
 
   it('shows Risk the merchant’s other accounts and shared bank details', async () => {
@@ -74,8 +91,8 @@ describe('Merchant accounts (several per country)', () => {
     data.bank = { ...data.bank, accountNumber: main.data.bank['accountNumber'] };
     await call('PUT', `/api/applications/${created.id}`, { data });
     const ctx = (await call<ApplicationDetail>('GET', `/api/applications/${created.id}`, null, 'risk')).body.accountContext!;
-    expect(ctx.siblings.map((s) => [s.country, s.name])).toEqual(expect.arrayContaining([['MY', 'Main account'], ['ID', 'Main account']]));
-    expect(ctx.duplicates.join(' ')).toMatch(/settlement bank account is also used by this merchant's “Main account” \(APP-2026-0001\)/);
+    expect(ctx.siblings.map((s) => [s.country, s.name])).toEqual(expect.arrayContaining([['MY', accountName(main)], ['ID', expect.any(String)]]));
+    expect(ctx.duplicates.join(' ')).toMatch(/settlement bank account is also used by this merchant's “.+” \(APP-2026-0001\)/);
   });
 
   it('gives each live account its own MID and production keys', async () => {
@@ -100,7 +117,8 @@ describe('Merchant accounts (several per country)', () => {
     expect(mids).toHaveLength(2);
     expect(new Set(mids.map((m) => m.mid)).size).toBe(2);
     const keys = (await call<KeySetView[]>('GET', '/api/merchants/GM-100101/api-keys')).body.filter((k) => k.environment === 'production' && k.country === 'MY');
-    expect(keys.map((k) => k.accountName).sort()).toEqual(['Main account', 'Online store']);
+    const main = (await call<ApplicationDetail>('GET', '/api/applications/APP-2026-0001')).body.application;
+    expect(keys.map((k) => k.accountName).sort()).toEqual([accountName(main), 'Online store'].sort());
     expect(new Set(keys.map((k) => k.mid)).size).toBe(2);
   });
 
@@ -108,13 +126,20 @@ describe('Merchant accounts (several per country)', () => {
     const t = await signIn(auth, 'NUSANTARA-MERCHANT');
     const get = <T>(path: string) => portal.handle('GET', path, t) as Promise<{ status: number; body: T }>;
     const accounts = (await get<any[]>('/api/merchant-portal/accounts')).body;
-    expect(accounts.map((a) => `${a.country}:${a.accountName}`)).toEqual(['MY:Main account', 'ID:Main account', 'MY:Nusantara Kids']);
+    expect(accounts.map((a) => a.country)).toEqual(['MY', 'ID', 'MY']);
+    expect(accounts[2].accountName).toBe('Nusantara Kids');
+    // One Regional ID per country, shared by its businesses.
+    expect(accounts.map((a) => a.regionalId)).toEqual(['RID-MY-109001', 'RID-ID-109001', 'RID-MY-109001']);
+    expect(regionalId('GM-109001', 'MY')).toBe('RID-MY-109001');
+    const malaysia = (await get<TransactionPage>('/api/merchant-portal/transactions?flow=payin&range=30d&region=MY')).body;
     const kids = accounts.find((a) => a.accountName === 'Nusantara Kids')!;
 
     const all = (await get<TransactionPage>('/api/merchant-portal/transactions?flow=payin&range=30d')).body;
     const one = (await get<TransactionPage>(`/api/merchant-portal/transactions?flow=payin&range=30d&account=${kids.applicationId}`)).body;
     expect(one.total).toBeGreaterThan(0);
-    expect(one.total).toBeLessThan(all.total);
+    expect(one.total).toBeLessThan(malaysia.total);
+    expect(malaysia.total).toBeLessThan(all.total);
+    expect((await get<any>('/api/merchant-portal/settings?region=MY')).body.countries.map((c: any) => c.applicationId)).toEqual([accounts[0].applicationId, kids.applicationId]);
     const settings = (await get<any>(`/api/merchant-portal/settings?account=${kids.applicationId}`)).body;
     expect(settings.countries.map((c: any) => [c.accountName, c.mid])).toEqual([['Nusantara Kids', kids.mid]]);
     // Another merchant's account can't be selected.

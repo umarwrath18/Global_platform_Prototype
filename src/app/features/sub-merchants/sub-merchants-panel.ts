@@ -3,7 +3,7 @@ import { SUSPENSION_TYPE_LABEL, SuspensionEffect, SuspensionView, VIA_LABEL } fr
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, Injector, input, output, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MerchantApi, toMerchantError } from '../../core/merchants/merchant-api.service';
-import { CountryApplication, FieldIssue, GlobalMerchant, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
+import { accountName, CountryApplication, FieldIssue, GlobalMerchant, STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
 import { countryName, ONBOARDING_COUNTRIES, subMerchantRoutes, worldCountries } from '../../core/merchants/onboarding-config';
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
 import { SUB_MERCHANT_STATUS_LABEL, SubMerchantStatus, SubMerchantView } from '../../core/merchants/sub-merchants';
@@ -51,6 +51,7 @@ export class SubMerchantsPanel {
   protected readonly statusLabel = SUB_MERCHANT_STATUS_LABEL;
   protected readonly tone = TONE;
   protected readonly countryName = countryName;
+  protected readonly bizName = accountName;
   protected worldName(code: string) {
     return worldCountries().find((c) => c.code === code)?.name ?? code;
   }
