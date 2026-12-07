@@ -1,5 +1,5 @@
 import { recordDocumentAccess, stampUploads } from './documents';
-import { emptyApplicationData, ipnIssue, registeredInCountry, SECTION_ORDER, validateApplication, validateRegistrationNumber, isEmail, isPhone } from '../merchants/application-rules';
+import { companyOf, emptyApplicationData, ipnIssue, registeredInCountry, SECTION_ORDER, validateApplication, validateRegistrationNumber, isEmail, isPhone } from '../merchants/application-rules';
 import {
   APPROVAL_PRIORITIES,
   WebhookSetting,
@@ -35,7 +35,7 @@ import {
 import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } from '../merchants/onboarding-config';
 import { fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, secondarySummary, todayIso } from '../merchants/products';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
-import { APPLICATION_STATUS_LABEL, seesNotification } from '../merchants/merchant-models';
+import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, DEFAULT_ACCOUNT_NAME, seesNotification } from '../merchants/merchant-models';
 import type { DemoEmail, MerchantAccess } from './auth-server';
 import { ApprovalItem, ChangeRequest, ChangeRequestRecord, describeChange, FieldChange, ProfileEvent } from '../merchants/change-requests';
 import { EMPTY_MCC_CATALOGUE, MccAuditEvent, MccCatalogue, MccCatalogueEntry, MccChangeRequest, mccCountryCheck, mccIssue, mccLabel, MccRef } from '../merchants/mcc';
@@ -45,7 +45,7 @@ import { collect, ensureKeySets, findKeySet, findShare, KeySetRec, keySetView, l
 import { entityOfApplication, GoLiveIntent, goLiveBlocker, isRuleError, issueMid, MerchantEntity, parentEntityOf, RegionalMid, toMidView } from './merchant-identity';
 import { MigrationFlag, migrationFlags, MigrationLogEntry, normaliseMerchantDb, SCHEMA_REVISION } from './merchant-migrations';
 import { addDemoSubMerchants, buildMerchantSeed, buildSeedAdditions, SEED_ADDITION_MERCHANT_IDS } from './merchant-seed';
-import { createPortalSubMerchant, portalSubMerchantOptions, portalSubMerchants, resubmitPortalSubMerchant, startSubMerchantReview } from './sub-merchants';
+import { accountOfSub, createPortalSubMerchant, portalSubMerchantOptions, portalSubMerchants, resubmitPortalSubMerchant, startSubMerchantReview } from './sub-merchants';
 import { createSubMerchant, goLiveSubMerchant, reviewSubMerchant, setSubMerchantCheck, SubMerchantContext, subMerchantsOf, subMerchantView, submitSubMerchant } from './sub-merchants';
 import { approvalsFor, ChangeContext, decideChange, merchantRiskApproved, profileEvent, requestCountryChange, requestProfileChange, toChangeView, withdrawChange } from './change-requests';
 import { cancelDeactivation, cancelPricing, checkDeactivation, checkDeactivationAction, checkDecision, deactivateMethod, reactivateMethod, decidePricing, DERIVED_CHECKLIST, mdrHistory, merchantPricingList, onboardingGaps, pricingApprovals, pricingAuditLog, subMerchantPricing, ProductContext, productState, productView, runPricingJob, saveProducts, setPricing, syncDerivedChecklist } from './product-pricing';
@@ -114,7 +114,8 @@ export interface MerchantDb {
 export interface MerchantPortalProfile {
   id: string;
   legalName: string;
-  countries: { code: string; currency: string; methods: { code: string; name: string }[] }[];
+  /** One per live merchant account (several per country are possible). */
+  countries: { code: string; applicationId: string; accountName: string; mid: string | null; currency: string; methods: { code: string; name: string }[] }[];
   /** Read-only "Pricing & settings" for the Merchant Portal. */
   settings: MerchantSettingsView;
   /** Under a fraud or compliance suspension: the portal is read only (no exports) and shows a neutral banner. */
@@ -328,6 +329,7 @@ export class MerchantServer {
         if (id && !sub && m === 'GET') return ok(this.applicationDetail(id));
         if (id && !sub && m === 'PUT') return ok(this.saveDraft(id, body, caller, role));
         if (id && sub === 'submit' && m === 'POST') return ok(this.submit(id, body, caller, role));
+        if (id && sub === 'mcc' && m === 'PUT') return ok(this.setAccountMcc(id, body, caller, role));
         if (id && sub === 'review' && m === 'POST') return ok(await this.review(id, body, caller, role));
         if (id && sub === 'readiness' && m === 'POST') return ok(await this.readiness(id, body, caller, role));
         if (id && sub === 'ipn' && m === 'PUT') return ok(this.setIpn(id, body, caller, role));
@@ -733,7 +735,47 @@ export class MerchantServer {
       mccChangeNeedsRisk: this.riskApproved(db, application.merchantId),
       productGaps: application.status === 'cs_configuration' ? onboardingGaps(db, application, this.now()) : null,
       changes: (db.changeRequests ?? []).filter((r) => r.applicationId === application.id).sort((a, b) => b.requestedAt - a.requestedAt).map(toChangeView),
+      accountContext: this.accountContext(db, application),
     };
+  }
+
+  /** The merchant's other accounts, and other records sharing this account's bank account or company number (for Risk). */
+  private accountContext(db: MerchantDb, app: CountryApplication): AccountContext {
+    const merchant = this.findMerchant(db, app.merchantId);
+    const live = db.applications.filter((a) => a.status !== 'rejected' && a.id !== app.id);
+    const siblings = live
+      .filter((a) => a.merchantId === app.merchantId)
+      .map((a) => ({ id: a.id, name: accountNameOf(a), country: a.country, status: a.status, company: companyOf(merchant, a).legalName, mid: (db.mids ?? []).find((x) => x.applicationId === a.id)?.mid ?? null }));
+    const duplicates: string[] = [];
+    const norm = (v: unknown) => String(v ?? '').replace(/[\s-]/g, '').toLowerCase();
+    const acct = norm(app.data.bank['accountNumber']);
+    const label = (a: CountryApplication) => `${a.merchantId === app.merchantId ? 'this merchant' : this.findMerchant(db, a.merchantId).legalName}'s “${accountNameOf(a)}” (${a.id})`;
+    if (acct) for (const a of live.filter((x) => x.country === app.country && norm(x.data.bank['accountNumber']) === acct)) duplicates.push(`The settlement bank account is also used by ${label(a)}.`);
+    const reg = norm(app.account?.legalEntity ? app.account.legalEntity.registrationNumber : app.data.business.localRegistrationNumber);
+    if (reg) {
+      for (const a of live.filter((x) => x.country === app.country && x.merchantId !== app.merchantId)) {
+        const other = norm(a.account?.legalEntity ? a.account.legalEntity.registrationNumber : a.data.business.localRegistrationNumber || (registeredInCountry(this.findMerchant(db, a.merchantId), a.country) ? this.findMerchant(db, a.merchantId).registrationNumber : ''));
+        if (other && other === reg) duplicates.push(`The company registration number is also used by ${label(a)}.`);
+      }
+    }
+    return { siblings, duplicates };
+  }
+
+  /** An added account's MCC (draft or returned). The main account uses the merchant's MCC. */
+  private setAccountMcc(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
+    this.requireRole(role, 'cs');
+    const db = this.load();
+    const app = this.findApplication(db, id);
+    if (!app.account) fail(409, 'INVALID_TRANSITION', { message: "This is the merchant's main account: its MCC is the merchant's." });
+    if (!EDITABLE.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: "The account's MCC can be changed while the application is a draft or returned." });
+    const code = str(body?.code, 4);
+    const entry = this.catalogue().entries.find((e) => e.code === code) ?? fail(422, 'VALIDATION_FAILED', { message: 'Choose an MCC from the list.' });
+    const before = app.account!.mcc?.code ?? null;
+    app.account!.mcc = { code: entry.code, description: entry.description };
+    app.updatedAt = this.now();
+    if (before !== entry.code) this.event(app, caller, role, `Account MCC set to ${entry.code} – ${entry.description}`, null, null);
+    this.save(db);
+    return app;
   }
 
   private createApplication(merchantId: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
@@ -745,18 +787,42 @@ export class MerchantServer {
     const cfg = ONBOARDING_COUNTRIES[country];
     if (!cfg) fail(422, 'COUNTRY_NOT_SUPPORTED', { message: 'Onboarding is not available for this country.' });
     if (cfg.onboardingEnabled === false) fail(422, 'COUNTRY_NOT_SUPPORTED', { message: `New applications for ${cfg.name} are paused for this country.` });
-    if (merchant.mcc && mccCountryCheck(this.catalogue(), merchant.mcc.code, [country]).unavailable.length) {
-      fail(422, 'MCC_NOT_AVAILABLE', { message: `${merchant.legalName}'s MCC ${merchant.mcc.code} is not available in ${cfg.name}, so it can't apply there.` });
+    // Several merchant accounts per country: each one is a full application with its own MID. The
+    // first may be unnamed (the main account); every further one needs a unique account name.
+    const accountName = str(body?.accountName, 80).trim();
+    const different = body?.company === 'different';
+    let account: CountryApplication['account'] = null;
+    if (accountName || different) {
+      if (accountName.length < 2) fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'business', field: 'accountName', message: 'Name the account, e.g. "Online store" or the brand.' }] });
+      let legalEntity: { legalName: string; registrationNumber: string } | null = null;
+      if (different) {
+        const legalName = str(body?.legalName, 160).trim();
+        const registrationNumber = str(body?.registrationNumber, 40).trim();
+        const errors = [
+          ...(legalName.length < 2 ? [{ section: 'business' as const, field: 'legalName', message: 'Enter the registered company name.' }] : []),
+          ...(registrationNumber.length < 3 ? [{ section: 'business' as const, field: 'registrationNumber', message: 'Enter the company registration number.' }] : []),
+        ];
+        if (errors.length) fail(422, 'VALIDATION_FAILED', { errors });
+        legalEntity = { legalName, registrationNumber };
+      }
+      account = { name: accountName, legalEntity, mcc: merchant.mcc ? { code: merchant.mcc.code, description: merchant.mcc.description } : null };
+    }
+    const accountMcc = account?.mcc ?? merchant.mcc;
+    if (accountMcc && mccCountryCheck(this.catalogue(), accountMcc.code, [country]).unavailable.length) {
+      fail(422, 'MCC_NOT_AVAILABLE', { message: `MCC ${accountMcc.code} is not available in ${cfg.name}. ${account ? 'Choose another MCC for this account in the form.' : `It's ${merchant.legalName}'s MCC, so it can't apply there.`}` });
     }
 
     const existing = db.applications.filter((a) => a.merchantId === merchantId && a.country === country);
-    const open = existing.find((a) => a.status !== 'rejected');
-    if (open) {
-      fail(409, 'APPLICATION_EXISTS', { existingApplicationId: open.id, message: `${merchant.legalName} already has application ${open.id} for ${cfg.name}.` });
+    const open = existing.filter((a) => a.status !== 'rejected');
+    if (open.length && !account) {
+      fail(409, 'APPLICATION_EXISTS', { existingApplicationId: open[0].id, message: `${merchant.legalName} already has an account in ${cfg.name} (${open[0].id}). To open another one, give it an account name.` });
     }
-    const previous = existing.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
+    const sameName = (a: CountryApplication) => accountNameOf(a).toLowerCase() === (accountName || DEFAULT_ACCOUNT_NAME).toLowerCase();
+    const clash = open.find(sameName);
+    if (clash) fail(409, 'ACCOUNT_EXISTS', { existingApplicationId: clash.id, message: `${merchant.legalName} already has an account called “${accountNameOf(clash)}” in ${cfg.name}.` });
+    const previous = existing.filter((a) => a.status === 'rejected' && sameName(a)).sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
 
-    const { data, prefill } = this.prefill(db, merchant, country);
+    const { data, prefill } = this.prefill(db, merchant, country, account);
     const now = this.now();
     const app: CountryApplication = {
       id: `APP-${new Date(now).getUTCFullYear()}-${String(db.seq.application++).padStart(4, '0')}`,
@@ -773,6 +839,7 @@ export class MerchantServer {
       verification: null,
       readiness: newReadiness(),
       previousApplicationId: previous?.id ?? null,
+      ...(account ? { account } : {}),
       submissionCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -780,7 +847,7 @@ export class MerchantServer {
       history: [],
       demo: false,
     };
-    this.event(app, caller, role, previous ? `Application created (new attempt after rejected ${previous.id})` : 'Application created', null, 'draft');
+    this.event(app, caller, role, `${previous ? `Application created (new attempt after rejected ${previous.id})` : 'Application created'}${account ? ` · account “${account.name}”${account.legalEntity ? ` for ${account.legalEntity.legalName}` : ''}` : ''}`, null, 'draft');
     db.applications.push(app);
     merchant.updatedAt = now;
     this.save(db);
@@ -788,13 +855,16 @@ export class MerchantServer {
   }
 
   /** Copies reusable information so it is not collected twice. Bank details and documents are always country-specific. */
-  private prefill(db: MerchantDb, merchant: MerchantRecord, country: string): { data: ApplicationData; prefill: PrefillSource[] } {
+  private prefill(db: MerchantDb, profile: MerchantRecord, country: string, account: CountryApplication['account'] = null): { data: ApplicationData; prefill: PrefillSource[] } {
     const data = emptyApplicationData(country);
     const prefill: PrefillSource[] = [];
     const fromProfile = (field: string) => prefill.push({ field, from: 'global_profile' });
+    // A different company: its own name and registration number, nothing from the group's company.
+    const merchant = companyOf(profile, { account });
 
-    data.business.tradingName = merchant.legalName;
-    fromProfile('business.tradingName');
+    data.business.tradingName = account?.name && !account.legalEntity ? account.name : merchant.legalName;
+    if (!account?.legalEntity) fromProfile('business.tradingName');
+    if (account?.legalEntity) data.business.localRegistrationNumber = account.legalEntity.registrationNumber;
     data.contact.email = merchant.primaryContact.email;
     data.contact.phone = merchant.primaryContact.phone;
     ['contact.email', 'contact.phone'].forEach(fromProfile);
@@ -804,7 +874,7 @@ export class MerchantServer {
     }
 
     const source = db.applications
-      .filter((a) => a.merchantId === merchant.id && a.status !== 'rejected')
+      .filter((a) => a.merchantId === profile.id && a.status !== 'rejected' && !account?.legalEntity)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (source) {
       const from = (field: string) => prefill.push({ field, from: 'application', applicationId: source.id, country: source.country });
@@ -847,8 +917,9 @@ export class MerchantServer {
     const merchant = this.findMerchant(db, app.merchantId);
     if (!EDITABLE.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'Only draft or returned applications can be submitted.' });
     if (body?.data) app.data = this.withUploaders(app, this.readData(app.country, body.data), caller, role);
-    const errors = validateApplication(app.country, app.data, merchant);
-    const mccProblem = mccIssue(this.catalogue(), app.country, merchant.mcc);
+    const company = companyOf(merchant, app);
+    const errors = validateApplication(app.country, app.data, company);
+    const mccProblem = mccIssue(this.catalogue(), app.country, app.account?.mcc ?? merchant.mcc);
     if (mccProblem) errors.push(mccProblem);
     if (errors.length && this.strict) {
       app.updatedAt = this.now();
@@ -860,8 +931,9 @@ export class MerchantServer {
     const now = this.now();
     app.status = 'pending_risk_review';
     app.submissionCount += 1;
-    app.submittedProfile = { legalName: merchant.legalName, registrationCountry: merchant.registrationCountry, registrationNumber: merchant.registrationNumber, mcc: merchant.mcc ? { code: merchant.mcc.code, description: merchant.mcc.description } : null };
-    app.verification = simulateVerification(merchant, app.data, now);
+    const mccNow = app.account?.mcc ?? merchant.mcc;
+    app.submittedProfile = { legalName: company.legalName, registrationCountry: company.registrationCountry, registrationNumber: company.registrationNumber, mcc: mccNow ? { code: mccNow.code, description: mccNow.description } : null };
+    app.verification = simulateVerification(company, app.data, now);
     app.rulesSnapshot = JSON.parse(JSON.stringify(ONBOARDING_COUNTRIES[app.country]));
     app.corrections = null;
     app.updatedAt = now;
@@ -900,7 +972,7 @@ export class MerchantServer {
     if (req.decision === 'return' && !req.sections?.length) errors.push({ section: 'business', field: 'sections', message: 'Select at least one section to correct.' });
     if (errors.length && (this.strict || errors.some((e) => e.field === 'decision'))) fail(422, 'VALIDATION_FAILED', { errors });
     if (req.decision === 'return' && !req.sections?.length) {
-      const open = [...new Set(validateApplication(app.country, app.data, merchant).map((e) => e.section))].filter((x): x is SectionKey => x !== 'pricing');
+      const open = [...new Set(validateApplication(app.country, app.data, companyOf(merchant, app)).map((e) => e.section))].filter((x): x is SectionKey => x !== 'pricing');
       req.sections = open.length ? open : ['documents'];
     }
     if (!req.comment && req.decision === 'return') req.comment = 'Please review and update the highlighted sections, then resubmit.';
@@ -1130,7 +1202,7 @@ export class MerchantServer {
   }
 
   private webhookView(app: CountryApplication): WebhookSetting {
-    return { applicationId: app.id, country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null };
+    return { applicationId: app.id, accountName: accountNameOf(app), country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null };
   }
 
   /** Merchant Portal → API keys → Webhooks: the callback URL per approved country. */
@@ -1183,7 +1255,7 @@ export class MerchantServer {
     return {
       merchant: { id: merchant.id, name: merchant.legalName },
       live: apps.some((a) => a.status === 'operational'),
-      countries: apps.map((a) => ({ code: a.country, name: ONBOARDING_COUNTRIES[a.country]?.name ?? a.country, status: a.status, label: APPLICATION_STATUS_LABEL[a.status], live: a.status === 'operational' })),
+      countries: apps.map((a) => ({ code: a.country, applicationId: a.id, accountName: accountNameOf(a), name: ONBOARDING_COUNTRIES[a.country]?.name ?? a.country, status: a.status, label: APPLICATION_STATUS_LABEL[a.status], live: a.status === 'operational' })),
     };
   }
 
@@ -1405,8 +1477,9 @@ export class MerchantServer {
     const blocked = goLiveBlocker({ merchants: db.merchants, entities, applications: db.applications }, entity.id, app.country);
     if (blocked) fail(409, blocked.code, { message: blocked.message });
     const regionCode = app.regionCode ?? regionForCountry(app.country) ?? fail(422, 'COUNTRY_NOT_SUPPORTED', { message: 'No region is configured for this country, so no live MID can be issued.' });
-    const held = (db.mids ?? []).find((x) => x.entityId === entity.id && x.regionCode === regionCode);
-    if (held) fail(409, 'MID_CONFLICT', { message: `This merchant entity already has live MID ${held.mid} in this region.` });
+    // One MID per merchant account. Two unnamed (main) accounts in one region would be a data error.
+    const held = (db.mids ?? []).find((x) => x.applicationId === app.id) ?? (app.account ? undefined : (db.mids ?? []).find((x) => x.entityId === entity.id && x.regionCode === regionCode && !db.applications.find((y) => y.id === x.applicationId)?.account));
+    if (held) fail(409, 'MID_CONFLICT', { message: held.applicationId === app.id ? `This account already has live MID ${held.mid}.` : `This merchant entity already has live MID ${held.mid} in this region.` });
     return { entityId: entity.id, regionCode };
   }
 
@@ -1709,7 +1782,7 @@ export class MerchantServer {
 
   private summary(db: MerchantDb, a: CountryApplication, m: MerchantRecord): ApplicationSummary {
     const mid = (db.mids ?? []).find((x) => x.applicationId === a.id);
-    return { id: a.id, merchantId: a.merchantId, merchantName: m.legalName, country: a.country, currency: a.currency, status: a.status, priority: a.data.business.approvalPriority ?? 'medium', submissionCount: a.submissionCount, createdAt: a.createdAt, updatedAt: a.updatedAt, liveMid: mid ? { mid: mid.mid, source: mid.source } : null };
+    return { id: a.id, merchantId: a.merchantId, merchantName: m.legalName, accountName: accountNameOf(a), country: a.country, currency: a.currency, status: a.status, priority: a.data.business.approvalPriority ?? 'medium', submissionCount: a.submissionCount, createdAt: a.createdAt, updatedAt: a.updatedAt, liveMid: mid ? { mid: mid.mid, source: mid.source } : null };
   }
 
   /** Who uploaded each file: kept for known files, the caller for new ones. */
@@ -1812,6 +1885,9 @@ export class MerchantServer {
         const enabled = new Set(state.config.products.filter((p) => p.enabled && p.flow === 'payin').map((p) => p.methodCode));
         return {
           code: app.country,
+          applicationId: app.id,
+          accountName: accountNameOf(app),
+          mid: (db.mids ?? []).find((m) => m.applicationId === app.id)?.mid ?? null,
           currency: ONBOARDING_COUNTRIES[app.country].currency,
           methods: state.methods.filter((m) => enabled.has(m.code)).map((m) => ({ code: m.code, name: m.name })),
         };
@@ -1826,6 +1902,8 @@ export class MerchantServer {
           const cfg = ONBOARDING_COUNTRIES[app.country];
           const t = app.data.transaction;
           return {
+            applicationId: app.id,
+            accountName: accountNameOf(app),
             country: app.country,
             countryName: cfg.name,
             currency: cfg.currency,
@@ -1875,7 +1953,7 @@ export class MerchantServer {
       if (!merchant || !mid || !cfg) continue;
       const state = productState(db, app);
       const subMerchants = (db.entities ?? [])
-        .filter((e) => e.gmid === merchant.id && e.kind === 'sub' && e.country === app.country && e.status === 'live')
+        .filter((e) => e.gmid === merchant.id && e.kind === 'sub' && e.country === app.country && e.status === 'live' && accountOfSub(db, e)?.id === app.id)
         .map((e) => ({ e, mid: (db.mids ?? []).find((m) => m.entityId === e.id) }))
         .filter((x) => !!x.mid)
         .map(({ e, mid: sm }) => ({ id: e.id, name: e.displayName || e.legalEntity?.legalName || e.id, mid: sm!.mid, issuedAt: sm!.issuedAt, demo: sm!.demo || sm!.source === 'migrated' }));
@@ -2012,6 +2090,20 @@ export class MerchantServer {
     if (!pending.length) return false;
     const extra = buildSeedAdditions(this.now());
     for (const id of pending) {
+      // An application added to a merchant that's already there (e.g. a second account).
+      if (id.startsWith('APP-')) {
+        const app = extra.applications.find((a) => a.id === id);
+        if (app && db.merchants.some((m) => m.id === app.merchantId) && !db.applications.some((x) => x.id === id)) {
+          db.applications.push(app);
+          const p = extra.products.find((x) => x && x.config.applicationId === id);
+          if (p) {
+            (db.productConfigs ??= []).push(p.config);
+            (db.pricingVersions ??= []).push(...p.versions);
+          }
+        }
+        done.add(id);
+        continue;
+      }
       const merchant = extra.merchants.find((m) => m.id === id)!;
       const apps = extra.applications.filter((a) => a.merchantId === id);
       const clash = db.merchants.some((m) => m.id === id) || apps.some((a) => db.applications.some((x) => x.id === a.id));

@@ -28,6 +28,9 @@ export interface KeySetView {
   /** Null for sandbox (one set for all countries). */
   country: string | null;
   countryName: string | null;
+  /** Production keys: the merchant account they belong to. */
+  applicationId: string | null;
+  accountName: string | null;
   mid: string | null;
   publicKey: string;
   /** Last 4 characters only, once collected. */

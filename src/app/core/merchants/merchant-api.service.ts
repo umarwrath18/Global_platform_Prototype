@@ -109,8 +109,14 @@ export class MerchantApi {
     );
   }
 
-  createApplication(merchantId: string, country: string) {
-    return this.run(this.http.post<CountryApplication>(`/api/merchants/${encodeURIComponent(merchantId)}/applications`, { country }, { headers: this.headers }));
+  /** A country application = a merchant account. Further accounts in a country need a name; a different company its own details. */
+  createApplication(merchantId: string, country: string, account?: { accountName?: string; company?: 'same' | 'different'; legalName?: string; registrationNumber?: string }) {
+    return this.run(this.http.post<CountryApplication>(`/api/merchants/${encodeURIComponent(merchantId)}/applications`, { country, ...(account ?? {}) }, { headers: this.headers }));
+  }
+
+  /** An added account's MCC (draft or returned). */
+  setAccountMcc(applicationId: string, code: string) {
+    return this.run(this.http.put<CountryApplication>(`/api/applications/${encodeURIComponent(applicationId)}/mcc`, { code }, { headers: this.headers }));
   }
 
   listApplications() {

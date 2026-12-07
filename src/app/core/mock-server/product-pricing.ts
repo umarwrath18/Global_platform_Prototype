@@ -88,8 +88,13 @@ const midOf = (db: MerchantDb, app: CountryApplication) => (db.mids ?? []).find(
 export const modeOf = (db: MerchantDb, app: CountryApplication) => pricingMode(app.status, suspendedOf(db, app));
 
 /** Sub-merchants of the merchant in the application's corridor (not rejected). */
-export function subMerchantsOf(db: MerchantDb, app: Pick<CountryApplication, 'merchantId' | 'country'>) {
-  return (db.entities ?? []).filter((e) => e.kind === 'sub' && e.gmid === app.merchantId && e.country === app.country && e.status !== 'rejected').map((e) => ({ id: e.id, name: e.displayName ?? e.id }));
+/** Sub-merchants of a merchant account: those registered for it, or (unassigned) for the country's main account. */
+export function subMerchantsOf(db: MerchantDb, app: Pick<CountryApplication, 'merchantId' | 'country'> & { id?: string }) {
+  const main = db.applications.filter((a) => a.merchantId === app.merchantId && a.country === app.country && a.status !== 'rejected').sort((a, b) => a.createdAt - b.createdAt)[0];
+  return (db.entities ?? [])
+    .filter((e) => e.kind === 'sub' && e.gmid === app.merchantId && e.country === app.country && e.status !== 'rejected')
+    .filter((e) => !app.id || (e.applicationId ?? main?.id) === app.id)
+    .map((e) => ({ id: e.id, name: e.displayName ?? e.id }));
 }
 
 const subName = (db: MerchantDb, id: string | null | undefined) => (id ? ((db.entities ?? []).find((e) => e.id === id)?.displayName ?? id) : null);
@@ -887,6 +892,7 @@ export function merchantPricingList(db: MerchantDb, role: StaffRole, country: st
       applicationId: app.id,
       merchantId: app.merchantId,
       merchantName: merchantOf(db, app).legalName,
+      accountName: app.account?.name ?? null,
       mid: midOf(db, app),
       country,
       subMerchantCount: subMerchantsOf(db, app).length,

@@ -40,12 +40,12 @@ describe('demo merchants added after the original seed', () => {
     const ids = await list();
     expect(ids.filter((id) => id === 'GM-109001')).toHaveLength(1);
     expect(ids).toContain('GM-100109');
-    expect(db().applications.filter((a) => a.merchantId === 'GM-109001').map((a) => a.status)).toEqual(['operational', 'operational']);
-    expect(db().mids!.filter((m) => m.gmid === 'GM-109001')).toHaveLength(2);
+    expect(db().applications.filter((a) => a.merchantId === 'GM-109001').map((a) => a.status)).toEqual(['operational', 'operational', 'operational']);
+    expect(db().mids!.filter((m) => m.gmid === 'GM-109001')).toHaveLength(3);
 
     // Never added twice.
     await list();
     expect((await list()).filter((id) => id === 'GM-109001')).toHaveLength(1);
-    expect(db().seedAdditions).toEqual(['GM-109001']);
+    expect(db().seedAdditions).toEqual(['GM-109001', 'APP-2026-9003']);
   });
 });

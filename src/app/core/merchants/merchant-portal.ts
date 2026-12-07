@@ -57,10 +57,13 @@ export function formatAmount(amount: number, currency: string): string {
 export interface MerchantSettingsView {
   merchant: { id: string; name: string };
   countries: {
+    /** The merchant account (several per country are possible). */
+    applicationId: string;
+    accountName: string;
     country: string;
     countryName: string;
     currency: string;
-    /** Master MID for the country. */
+    /** The account's MID. */
     mid: string | null;
     ipnCallbackUrl: string;
     dailyLimit: number | null;

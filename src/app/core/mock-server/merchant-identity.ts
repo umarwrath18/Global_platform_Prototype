@@ -12,7 +12,8 @@ import type { MerchantRecord } from './merchant-server';
 //   ME-…             internal merchant entity: one parent per GMID, sub-merchants under it; never shown
 //   APP-…            a country application
 //   KS-…             a key-set reference (not an MID)
-//   MID-…            a live regional MID: at most one per entity per region, globally unique,
+//   MID-…            a live regional MID: one per merchant account (application); for a sub-merchant one
+//                    per entity per region. Globally unique,
 //                    issued only at a successful go-live. Opaque: region and country are stored
 //                    on the record and never read from the MID string.
 
@@ -49,6 +50,8 @@ export interface MerchantEntity {
   createdBy: string;
   // Sub-merchants only (see core/merchants/sub-merchants.ts).
   country?: string;
+  /** The parent's merchant account (application) it trades under. Absent: the parent's main account in the country. */
+  applicationId?: string | null;
   status?: SubMerchantStatus;
   createdVia?: 'ops' | 'parent';
   goLiveChecks?: ChecklistItem[];
@@ -185,8 +188,11 @@ export type NewMid = Omit<RegionalMid, 'mid' | 'environment'>;
  */
 export function issueMid(store: MidStore, input: NewMid): RegionalMid | IdentityRuleError {
   store.mids ??= [];
-  const held = store.mids.find((m) => m.entityId === input.entityId && m.regionCode === input.regionCode);
-  if (held) return { code: 'MID_CONFLICT', message: `This entity already has live MID ${held.mid} in this region.` };
+  // One MID per merchant account (application); sub-merchants (no application): one per entity and region.
+  const held = input.applicationId
+    ? store.mids.find((m) => m.applicationId === input.applicationId)
+    : store.mids.find((m) => !m.applicationId && m.entityId === input.entityId && m.regionCode === input.regionCode);
+  if (held) return { code: 'MID_CONFLICT', message: input.applicationId ? `This account already has live MID ${held.mid}.` : `This entity already has live MID ${held.mid} in this region.` };
   const used = new Set(store.mids.map((m) => m.mid));
   let n = Math.max(store.seq.mid ?? 1, 1);
   while (used.has(formatMid(n))) n++;
@@ -205,8 +211,8 @@ export function midProblems(mids: RegionalMid[], entities: MerchantEntity[]): { 
   const pairs = new Map<string, string>();
   for (const m of mids) {
     seen.set(m.mid, (seen.get(m.mid) ?? 0) + 1);
-    const key = `${m.entityId}|${m.regionCode}`;
-    if (pairs.has(key)) out.push({ mid: m.mid, problem: `Second MID for the same entity and region (first: ${pairs.get(key)}).` });
+    const key = m.applicationId ? `app|${m.applicationId}` : `${m.entityId}|${m.regionCode}`;
+    if (pairs.has(key)) out.push({ mid: m.mid, problem: m.applicationId ? `Second MID for the same account (first: ${pairs.get(key)}).` : `Second MID for the same entity and region (first: ${pairs.get(key)}).` });
     else pairs.set(key, m.mid);
     if (!entities.some((e) => e.id === m.entityId)) out.push({ mid: m.mid, problem: 'Issued to an entity that does not exist.' });
   }

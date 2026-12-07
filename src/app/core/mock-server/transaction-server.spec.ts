@@ -56,11 +56,10 @@ describe('Transactions', () => {
       expect(r.total).toBeGreaterThan(50);
       expect(r.sampleData).toBe(true);
       const enabled = new Set(sources.flatMap((s) => s.products.filter((p) => p.flow === 'payin').map((p) => `${s.mid}:${p.methodCode}`)));
-      const mids = new Map(sources.map((s) => [s.gmid + s.country, s.mid]));
       for (const t of r.items) {
         expect(t.flow).toBe('payin');
         expect(t.createdAt).toBeLessThanOrEqual(now);
-        expect(enabled.has(`${mids.get(t.gmid + t.country)}:${t.methodCode}`)).toBe(true);
+        expect(enabled.has(`${t.mid}:${t.methodCode}`)).toBe(true);
       }
       const payouts = (await list('123', 'payout', 'range=30d')).body;
       expect(payouts.items.every((t) => t.flow === 'payout' && t.transactionId.startsWith('PYO'))).toBe(true);

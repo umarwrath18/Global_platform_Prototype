@@ -39,7 +39,7 @@
             <tbody>
               @for (r of rows(); track r.applicationId) {
                 <tr class="clickable" tabindex="0" (click)="open(r)" (keydown.enter)="open(r)">
-                  <td><a class="row-link" [routerLink]="['/merchant-pricing', r.applicationId]">{{ r.merchantName }}</a><div class="sub-line">{{ r.merchantId }}</div></td>
+                  <td><a class="row-link" [routerLink]="['/merchant-pricing', r.applicationId]">{{ r.merchantName }}</a><div class="sub-line">{{ r.accountName ? r.accountName + ' · ' : '' }}{{ r.merchantId }}</div></td>
                   <td class="mono">{{ r.mid ?? 'Not issued yet' }}</td>
                   <td>{{ r.subMerchantCount }}</td>
                   <td><span class="status" [class]="'status ' + statusTone[r.status]">{{ statusLabel[r.status] }}</span></td>

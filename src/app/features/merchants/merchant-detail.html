@@ -196,16 +196,19 @@
         <section class="panel-card">
           <div class="panel-head">
             <div>
-              <h2>Countries</h2>
-              <p>Each country is reviewed and goes live on its own.</p>
+              <h2>Accounts</h2>
+              <p>One or more merchant accounts per country. Each is reviewed and goes live on its own, with its own MID.</p>
             </div>
+            @if (roles.role() === 'cs' && d.applications.length && d.merchant.lifecycleStatus !== 'suspended') {
+              <a class="btn" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }"><app-icon name="plus" [size]="16" />Add country or account</a>
+            }
           </div>
           @if (d.applications.length) {
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Country</th>
+                    <th scope="col">Account</th>
                     <th scope="col">Application</th>
                     <th scope="col">Status</th>
                     <th scope="col">Live MID</th>
@@ -215,9 +218,17 @@
                   </tr>
                 </thead>
                 <tbody>
-                  @for (a of d.applications; track a.id) {
+                  @for (g of accountGroups(); track g.country) {
+                    <tr class="grp">
+                      <th scope="rowgroup" colspan="7">
+                        {{ countryName(g.country) }} <span class="cur">{{ g.apps[0].currency }}</span>
+                        <span class="grp-n">{{ g.apps.length }} account{{ g.apps.length === 1 ? '' : 's' }}</span>
+                        @if (roles.role() === 'cs' && d.merchant.lifecycleStatus !== 'suspended') {<a class="mini-link" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id, country: g.country }">+ Add account</a>}
+                      </th>
+                    </tr>
+                  @for (a of g.apps; track a.id) {
                     <tr>
-                      <td><a class="row-link" [routerLink]="['/applications', a.id]">{{ countryName(a.country) }}</a> <span class="cur">{{ a.currency }}</span></td>
+                      <td><a class="row-link" [routerLink]="['/applications', a.id]">{{ a.account?.name || 'Main account' }}</a><div class="mid-note">{{ a.account?.legalEntity ? a.account!.legalEntity!.legalName : d.merchant.legalName }}{{ a.account?.mcc && a.account!.mcc!.code !== d.merchant.mcc?.code ? ' · MCC ' + a.account!.mcc!.code : '' }}</div></td>
                       <td class="mono muted">
                         {{ a.id }}
                         @if (handedOff(a.status)) {<a class="mini-link" [routerLink]="['/applications', a.id, 'products']">Products &amp; pricing</a>}
@@ -249,6 +260,7 @@
                       <td class="muted">{{ a.submissionCount }}</td>
                       <td class="muted">{{ date(a.updatedAt) }}</td>
                     </tr>
+                  }
                   }
                 </tbody>
               </table>

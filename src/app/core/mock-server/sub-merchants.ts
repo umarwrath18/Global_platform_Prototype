@@ -1,5 +1,5 @@
 import { isEmail, isUrl } from '../merchants/application-rules';
-import { CountryApplication, StaffRole } from '../merchants/merchant-models';
+import { accountName, CountryApplication, StaffRole } from '../merchants/merchant-models';
 import { countryName, ONBOARDING_COUNTRIES, subMerchantRoutes } from '../merchants/onboarding-config';
 import { deactivationFor, pricingInEffect, pricingSummary, todayIso } from '../merchants/products';
 import { regionForCountry } from '../merchants/regions';
@@ -45,9 +45,19 @@ function record(ctx: SubMerchantContext, sub: MerchantEntity, action: string, co
   sub.history.push({ at: ctx.now, action, by: system ? 'System' : ctx.caller.name, role: system ? 'system' : ctx.role, comment });
 }
 
-/** The parent entity's application in a country (not rejected), whose products and pricing apply. */
-function parentApplication(db: MerchantDb, parent: MerchantEntity, country: string): CountryApplication | undefined {
-  return db.applications.find((a) => a.country === country && a.status !== 'rejected' && entityOfApplication(db.entities ?? [], a)?.id === parent.id);
+/**
+ * The parent's merchant account a sub-merchant trades under, whose products and pricing apply:
+ * the one it was registered for, else the parent's main (earliest) account in the country.
+ */
+function parentApplication(db: MerchantDb, parent: MerchantEntity, country: string, applicationId?: string | null): CountryApplication | undefined {
+  const mine = db.applications.filter((a) => a.country === country && a.status !== 'rejected' && entityOfApplication(db.entities ?? [], a)?.id === parent.id);
+  return (applicationId ? mine.find((a) => a.id === applicationId) : undefined) ?? [...mine].sort((a, b) => a.createdAt - b.createdAt)[0];
+}
+
+/** The merchant account (application) a sub-merchant belongs to. */
+export function accountOfSub(db: MerchantDb, sub: MerchantEntity): CountryApplication | undefined {
+  const parent = (db.entities ?? []).find((e) => e.id === sub.parentEntityId);
+  return parent && sub.country ? parentApplication(db, parent, sub.country, sub.applicationId) : undefined;
 }
 
 export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: any): SubMerchantView {
@@ -65,6 +75,8 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
   if (!routes.opsInitiated) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: `The country rules for ${cfg.name} don't allow Customer Support to create sub-merchants.` });
   if (merchant.lifecycleStatus === 'suspended') fail(409, 'MERCHANT_SUSPENDED', { message: `${merchant.legalName} is suspended, so it can't add sub-merchants. Risk must reactivate the merchant first.` });
   if (!parentApplication(ctx.db, parent, country)) fail(422, 'VALIDATION_FAILED', { message: `${merchant.legalName} has no application in ${cfg.name}, so it can't have sub-merchants there.` });
+  const applicationId = str(body?.applicationId, 30) || null;
+  if (applicationId && parentApplication(ctx.db, parent, country, applicationId)?.id !== applicationId) fail(422, 'VALIDATION_FAILED', { message: `Choose one of ${merchant.legalName}'s accounts in ${cfg.name}.` });
 
   const errors: { section: 'business'; field: string; message: string }[] = [];
   const displayName = str(body?.displayName, 200).trim();
@@ -98,6 +110,7 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
     createdAt: ctx.now,
     createdBy: ctx.caller.name,
     country,
+    applicationId,
     status: 'draft',
     createdVia: 'ops',
     goLiveChecks: SUB_MERCHANT_CHECKS.map((c) => ({ ...c, done: false, doneAt: null, doneBy: null })),
@@ -208,7 +221,7 @@ export function subMerchantLifecycle(ctx: SubMerchantContext, id: string, body: 
 
 export function subMerchantView(db: MerchantDb, sub: MerchantEntity, now: number): SubMerchantView {
   const parent = (db.entities ?? []).find((e) => e.id === sub.parentEntityId);
-  const app = parent ? parentApplication(db, parent, sub.country!) : undefined;
+  const app = parent ? parentApplication(db, parent, sub.country!, sub.applicationId) : undefined;
   const mid = (db.mids ?? []).find((m) => m.entityId === sub.id);
   const blocker = sub.status === 'approved' ? goLiveBlocker({ merchants: db.merchants, entities: db.entities ?? [], applications: db.applications }, sub.id, sub.country!) : null;
   let products: SubMerchantView['inherited']['products'] = [];
@@ -240,6 +253,7 @@ export function subMerchantView(db: MerchantDb, sub: MerchantEntity, now: number
     mid: mid ? toMidView(mid) : null,
     goLiveBlocker: blocker?.message ?? null,
     parentApplicationId: app?.id ?? null,
+    accountName: app ? accountName(app) : null,
     inherited: { products },
     description: sub.description ?? null,
     jurisdiction: sub.jurisdiction ?? null,
@@ -283,11 +297,12 @@ export function portalSubMerchantOptions(db: MerchantDb, gmid: string): PortalSu
   const countries = db.applications
     .filter((a) => a.merchantId === gmid && a.status === 'operational' && subMerchantRoutes(ONBOARDING_COUNTRIES[a.country]).parentInitiated)
     .filter((a) => !parent || entityOfApplication(db.entities ?? [], a)?.id === parent.id)
+    .sort((a, b) => a.createdAt - b.createdAt)
     .map((a) => {
       const s = productState(db, a);
       const on = new Set(s.config.products.filter((p) => p.enabled && p.flow === 'payin').map((p) => p.methodCode));
       const cfg = ONBOARDING_COUNTRIES[a.country];
-      return { code: a.country, name: cfg.name, currency: cfg.currency, methods: s.methods.filter((m) => on.has(m.code)).map((m) => ({ code: m.code, name: m.name })) };
+      return { code: a.country, name: cfg.name, currency: cfg.currency, applicationId: a.id, accountName: accountName(a), methods: s.methods.filter((m) => on.has(m.code)).map((m) => ({ code: m.code, name: m.name })) };
     })
     .filter((c) => c.methods.length);
   const blocked = merchant?.lifecycleStatus === 'suspended'
@@ -320,7 +335,8 @@ function portalFields(ctx: SubMerchantContext, gmid: string, body: any, selfId: 
   const jurisdiction = str(body?.jurisdiction, 2).toUpperCase();
   if (!ISO2.test(jurisdiction)) add('jurisdiction', 'Choose the country of jurisdiction.');
   const country = str(body?.country, 2).toUpperCase();
-  const op = opts.countries.find((c) => c.code === country);
+  const accountId = str(body?.accountId, 30);
+  const op = accountId ? opts.countries.find((c) => c.applicationId === accountId) : opts.countries.find((c) => c.code === country);
   if (!op) add('country', 'Choose a country where you’re live.');
   const methods = Array.isArray(body?.methods) ? [...new Set((body.methods as unknown[]).filter((m): m is string => typeof m === 'string'))] : [];
   if (op) {
@@ -346,7 +362,7 @@ function portalFields(ctx: SubMerchantContext, gmid: string, body: any, selfId: 
   const parent = parentEntityOf(ctx.db.entities ?? [], gmid) ?? fail(409, 'INVALID_TRANSITION', { message: 'Your account isn’t ready for sub-merchants yet. Contact Mobi Customer Support.' });
   const clash = (ctx.db.entities ?? []).find((e) => e.id !== selfId && e.parentEntityId === parent.id && e.country === country && e.displayName?.toLowerCase() === displayName.toLowerCase() && e.status !== 'rejected');
   if (clash) fail(409, 'DUPLICATE_MERCHANT', { message: `You already have a sub-merchant called ${clash.displayName} in ${countryName(country)}.` });
-  return { parent, fields: { displayName, email, website, description, jurisdiction, country, methods, legalEntity, documents } };
+  return { parent, fields: { displayName, email, website, description, jurisdiction, country: op?.code ?? country, applicationId: op?.applicationId ?? null, methods, legalEntity, documents } };
 }
 
 /** The parent merchant registers a sub-merchant in the Merchant Portal; it goes straight to Risk. */

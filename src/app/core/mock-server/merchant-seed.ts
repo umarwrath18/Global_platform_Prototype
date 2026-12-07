@@ -40,6 +40,8 @@ type Step = [daysAgo: number, action: string, to: ApplicationStatus | null, role
 
 interface AppSeed {
   id: string;
+  /** A further merchant account in the country (name, company). */
+  account?: CountryApplication['account'];
   merchant: MerchantRecord;
   country: string;
   industry: string;
@@ -405,6 +407,7 @@ function buildApplication(s: AppSeed, ago: (d: number) => number): CountryApplic
     verification,
     readiness,
     previousApplicationId: s.previousApplicationId ?? null,
+    ...(s.account ? { account: s.account } : {}),
     submissionCount,
     createdAt: ago(s.steps[0][0]),
     updatedAt: history[history.length - 1].at,
@@ -439,7 +442,8 @@ function newSeedReadiness(s: AppSeed, ago: (d: number) => number) {
 // ---------------------------------------------------------------- seed additions
 
 /** IDs of demo merchants added after the original seed. Fixed, outside the normal sequences. */
-export const SEED_ADDITION_MERCHANT_IDS = ['GM-109001'];
+/** Demo additions: a merchant ID adds the merchant; an application ID adds that application to an existing merchant. */
+export const SEED_ADDITION_MERCHANT_IDS = ['GM-109001', 'APP-2026-9003'];
 
 /**
  * Demo merchants added after the original seed: Nusantara Home Retail (GM-109001, linked to
@@ -477,6 +481,11 @@ export function buildSeedAdditions(now: number): { merchants: MerchantRecord[]; 
   const seeds: AppSeed[] = [
     { id: 'APP-2026-9001', merchant: nusantara, country: 'MY', industry: 'Retail & e-commerce', website: 'https://nusantarahome.example', directors, steps: live(165), enabledMethods: ['fpx', 'duitnow_qr', 'tng', 'cards'] },
     { id: 'APP-2026-9002', merchant: nusantara, country: 'ID', industry: 'Retail & e-commerce', website: 'https://nusantarahome.example', directors, steps: live(130), enabledMethods: ['va', 'qris', 'ovo'] },
+    // A second Malaysia account: a different company in the group, with its own MID, bank and pricing.
+    {
+      id: 'APP-2026-9003', merchant: nusantara, country: 'MY', industry: 'Education', website: 'https://nusantarakids.example', directors, steps: live(90), enabledMethods: ['fpx', 'duitnow_qr', 'tng'],
+      account: { name: 'Nusantara Kids', legalEntity: { legalName: 'Nusantara Kids Sdn Bhd', registrationNumber: '202301045678' }, mcc: { code: '8299', description: 'Schools and educational services' } },
+    },
   ];
   const applications = seeds.map((x) => buildApplication(x, ago));
   nusantara.updatedAt = Math.max(...applications.map((a) => a.updatedAt));

@@ -1,4 +1,5 @@
 import { KeyEnvironment, KeySetStatus, KeySetView, RevealedSecrets } from '../merchants/api-keys';
+import { accountName } from '../merchants/merchant-models';
 import { countryName } from '../merchants/onboarding-config';
 import { randomOtp, randomToken, sha256Hex } from './crypto';
 import type { MerchantDb } from './merchant-server';
@@ -12,6 +13,9 @@ export interface KeySetRec {
   merchantId: string;
   environment: KeyEnvironment;
   country: string | null;
+  /** Production keys belong to one merchant account (application). */
+  applicationId?: string | null;
+  accountName?: string | null;
   mid: string | null;
   publicKey: string;
   secretLast4: string | null;
@@ -57,13 +61,15 @@ function keysOf(db: MerchantDb): KeySetRec[] {
   return (db.apiKeys ??= []);
 }
 
-function newSet(db: MerchantDb, o: { merchantId: string; environment: KeyEnvironment; country: string | null; mid: string | null; by: string; now: number; replaces?: string | null }): KeySetRec {
+function newSet(db: MerchantDb, o: { merchantId: string; environment: KeyEnvironment; country: string | null; mid: string | null; by: string; now: number; replaces?: string | null; applicationId?: string | null; accountName?: string | null }): KeySetRec {
   const prefix = o.environment === 'sandbox' ? 'test' : 'live';
   const rec: KeySetRec = {
     id: `KS-${alnum(6).toUpperCase()}`,
     merchantId: o.merchantId,
     environment: o.environment,
     country: o.country,
+    applicationId: o.applicationId ?? null,
+    accountName: o.accountName ?? null,
     mid: o.mid,
     publicKey: `pk_${prefix}_${alnum(24)}`,
     secretLast4: null,
@@ -95,9 +101,11 @@ export function ensureKeySets(db: MerchantDb, merchantId: string, now: number, b
   const mine = keysOf(db).filter((k) => k.merchantId === merchantId);
   if (!mine.some((k) => k.environment === 'sandbox')) created.push(newSet(db, { merchantId, environment: 'sandbox', country: null, mid: null, by, now }));
   for (const app of db.applications.filter((a) => a.merchantId === merchantId && a.status === 'operational')) {
-    if (mine.some((k) => k.environment === 'production' && k.country === app.country)) continue;
     const mid = (db.mids ?? []).find((m) => m.applicationId === app.id)?.mid ?? null;
-    created.push(newSet(db, { merchantId, environment: 'production', country: app.country, mid, by, now }));
+    // Older key sets were per country: they belong to the account whose MID they carry.
+    for (const k of mine) if (k.environment === 'production' && !k.applicationId && k.country === app.country && (k.mid === mid || !k.mid)) Object.assign(k, { applicationId: app.id, accountName: accountName(app) });
+    if (mine.some((k) => k.environment === 'production' && k.applicationId === app.id)) continue;
+    created.push(newSet(db, { merchantId, environment: 'production', country: app.country, mid, by, now, applicationId: app.id, accountName: accountName(app) }));
   }
   return created;
 }
@@ -115,7 +123,7 @@ function settle(rec: KeySetRec, now: number) {
 
 export function keySetView(rec: KeySetRec): KeySetView {
   return {
-    id: rec.id, environment: rec.environment, country: rec.country, countryName: rec.country ? countryName(rec.country) : null, mid: rec.mid, publicKey: rec.publicKey,
+    id: rec.id, environment: rec.environment, country: rec.country, applicationId: rec.applicationId ?? null, accountName: rec.accountName ?? null, countryName: rec.country ? countryName(rec.country) : null, mid: rec.mid, publicKey: rec.publicKey,
     secretLast4: rec.secretLast4, webhookLast4: rec.webhookLast4, status: rec.status, createdAt: rec.createdAt, createdBy: rec.createdBy,
     revealedAt: rec.revealedAt, revealedBy: rec.revealedBy, revealedVia: rec.revealedVia, expiresAt: rec.expiresAt, replacedBy: rec.replacedBy,
     revokedAt: rec.revokedAt, revokedBy: rec.revokedBy,
@@ -163,7 +171,7 @@ export function collect(rec: KeySetRec, by: string, now: number, via: 'portal' |
 /** Rolls a set: a new set (shown once) replaces it; the old one stops now or after 24 hours. */
 export function roll(db: MerchantDb, rec: KeySetRec, by: string, now: number, overlap: boolean): { next: KeySetRec; secrets: RevealedSecrets } {
   if (rec.status !== 'active') fail(409, 'INVALID_TRANSITION', { message: rec.status === 'ready' ? 'Collect these keys first.' : 'Only active keys can be rolled.' });
-  const next = newSet(db, { merchantId: rec.merchantId, environment: rec.environment, country: rec.country, mid: rec.mid, by, now, replaces: rec.id });
+  const next = newSet(db, { merchantId: rec.merchantId, environment: rec.environment, country: rec.country, mid: rec.mid, by, now, replaces: rec.id, applicationId: rec.applicationId, accountName: rec.accountName });
   const secrets = mint(next);
   Object.assign(next, { status: 'active', revealedAt: now, revealedBy: by, revealedVia: 'portal' });
   next.events.push({ at: now, action: 'Secret key and webhook secret collected in the Merchant Portal', by });

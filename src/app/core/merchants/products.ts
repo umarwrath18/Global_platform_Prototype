@@ -967,6 +967,8 @@ export interface MerchantPricingRow {
   applicationId: string;
   merchantId: string;
   merchantName: string;
+  /** A further merchant account in the country (null: the main account). */
+  accountName?: string | null;
   /** Master MID; null until issued at go-live. */
   mid: string | null;
   country: string;

@@ -21,6 +21,13 @@
             @for (c of countries(); track c) {<option [value]="c" [selected]="c === f.country">{{ countryName(c) }}</option>}
           </select>
           <p class="f-hint" id="sm-country-hint">Countries where {{ merchant().legalName }} has applied.</p></div>
+        @if (accountsIn(f.country).length > 1) {
+          <div class="f-field"><label for="sm-account">Parent account <span class="req">*</span></label>
+            <select id="sm-account" class="f-input" (change)="set('applicationId', $any($event.target).value)">
+              @for (a of accountsIn(f.country); track a.id) {<option [value]="a.id" [selected]="a.id === f.applicationId">{{ a.account?.name || 'Main account' }}</option>}
+            </select>
+            <p class="f-hint">Its products, pricing and settlement come from this account.</p></div>
+        }
         <div class="f-field full"><label for="sm-license">Trading license website link <span class="muted">(Optional)</span></label><input id="sm-license" type="url" class="f-input" placeholder="https://" [class.invalid]="issue('tradingLicenseUrl')" [value]="f.tradingLicenseUrl" (input)="set('tradingLicenseUrl', $any($event.target).value)" />@if (issue('tradingLicenseUrl'); as m) {<p class="f-error">{{ m }}</p>}</div>
       </div>
       <p class="f-hint">No documents, directors, bank details, MCC or keys are collected: the parent's apply. Risk reviews each new sub-merchant.</p>
@@ -65,7 +72,7 @@
         <div>
           <h3>{{ s.displayName }}</h3>
           <dl class="kv">
-            <div><dt>Parent merchant</dt><dd>{{ merchant().legalName }} · GMID {{ merchant().id }}</dd></div>
+            <div><dt>Parent merchant</dt><dd>{{ merchant().legalName }} · GMID {{ merchant().id }}@if (s.accountName) {<span class="muted"> · account {{ s.accountName }}</span>}</dd></div>
             <div><dt>MCC (from parent)</dt><dd>@if (merchant().mcc; as m) {{{ m.code }} – {{ m.description }}} @else {Not set on the parent}</dd></div>
             @if (s.submittedRole === 'merchant' || s.createdVia === 'parent') {<div><dt>Registered by</dt><dd>The merchant, in the Merchant Portal{{ s.resubmissions ? ' · resubmitted ' + s.resubmissions + '×' : '' }}</dd></div>}
             <div><dt>{{ s.jurisdiction ? 'Operating country' : 'Country of jurisdiction' }}</dt><dd>{{ countryName(s.country) }}</dd></div>

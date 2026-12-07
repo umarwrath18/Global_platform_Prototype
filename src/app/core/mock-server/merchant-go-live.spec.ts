@@ -53,7 +53,7 @@ describe('go-live and live MIDs', () => {
 
   it('issues no MID before go-live', async () => {
     // Tanjung (MY/ID/VN) and Nusantara Home Retail (MY/ID) are live in the seed.
-    const live = new Set(['APP-2026-0001', 'APP-2026-0002', 'APP-2026-0003', 'APP-2026-9001', 'APP-2026-9002']);
+    const live = new Set(['APP-2026-0001', 'APP-2026-0002', 'APP-2026-0003', 'APP-2026-9001', 'APP-2026-9002', 'APP-2026-9003']);
     for (const a of db().applications) {
       const detail = (await call<ApplicationDetail>('GET', `/api/applications/${a.id}`)).body;
       expect(!!detail.mid).toBe(live.has(a.id));
@@ -183,8 +183,8 @@ describe('go-live and live MIDs', () => {
     expect(authDb().accounts).toHaveLength(accounts);
     expect(authDb().accounts.find((a) => a.id === 'GA-1005')!.countries).toContainEqual({ code: 'VN', status: 'active' });
     const mids = (await call<MerchantDetail>('GET', '/api/merchants/GM-109001')).body.mids;
-    expect(mids.map((m) => m.country).sort()).toEqual(['ID', 'MY', 'VN']);
-    expect(new Set(mids.map((m) => m.mid)).size).toBe(3);
+    expect(mids.map((m) => m.country).sort()).toEqual(['ID', 'MY', 'MY', 'VN']); // two Malaysia accounts
+    expect(new Set(mids.map((m) => m.mid)).size).toBe(4);
   });
 
   it('refuses a second MID for the same entity and region, before touching the Global Account', async () => {

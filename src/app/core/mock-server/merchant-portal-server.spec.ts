@@ -182,7 +182,7 @@ describe('Merchant portal', () => {
       const internal = await signIn(auth, '123');
       const detail = (await merchants.handle('GET', '/api/merchants/GM-109001', null, internal, 'sales')).body as any;
       expect(detail.merchant.linkedAccountId).toBe('GA-1005');
-      expect(detail.applications.map((a: any) => `${a.country}:${a.status}`)).toEqual(['MY:operational', 'ID:operational']);
+      expect(detail.applications.map((a: any) => `${a.country}:${a.status}`)).toEqual(['MY:operational', 'ID:operational', 'MY:operational']);
     });
   });
 

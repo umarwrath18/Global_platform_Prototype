@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { MerchantSelfApi } from '@gp/core/merchants/merchant-self-api.service';
+import { PortalAccountService } from '@gp/core/merchants/portal-account.service';
 import { countryName, worldCountries } from '@gp/core/merchants/onboarding-config';
 import { PORTAL_STATUS_LABEL, PortalSubMerchantOptions, PortalSubMerchantRequest, SubMerchantDocument, SubMerchantPortalStatus, SubMerchantView } from '@gp/core/merchants/sub-merchants';
 import { Icon } from '@gp/shared/icon';
@@ -9,8 +10,8 @@ import { SideSheet } from '@gp/shared/side-sheet';
 const TONE: Record<SubMerchantPortalStatus, string> = { submitted: 'info', under_review: 'warning', approved: 'info', rejected: 'danger', live: 'success' };
 const STEPS: SubMerchantPortalStatus[] = ['submitted', 'under_review', 'approved', 'live'];
 
-type Form = Omit<PortalSubMerchantRequest, 'documents'> & { documents: SubMerchantDocument[] };
-const EMPTY: Form = { structure: 'trades_under_parent', displayName: '', email: '', website: '', description: '', jurisdiction: '', country: '', methods: [], legalName: '', registrationNumber: '', documents: [] };
+type Form = Omit<PortalSubMerchantRequest, 'documents' | 'accountId'> & { documents: SubMerchantDocument[]; accountId: string };
+const EMPTY: Form = { accountId: '', structure: 'trades_under_parent', displayName: '', email: '', website: '', description: '', jurisdiction: '', country: '', methods: [], legalName: '', registrationNumber: '', documents: [] };
 
 /** Sub-merchants: register (sent to Mobi Risk), track the status, fix and resubmit after a rejection. */
 @Component({
@@ -33,17 +34,17 @@ const EMPTY: Form = { structure: 'trades_under_parent', displayName: '', email: 
       @if (toast(); as t) {<div class="alert success compact" role="status"><app-icon name="check-circle" /><div>{{ t }}</div></div>}
 
       <section class="panel-card">
-        @if (!items().length) {
+        @if (!visible().length) {
           <p class="empty-line pad">No sub-merchants yet.</p>
         } @else {
           <div class="table-wrap">
             <table class="data-table">
               <thead><tr><th scope="col">Sub-merchant</th><th scope="col">Operating country</th><th scope="col">Setup</th><th scope="col">Status</th><th scope="col">Updated</th></tr></thead>
               <tbody>
-                @for (s of items(); track s.id) {
+                @for (s of visible(); track s.id) {
                   <tr class="clickable" tabindex="0" (click)="view.set(s)" (keydown.enter)="view.set(s)">
                     <td>{{ s.displayName }}<div class="sub-line">{{ s.id }}{{ s.mid ? ' · MID ' + s.mid.mid : '' }}</div></td>
-                    <td>{{ countryName(s.country) }}</td>
+                    <td>{{ countryName(s.country) }}@if (multi() && s.accountName) {<div class="sub-line">{{ s.accountName }}</div>}</td>
                     <td>{{ s.legalEntity ? 'Separate legal entity' : 'Trades under you' }}</td>
                     <td>@if (s.portalStatus; as p) {<span [class]="'status ' + tone[p]">{{ label[p] }}</span>}</td>
                     <td>{{ dateTime(s.history[0]?.at ?? s.createdAt) }}</td>
@@ -129,8 +130,8 @@ const EMPTY: Form = { structure: 'trades_under_parent', displayName: '', email: 
               @if (issue('jurisdiction'); as m) {<p class="f-error">{{ m }}</p>}
             </div>
             <div class="f-field"><label for="sm-op">Operating country <span class="req">*</span></label>
-              <select id="sm-op" class="f-input" (change)="setCountry($any($event.target).value)" [class.invalid]="issue('country')">
-                @for (c of options()?.countries ?? []; track c.code) {<option [value]="c.code" [selected]="c.code === f.country">{{ c.name }} ({{ c.currency }})</option>}
+              <select id="sm-op" class="f-input" (change)="setAccount($any($event.target).value)" [class.invalid]="issue('country')">
+                @for (c of options()?.countries ?? []; track c.applicationId) {<option [value]="c.applicationId" [selected]="c.applicationId === f.accountId">{{ c.name }}{{ multi() ? ' · ' + c.accountName : '' }} ({{ c.currency }})</option>}
               </select>
               <p class="f-hint">Where it takes payments: one of your live countries. Sets its MID and currency.</p>
               @if (issue('country'); as m) {<p class="f-error">{{ m }}</p>}
@@ -219,7 +220,15 @@ export class MerchantSubMerchants {
   protected readonly formError = signal<string | null>(null);
   protected readonly busy = signal(false);
 
-  protected readonly countryMethods = computed(() => this.options()?.countries.find((c) => c.code === this.form()?.country)?.methods ?? []);
+  protected readonly countryMethods = computed(() => this.options()?.countries.find((c) => c.applicationId === this.form()?.accountId)?.methods ?? []);
+  private readonly account = inject(PortalAccountService);
+  /** The merchant has more than one account: show account names. */
+  protected readonly multi = computed(() => this.account.accounts().length > 1);
+  /** Sub-merchants of the account chosen in the switcher (all when "All accounts"). */
+  protected readonly visible = computed(() => {
+    const sel = this.account.selected();
+    return sel ? this.items().filter((s) => s.parentApplicationId === sel) : this.items();
+  });
 
   constructor() {
     void this.load();
@@ -256,9 +265,9 @@ export class MerchantSubMerchants {
   protected set<K extends keyof Form>(k: K, v: Form[K]) {
     this.form.update((f) => (f ? { ...f, [k]: v } : f));
   }
-  protected setCountry(code: string) {
-    const all = this.options()?.countries.find((c) => c.code === code)?.methods.map((m) => m.code) ?? [];
-    this.form.update((f) => (f ? { ...f, country: code, methods: all } : f));
+  protected setAccount(id: string) {
+    const op = this.options()?.countries.find((c) => c.applicationId === id);
+    this.form.update((f) => (f ? { ...f, accountId: id, country: op?.code ?? '', methods: op?.methods.map((m) => m.code) ?? [] } : f));
   }
   protected toggleMethod(code: string, on: boolean) {
     this.form.update((f) => (f ? { ...f, methods: on ? [...new Set([...f.methods, code])] : f.methods.filter((m) => m !== code) } : f));
@@ -282,8 +291,9 @@ export class MerchantSubMerchants {
     this.issues.set([]);
     this.formError.set(null);
     this.form.set({ ...EMPTY, documents: [] });
-    const first = this.options()?.countries[0]?.code;
-    if (first) this.setCountry(first);
+    const ops = this.options()?.countries ?? [];
+    const pick = ops.find((c) => c.applicationId === this.account.selected()) ?? ops[0];
+    if (pick) this.setAccount(pick.applicationId);
   }
 
   protected openFix(s: SubMerchantView) {
@@ -291,13 +301,14 @@ export class MerchantSubMerchants {
     this.fixing.set(s.id);
     this.issues.set([]);
     this.formError.set(null);
-    const live = this.options()?.countries.some((c) => c.code === s.country);
+    const op = this.options()?.countries.find((c) => c.applicationId === s.parentApplicationId) ?? this.options()?.countries.find((c) => c.code === s.country);
+    const live = !!op;
     this.form.set({
       structure: s.legalEntity ? 'separate_entity' : 'trades_under_parent',
       displayName: s.displayName, email: s.email ?? '', website: s.website ?? '', description: s.description ?? '', jurisdiction: s.jurisdiction ?? '',
-      country: live ? s.country : '', methods: s.methods ?? [], legalName: s.legalEntity?.legalName ?? '', registrationNumber: s.legalEntity?.registrationNumber ?? '', documents: [...s.documents],
+      accountId: op?.applicationId ?? '', country: live ? s.country : '', methods: s.methods ?? [], legalName: s.legalEntity?.legalName ?? '', registrationNumber: s.legalEntity?.registrationNumber ?? '', documents: [...s.documents],
     });
-    if (!live) this.setCountry(this.options()?.countries[0]?.code ?? '');
+    if (!live) this.setAccount(this.options()?.countries[0]?.applicationId ?? '');
   }
 
   protected cancelForm() {
