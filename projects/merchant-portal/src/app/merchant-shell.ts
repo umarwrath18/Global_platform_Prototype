@@ -123,7 +123,7 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
           @if (sandbox() !== null) {
             <div class="sandbox-banner" role="status">
               <app-icon name="info" [size]="18" />
-              <div><strong>Sandbox mode.</strong> You’re not live yet{{ sandbox() }}. Build and test with your sandbox keys under <a routerLink="/api-keys">API keys</a>. Live data and production keys appear when Mobi takes a country live.</div>
+              <div><strong>Sandbox mode.</strong> You’re not live yet{{ sandbox() }}. Build and test with your sandbox keys under <a routerLink="/api-keys">API keys</a>. Live data and production keys appear when Mobi takes a business live.</div>
             </div>
           }
           <app-passkey-nudge />

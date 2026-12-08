@@ -316,7 +316,9 @@
   gap: 10px;
   padding: 12px 20px;
   border-top: 1px solid var(--border-soft);
-  background: rgba(255, 255, 255, 0.96);
+  /* Solid bar with a soft lift, so fields scrolling under it are hidden cleanly, not shown faded through it. */
+  background: var(--surface, #fff);
+  box-shadow: 0 -6px 16px -8px rgb(16 24 40 / 18%);
   border-radius: 0 0 var(--r-card) var(--r-card);
 
   .spacer {

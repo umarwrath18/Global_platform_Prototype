@@ -355,7 +355,13 @@ function buildApplication(s: AppSeed, ago: (d: number) => number): CountryApplic
   };
   data.contact = { phone: m.primaryContact.phone, email: m.primaryContact.email, currentAddress: '', sameAsRegistered: true, settlementEmails: [`finance@${domain}`] };
   data.directors = s.directors ?? [];
-  if (!s.incomplete?.includes('bank')) data.bank = sample.bank(m.legalName);
+  if (!s.incomplete?.includes('bank')) {
+    data.bank = sample.bank(m.legalName);
+    // Each demo business gets its own account number (the sample's, ending in the application number),
+    // so Risk's "shared bank account" warning only fires where a test sets one up on purpose.
+    const acct = String(data.bank['accountNumber'] ?? '');
+    data.bank['accountNumber'] = acct.slice(0, -4) + s.id.slice(-4);
+  }
   if (!s.incomplete?.includes('transaction')) {
     const integrating = s.steps.some((x) => x[2] === 'integration');
     data.transaction = { dailyLimit: sample.dailyLimit, minTransactionValue: sample.minValue, merchantCategory: s.category ?? 'sme', connectionType: 'direct', ipnCallbackUrl: integrating ? `https://${domain}/payments/ipn` : '', sendReceipts: false };

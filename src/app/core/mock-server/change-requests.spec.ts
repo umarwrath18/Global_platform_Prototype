@@ -97,7 +97,7 @@ describe('Changes after Risk approval', () => {
       const bank = app('APP-2026-0001').data.bank;
       const res = await requestCountry('APP-2026-0001', 'bank', { ...bank, accountNumber: '998877665544' });
       expect(res.status).toBe(201);
-      expect(res.body.changes).toEqual([{ field: 'bank.accountNumber', label: 'Bank account number', from: '•••• 5678', to: '•••• 5544' }]);
+      expect(res.body.changes).toEqual([{ field: 'bank.accountNumber', label: 'Bank account number', from: `•••• ${String(bank['accountNumber']).slice(-4)}`, to: '•••• 5544' }]);
       // Everything Phase 4 adds: the request, merchant pending changes and history, the application's
       // change list, approvals, notifications and application history. (Application data itself is
       // returned to staff screens as before and shown masked there.)

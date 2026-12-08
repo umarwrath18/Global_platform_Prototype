@@ -26,7 +26,11 @@
       </div>
       <div class="actions header-actions">
         @if (roles.role() === 'cs' && d.merchant.lifecycleStatus !== 'suspended') {
-          <a class="btn primary" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }"><app-icon name="plus" [size]="16" />Add country</a>
+          @if (accountGroups().length) {
+            <button type="button" class="btn primary" (click)="openAddBusiness(accountGroups()[0].country)"><app-icon name="plus" [size]="16" />Add business</button>
+          } @else {
+            <a class="btn primary" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }"><app-icon name="plus" [size]="16" />Start first application</a>
+          }
           <button type="button" class="btn" (click)="addSubMerchant()"><app-icon name="plus" [size]="16" />Add sub-merchant</button>
         }
         @if (canSuspend()) {
@@ -355,6 +359,12 @@
           <button type="button" class="sheet-close" (click)="closeAddBusiness()" aria-label="Close"><app-icon name="x" [size]="18" /></button>
         </header>
         <div class="sheet-body">
+          @if (accountGroups().length > 1) {
+            <label class="f-label" for="biz-country">Country</label>
+            <select id="biz-country" class="f-input biz-country" (change)="openAddBusiness($any($event.target).value)">
+              @for (g of accountGroups(); track g.country) {<option [value]="g.country" [selected]="g.country === ab.country">{{ countryName(g.country) }} · {{ rid(d.merchant.id, g.country) }}</option>}
+            </select>
+          }
           @if (ab.existing.length) {
             <div class="biz-existing"><span class="f-label">Already in {{ countryName(ab.country) }}</span>
               <ul>@for (x of ab.existing; track x.id) {<li>{{ bizName(x) }} <app-status [status]="x.status" /></li>}</ul>

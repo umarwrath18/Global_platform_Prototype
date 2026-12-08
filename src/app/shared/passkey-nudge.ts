@@ -1,13 +1,20 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router } from '@angular/router';
+import { filter, map } from 'rxjs';
 import { APP_PORTAL } from '../core/app-portal';
 import { AuthService } from '../core/auth/auth.service';
 import { PasskeyService } from '../core/auth/passkey.service';
 import { Icon } from './icon';
 
 const KEY = 'mobi.passkeyNudge.';
+/** "Remind me later" hides the suggestion for this long. */
+const SNOOZE_MS = 7 * 24 * 3_600_000;
 
-/** One-time prompt after sign-in: "Sign in faster next time: add a passkey". Hidden once dismissed or added. */
+/**
+ * "Sign in faster next time: add a passkey". Shown on the Dashboard only (not on every page), until a
+ * passkey is added; "Remind me later" hides it for 7 days.
+ */
 @Component({
   selector: 'app-passkey-nudge',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -18,7 +25,7 @@ const KEY = 'mobi.passkeyNudge.';
         <span class="pn-icon" aria-hidden="true"><app-icon name="key" [size]="18" /></span>
         <div class="pn-text"><strong>Sign in faster next time: add a passkey.</strong> Use Touch ID, Face ID, Windows Hello or your phone instead of a password and code.</div>
         <div class="pn-actions">
-          <button type="button" class="btn" (click)="dismiss()">Not now</button>
+          <button type="button" class="btn" (click)="dismiss()">Remind me later</button>
           <button type="button" class="btn primary" (click)="add()">Add a passkey</button>
         </div>
       </div>
@@ -38,12 +45,21 @@ export class PasskeyNudge {
   private readonly router = inject(Router);
   private readonly portal = inject(APP_PORTAL).portal;
   private readonly dismissed = signal(false);
+  private readonly url = toSignal(
+    this.router.events.pipe(
+      filter((e) => e instanceof NavigationEnd),
+      map(() => this.router.url),
+    ),
+    { initialValue: this.router.url },
+  );
 
   protected readonly show = computed(() => {
     const s = this.auth.session();
     if (!s || !this.passkeys.supported || (s.passkeys ?? 0) > 0 || this.dismissed()) return false;
+    if (!/\/dashboard(\/[a-z]{2})?$/i.test(this.url().split(/[?#]/)[0])) return false;
     try {
-      return !localStorage.getItem(KEY + s.user.id);
+      const at = Number(localStorage.getItem(KEY + s.user.id) ?? 0);
+      return !at || Date.now() - at > SNOOZE_MS;
     } catch {
       return false;
     }

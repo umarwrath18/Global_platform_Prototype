@@ -135,24 +135,26 @@
           <app-application-form [application]="a" [merchant]="formMerchant()!" [mccLocked]="d.mccChangeNeedsRisk && !a.account" (saved)="onSaved($event)" />
         } @else {
           @if (reviewing()) {
-            @if (d.accountContext; as ac) {
-              @if (ac.siblings.length || ac.duplicates.length) {
-                <section class="panel-card acct-ctx" aria-label="Other accounts">
-                  <div class="panel-head"><div><h2>Other businesses of {{ m.legalName }}</h2><p>Check this business against the merchant's others and against records that share its details.</p></div></div>
-                  <div class="panel-body">
-                    @for (w of ac.duplicates; track w) {<div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div><strong>Shared details.</strong> {{ w }}</div></div>}
-                    @if (ac.siblings.length) {
-                      <ul class="sib">
-                        @for (s of ac.siblings; track s.id) {
-                          <li><a [routerLink]="['/applications', s.id]">{{ countryName(s.country) }} · {{ s.name }}</a> <span class="muted">{{ s.company }}{{ s.mid ? ' · ' + s.mid : '' }}</span> <app-status [status]="s.status" /></li>
-                        }
-                      </ul>
-                    }
-                  </div>
-                </section>
-              }
+            @if (d.accountContext?.duplicates?.length) {
+              <!-- One grouped warning above the decision, so it informs it without pushing the buttons off screen. -->
+              <div class="alert warning compact shared-warn" role="note">
+                <app-icon name="alert-circle" />
+                <div><strong>Shared details</strong>@for (w of d.accountContext!.duplicates; track w) {<span class="sw-line">{{ w }}</span>}</div>
+              </div>
             }
             <app-review-panel [application]="a" (decided)="onDecided($event)" />
+            @if (d.accountContext?.siblings?.length) {
+              <section class="panel-card acct-ctx" aria-label="Other businesses">
+                <div class="panel-head"><div><h2>Other businesses of {{ m.legalName }}</h2><p>The merchant's other applications, for comparison.</p></div></div>
+                <div class="panel-body">
+                  <ul class="sib">
+                    @for (s of d.accountContext!.siblings; track s.id) {
+                      <li><a [routerLink]="['/applications', s.id]">{{ countryName(s.country) }} · {{ s.name }}</a> <span class="muted">{{ s.company }}{{ s.mid ? ' · ' + s.mid : '' }}</span> <app-status [status]="s.status" /></li>
+                    }
+                  </ul>
+                </div>
+              </section>
+            }
           }
           @if (inReadiness()) {
             <app-readiness-panel [application]="a" [canAct]="role() === 'cs'" [canEditIpn]="role() === 'cs'" [suspended]="suspended()" [productGaps]="d.productGaps" (changed)="onReadiness($event)" />

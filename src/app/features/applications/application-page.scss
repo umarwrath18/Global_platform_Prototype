@@ -212,3 +212,12 @@
 .sib li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .h1-sub { font-weight: 500; color: var(--text-muted); }
+
+.shared-warn {
+  margin-bottom: 16px;
+
+  .sw-line {
+    display: block;
+    margin-top: 2px;
+  }
+}

@@ -933,6 +933,7 @@ export class AuthServer {
           email: u.email,
           accountId: account.id,
           accountName: account.name,
+          staffTeam: u.portal === 'merchant' ? null : (u.team ?? 'cs'),
           userStatus: u.status,
           accountStatus: account.status,
           mfaStatus: m.blockedAt ? 'blocked' : m.status,
