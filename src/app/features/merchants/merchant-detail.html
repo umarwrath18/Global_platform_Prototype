@@ -58,7 +58,7 @@
           @if (s.caseRef) { · Case {{ s.caseRef }}} · Scope: {{ scopeText(s) }} · Detected by: {{ s.detectedBy }}
         </div>
         @if (chipsOf(s).length) {<div class="sus-chips">@for (c of chipsOf(s); track c) {<span class="sus-chip">{{ c }}</span>}</div>}
-        @if (s.status === 'active' && s.scope === 'merchant') {<div class="sus-banner-meta">New country applications, go-live and sub-merchants are on hold. Existing applications continue their review.</div>}
+        @if (s.status === 'active' && s.scope === 'merchant') {<div class="sus-banner-meta">New applications, go-live and sub-merchants are on hold. Existing applications continue their review.</div>}
         @if (pendingText(s); as p) {<div class="sus-pending">{{ p }}</div>}
       </section>
     }
@@ -141,7 +141,7 @@
                     @if (d.merchant.mcc; as m) {<span class="mono">{{ m.code }}</span> {{ m.description }}} @else {Not captured}
                     @if (requested('mcc')) {<span class="mcc-tag">Change requested</span>}
                     <span class="mcc-meta">@if (d.merchant.mcc; as m) {Set {{ date(m.setAt) }} by {{ m.setBy }}@if (m.viaRequest) { (approved {{ m.viaRequest }})} · shared by sub-merchants} @else {Shared by sub-merchants}@if (d.merchant.mcc?.catalogueKind === 'test_fixture' || mccService.isTestFixture()) { · test fixture}</span>
-                    @if (!d.mccChangeNeedsRisk && roles.role() === 'cs') {<span class="mcc-meta">Until Risk approves this merchant, set or change the MCC in its country application.</span>}
+                    @if (!d.mccChangeNeedsRisk && roles.role() === 'cs') {<span class="mcc-meta">Until Risk approves this merchant, set or change the MCC in its application.</span>}
                   </dd>
                 </div>
                 <div><dt>Legal name@if (d.mccChangeNeedsRisk) {<span class="via-tag">Via request</span>}</dt><dd>{{ d.merchant.legalName }}@if (requested('legalName')) {<span class="mcc-tag">Change requested</span>}</dd></div>
@@ -276,7 +276,7 @@
               <h3>No countries yet</h3>
               <p>This merchant hasn't applied for a country yet.</p>
               @if (roles.role() === 'cs') {
-                <a class="btn primary" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }">Start a country application</a>
+                <a class="btn primary" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }">Start an application</a>
               }
             </div>
           }
@@ -294,7 +294,7 @@
             @for (event of d.lifecycleEvents; track $index) {
               <li>
                 <span class="t-action">{{ event.detail ?? (event.action === 'suspended' ? 'Merchant suspended' : 'Merchant reactivated') }}</span>
-                <span class="t-meta">{{ dateTime(event.at) }} · {{ event.by }} · {{ event.role === 'risk' ? 'Risk' : event.role === 'sales' ? 'Sales / Operations' : 'Customer Support' }}</span>
+                <span class="t-meta">{{ dateTime(event.at) }} · {{ event.by }} · {{ event.role === 'risk' ? 'Risk' : 'Customer Support' }}</span>
                 <span class="t-comment">{{ event.reason }}</span>
               </li>
             } @empty {

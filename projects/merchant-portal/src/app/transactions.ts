@@ -10,7 +10,7 @@ import { TxnStatusBadge } from '@gp/shared/txn-ui';
 import { MerchantTransactionSheet } from './transaction-sheet';
 
 /**
- * My Transactions: PayIn | Payout tabs, payment type chips, filters, a summary per currency, the
+ * My Transactions: Pay-in | Payout tabs, payment type chips, filters, a summary per currency, the
  * list (Merchant Ref ID, Mobi Ref ID, customer or beneficiary, Fee (MDR), Net amount or Total debited,
  * settlement), CSV export, and the details in a side sheet. The records are the
  * same ones the Global Platform shows (sample data until the transaction service exists).

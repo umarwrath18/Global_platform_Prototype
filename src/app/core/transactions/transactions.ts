@@ -10,7 +10,7 @@
 
 export type TxnFlow = 'payin' | 'payout';
 export const TXN_FLOWS: TxnFlow[] = ['payin', 'payout'];
-export const TXN_FLOW_LABEL: Record<TxnFlow, string> = { payin: 'PayIn', payout: 'Payout' };
+export const TXN_FLOW_LABEL: Record<TxnFlow, string> = { payin: 'Pay-in', payout: 'Payout' };
 
 export type TxnStatus = 'pending' | 'processing' | 'successful' | 'failed' | 'expired';
 export const TXN_STATUSES: TxnStatus[] = ['pending', 'processing', 'successful', 'failed', 'expired'];
@@ -33,7 +33,7 @@ export const TXN_STATUS_TONE: Record<TxnStatus, string> = {
 /** Payment types group payment methods that store the same kind of data (one detail table each). */
 export type PaymentType = 'online_banking' | 'ewallet' | 'qr' | 'cards' | 'virtual_account' | 'otc' | 'bank_transfer';
 
-/** Labels per flow: the PayIn group is "E-Wallets", the Payout group "E-Wallet" (as in Product & Payment Config). */
+/** Labels per flow: the Pay-in group is "E-Wallets", the Payout group "E-Wallet" (as in Product & Payment Config). */
 export const PAYMENT_TYPE_LABEL: Record<TxnFlow, Partial<Record<PaymentType, string>>> = {
   payin: {
     online_banking: 'Online Banking',

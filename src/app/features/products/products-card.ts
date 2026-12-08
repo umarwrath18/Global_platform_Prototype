@@ -4,7 +4,7 @@ import { MerchantApi, toMerchantError } from '../../core/merchants/merchant-api.
 import { FLOW_ROW_LABEL, groupMethods, pricingInEffect, ProductFlow, ProductPricingView, SETTLEMENT_CYCLES, SettlementCycle } from '../../core/merchants/products';
 import { Icon } from '../../shared/icon';
 
-/** Step 1: switch products on or off and set each PayIn product's settlement cycle. Drafts until saved. */
+/** Step 1: switch products on or off and set each Pay-in product's settlement cycle. Drafts until saved. */
 @Component({
   selector: 'app-products-card',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -42,7 +42,7 @@ export class ProductsCard {
   protected readonly savedOn = computed(() => new Set(this.view().config.products.filter((p) => p.enabled).map((p) => p.methodCode)));
   protected readonly onCount = computed(() => this.view().methods.filter((m) => this.enabled()[m.code]).length);
   protected readonly productChanges = computed(() => this.view().methods.filter((m) => !!this.enabled()[m.code] !== this.savedOn().has(m.code)).length);
-  /** Settlement boxes: saved PayIn products that are still switched on in the draft. */
+  /** Settlement boxes: saved Pay-in products that are still switched on in the draft. */
   protected readonly settled = computed(() => this.payin().filter((m) => this.savedOn().has(m.code) && this.enabled()[m.code]));
   protected readonly settlementChanges = computed(() => this.settled().filter((m) => (this.settlement()[m.code] ?? '') !== (this.view().config.settlement[m.code] ?? '')).length);
   protected readonly dirty = computed(() => this.productChanges() + this.settlementChanges() > 0);

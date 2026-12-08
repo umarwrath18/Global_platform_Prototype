@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { AuthService } from '../core/auth/auth.service';
 import { MockBackend } from '../core/mock-server/mock-backend';
 import { Icon } from './icon';
@@ -14,6 +14,8 @@ export class DemoAuthenticatorService {
   readonly replacement = signal<Source>(null);
   /** Set by signed-in screens that ask for a code (Account security, User security). */
   readonly sessionWanted = signal(false);
+  /** Open code prompts. While one is open the card opens by itself; otherwise, once signed in, it stays minimised. */
+  readonly prompts = signal(0);
 }
 
 interface Reading {
@@ -39,7 +41,7 @@ interface Reading {
         <header>
           <span class="badge">Prototype</span>
           <span class="title">Demo authenticator</span>
-          <button type="button" class="icon" (click)="minimised.set(!minimised())" [attr.aria-label]="minimised() ? 'Expand demo authenticator' : 'Minimise demo authenticator'" [attr.aria-expanded]="!minimised()">
+          <button type="button" class="icon" (click)="toggle()" [attr.aria-label]="minimised() ? 'Expand demo authenticator' : 'Minimise demo authenticator'" [attr.aria-expanded]="!minimised()">
             <app-icon [name]="minimised() ? 'chevron-up' : 'chevron-down'" [size]="16" />
           </button>
         </header>
@@ -177,7 +179,10 @@ export class DemoAuthenticator {
 
   protected readonly reading = signal<Reading | null>(null);
   protected readonly signedIn = computed(() => !!this.auth.session());
-  protected readonly minimised = signal(false);
+  /** The user's own choice; cleared whenever a code prompt opens or closes. */
+  private readonly userMinimised = signal<boolean | null>(null);
+  /** Before sign-in, or while a code prompt or authenticator replacement waits for a code: open. Otherwise minimised. */
+  protected readonly minimised = computed(() => this.userMinimised() ?? (this.signedIn() && !this.demo.prompts() && !this.demo.replacement()));
   protected readonly copied = signal(false);
 
   constructor() {
@@ -185,12 +190,21 @@ export class DemoAuthenticator {
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
     // React immediately when the screen changes which authenticator it is waiting for.
     effect(() => {
+      this.demo.prompts();
+      this.demo.replacement();
+      untracked(() => this.userMinimised.set(null));
+    });
+    effect(() => {
       this.auth.pending();
       this.auth.session();
       this.demo.replacement();
       this.demo.sessionWanted();
       void this.read();
     });
+  }
+
+  protected toggle() {
+    this.userMinimised.set(!this.minimised());
   }
 
   private async read() {

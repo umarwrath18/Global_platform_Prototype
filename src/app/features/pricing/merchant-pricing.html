@@ -11,7 +11,7 @@
         <div class="toolbar filters" id="mp-filters">
           <select class="f-input sm" aria-label="Flow type" (change)="flow.set($any($event.target).value); page.set(0)">
             <option value="" [selected]="!flow()">All Flow Types</option>
-            <option value="payin" [selected]="flow() === 'payin'">PayIn</option>
+            <option value="payin" [selected]="flow() === 'payin'">Pay-in</option>
             <option value="payout" [selected]="flow() === 'payout'">Payout</option>
           </select>
           <select class="f-input sm" aria-label="Status" (change)="status.set($any($event.target).value); page.set(0)">
@@ -26,12 +26,12 @@
           <table class="data-table mp-table">
             <thead>
               <tr>
-                <th scope="col">Business Name</th>
+                <th scope="col">Business</th>
                 <th scope="col">Master MID</th>
-                <th scope="col">Sub-Merchants</th>
+                <th scope="col">Sub-merchants</th>
                 <th scope="col">Status</th>
-                <th scope="col">Updated On</th>
-                <th scope="col">Active Pricing</th>
+                <th scope="col">Updated on</th>
+                <th scope="col">Active pricing</th>
                 <th scope="col">MDR</th>
                 <th scope="col"><span class="sr-only">Action</span></th>
               </tr>
@@ -39,7 +39,7 @@
             <tbody>
               @for (r of rows(); track r.applicationId) {
                 <tr class="clickable" tabindex="0" (click)="open(r)" (keydown.enter)="open(r)">
-                  <td><a class="row-link" [routerLink]="['/merchant-pricing', r.applicationId]">{{ r.merchantName }}</a><div class="sub-line">{{ r.accountName ? r.accountName + ' · ' : '' }}{{ r.merchantId }}</div></td>
+                  <td><a class="row-link" [routerLink]="['/merchant-pricing', r.applicationId]">{{ r.accountName ?? r.merchantName }}</a><div class="sub-line">{{ r.accountName ? r.merchantName + ' · ' : '' }}{{ r.merchantId }}</div></td>
                   <td class="mono">{{ r.mid ?? 'Not issued yet' }}</td>
                   <td>{{ r.subMerchantCount }}</td>
                   <td><span class="status" [class]="'status ' + statusTone[r.status]">{{ statusLabel[r.status] }}</span></td>

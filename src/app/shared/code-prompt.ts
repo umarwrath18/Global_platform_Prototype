@@ -103,7 +103,11 @@ export class CodePrompt implements AfterViewInit {
     const demo = inject(DemoAuthenticatorService);
     const before = demo.sessionWanted();
     demo.sessionWanted.set(true);
-    inject(DestroyRef).onDestroy(() => demo.sessionWanted.set(before));
+    demo.prompts.update((n) => n + 1);
+    inject(DestroyRef).onDestroy(() => {
+      demo.sessionWanted.set(before);
+      demo.prompts.update((n) => n - 1);
+    });
   }
 
   ngAfterViewInit() {

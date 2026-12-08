@@ -34,7 +34,7 @@ const FILTER_KEYS = ['type', 'range', 'from', 'to', 'country', 'merchant', 'subM
 type FilterKey = (typeof FILTER_KEYS)[number];
 
 /**
- * Transactions (Transaction Management phase 1): PayIn | Payout tabs, each its own API and table;
+ * Transactions (Transaction Management phase 1): Pay-in | Payout tabs, each its own API and table;
  * payment type chips; filters kept in the URL; a summary per status and currency; and the details
  * in a side sheet (`?txn=` in the URL). Sample data until the transaction service exists.
  */

@@ -34,7 +34,7 @@ const TABS: { id: Tab; label: string }[] = [
 <main class="page host-page">
   <div class="host-head">
     <div>
-      <h1>Routing <span class="sample-tag" title="No live payments are routed in this prototype.">Sample data</span></h1>
+      <h1>Routing <span class="sample-tag" title="No live payments are routed in this prototype.">Sample data</span> @if (data() && !data()!.can.manage) {<span class="view-only-tag" title="Only Tech Ops can change routing. You can see everything here.">View only</span>}</h1>
       <p>Decide which partner each payment goes to: by priority, by percentage split, or Smart (simulated performance).</p>
     </div>
     @if (data()?.can?.manage && tab() === 'overrides') {
@@ -79,7 +79,7 @@ const TABS: { id: Tab; label: string }[] = [
                 <tbody>
                   @for (r of routes(); track r.key) {
                     <tr>
-                      <td><strong>{{ r.countryName }}</strong><span class="sub-line">{{ r.methodName }} · {{ r.flow === 'payout' ? 'Payout' : 'PayIn' }}@if (r.overrideCount) { · {{ r.overrideCount }} override{{ r.overrideCount === 1 ? '' : 's' }}}</span></td>
+                      <td><strong>{{ r.countryName }}</strong><span class="sub-line">{{ r.methodName }} · {{ r.flow === 'payout' ? 'Payout' : 'Pay-in' }}@if (r.overrideCount) { · {{ r.overrideCount }} override{{ r.overrideCount === 1 ? '' : 's' }}}</span></td>
                       <td>@if (r.route; as rt) {<span class="rt-mode" [class]="'rt-mode m-' + rt.mode">{{ modeLabel[rt.mode] }}</span>} @else {<span class="muted">—</span>}</td>
                       <td>
                         @if (r.route; as rt) {

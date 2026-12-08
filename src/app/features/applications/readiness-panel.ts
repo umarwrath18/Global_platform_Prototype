@@ -39,7 +39,7 @@ export class ReadinessPanel {
   readonly suspended = input(false);
   /** During Product & Payment Config: what still stops "Confirm onboarding". */
   readonly productGaps = input<ProductGap[] | null>(null);
-  /** Stage 4 badge: products not priced + PayIn products without a cycle, or 1 if no products are on. */
+  /** Stage 4 badge: products not priced + Pay-in products without a cycle, or 1 if no products are on. */
   protected readonly gaps = computed(() => gapCount(this.productGaps() ?? []));
 
   protected openConfig(e: Event) {

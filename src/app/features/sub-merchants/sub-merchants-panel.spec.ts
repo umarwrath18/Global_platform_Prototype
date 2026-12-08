@@ -39,7 +39,7 @@ describe('Sub-merchants panel', () => {
     button('Add sub-merchant')!.click();
     await settle();
     const labels = [...el.querySelectorAll('.sm-form label')].map((l) => l.textContent?.replace(/\s+/g, ' ').trim());
-    expect(labels).toEqual(['Business Name *', 'Email *', 'Website *', 'Country of Jurisdiction *', 'Trading license website link (Optional)']);
+    expect(labels).toEqual(['Business name *', 'Email *', 'Website *', 'Country of Jurisdiction *', 'Trading license website link (Optional)']);
     expect([...el.querySelectorAll<HTMLOptionElement>('#sm-country option')].map((o) => o.value)).toEqual(['PH']);
     const type = (id: string, value: string) => {
       const input = el.querySelector<HTMLInputElement>(id)!;
@@ -113,8 +113,8 @@ describe('Sub-merchants panel', () => {
     };
     expect(await note('risk', [])).toBe('Customer Support adds sub-merchants here. Switch "View as" to Customer Support to add one.');
     expect(await note('cs', [], { lifecycleStatus: 'suspended' })).toBe("Manila Learning Hub Inc. is suspended, so it can't add sub-merchants. Risk must reactivate it first.");
-    expect(await note('cs', [], {}, [])).toBe('Start a country application for Manila Learning Hub Inc. first. Sub-merchants are added in countries where the parent has applied.');
-    expect(await note('cs', [], {}, [{ id: 'A', country: 'PH', status: 'rejected' }] as CountryApplication[])).toMatch(/^Start a country application/);
+    expect(await note('cs', [], {}, [])).toBe('Start an application for Manila Learning Hub Inc. first. Sub-merchants are added in countries where the parent has applied.');
+    expect(await note('cs', [], {}, [{ id: 'A', country: 'PH', status: 'rejected' }] as CountryApplication[])).toMatch(/^Start an application/);
     expect(await note('cs', [])).toBeUndefined();
   });
 

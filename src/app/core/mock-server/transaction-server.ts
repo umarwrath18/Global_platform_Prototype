@@ -60,7 +60,7 @@ const FEE_TEAMS: TxnTeam[] = ['sales', 'cs', 'finops'];
 const DOCUMENT_TEAMS: TxnTeam[] = ['sales', 'cs'];
 const DEVICE_TEAMS: TxnTeam[] = ['risk', 'support'];
 const EXPORT_TEAMS: TxnTeam[] = ['sales', 'risk', 'cs', 'finops'];
-const TEAM_LABEL: Record<TxnTeam, string> = { sales: 'Sales / Ops', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', support: 'Mobi Support' };
+const TEAM_LABEL: Record<TxnTeam, string> = { sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', support: 'Mobi Support' };
 
 export interface TxnCaller {
   userId: string;
@@ -509,7 +509,7 @@ export class TransactionServer {
         iso(t.createdAt),
         t.id,
         t.invoiceId,
-        flow === 'payin' ? 'PayIn' : 'Payout',
+        flow === 'payin' ? 'Pay-in' : 'Payout',
         t.merchantName,
         t.gmid,
         t.subMerchantName ?? '',
@@ -538,7 +538,7 @@ export class TransactionServer {
     const d = new Date(now);
     const stamp = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
     const scope = f.country ? f.country.toLowerCase() : 'global';
-    this.audit(db, who, null, 'Exported transactions', `${flow === 'payin' ? 'PayIn' : 'Payout'} · ${rows.length} rows · ${describeFilters(f)}`);
+    this.audit(db, who, null, 'Exported transactions', `${flow === 'payin' ? 'Pay-in' : 'Payout'} · ${rows.length} rows · ${describeFilters(f)}`);
     this.saveOps(db);
     return { filename: `mobi-transactions-${flow}-${scope}-${stamp}.csv`, csv, rows: rows.length };
   }

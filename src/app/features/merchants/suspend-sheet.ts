@@ -244,7 +244,7 @@ export class SuspendSheet implements OnInit {
       const live = this.liveCountries();
       const subs = d.subMerchants.filter((s) => s.status === 'live').length;
       out.push(`${live.length} MID${live.length === 1 ? '' : 's'} suspended (${this.countryList()})${subs ? ` and ${subs} sub-merchant${subs === 1 ? '' : 's'} with them` : ''}`);
-      out.push('New country applications, go-live and sub-merchants are on hold');
+      out.push('New applications, go-live and sub-merchants are on hold');
     } else if (this.scope() === 'country') {
       const subs = d.subMerchants.filter((s) => s.status === 'live' && s.country === this.country()).length;
       out.push(`${this.countryName(this.country())} MID suspended${subs ? ` and ${subs} sub-merchant${subs === 1 ? '' : 's'} with it` : ''}`);
@@ -265,7 +265,7 @@ export class SuspendSheet implements OnInit {
     this.country.set(p?.country ?? this.liveCountries()[0] ?? '');
     this.subId.set(p?.subMerchantId ?? this.subs()[0]?.id ?? '');
     if (p?.scope) this.scope.set(p.scope);
-    // Transactions flagged Under investigation (PayIn and Payout), to link to the case.
+    // Transactions flagged Under investigation (Pay-in and Payout), to link to the case.
     const q = { merchant: this.detail().merchant.id, flag: 'investigation', range: '30d', pageSize: 50 };
     Promise.all([this.txns.list('payin', q), this.txns.list('payout', q)])
       .then(([a, b]) => this.flagged.set([...a.items, ...b.items].sort((x, y) => y.createdAt - x.createdAt)))

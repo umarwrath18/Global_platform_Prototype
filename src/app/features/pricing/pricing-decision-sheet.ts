@@ -174,7 +174,11 @@ export class PricingDecisionSheet implements OnInit, OnDestroy {
     const demo = inject(DemoAuthenticatorService);
     const before = demo.sessionWanted();
     demo.sessionWanted.set(true);
-    this.restore = () => demo.sessionWanted.set(before);
+    demo.prompts.update((n) => n + 1);
+    this.restore = () => {
+      demo.sessionWanted.set(before);
+      demo.prompts.update((n) => n - 1);
+    };
   }
 
   ngOnInit() {

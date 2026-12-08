@@ -151,9 +151,9 @@ describe('Host Management', () => {
     const r = await call<HostDetailResponse>('PUT', `/api/hosts/${h.id}/capabilities/${ovo.id}`, { availabilityStatus: 'disabled' });
     expect(r.body.capabilities.find((c) => c.id === ovo.id)!.availabilityStatus).toBe('disabled');
     expect(r.body.host.status).toBe('active');
-    expect(r.body.activity[0]).toMatchObject({ action: 'Payment method disabled', details: 'OVO · PayIn · Indonesia · Disabled' });
+    expect(r.body.activity[0]).toMatchObject({ action: 'Payment method disabled', details: 'OVO · Pay-in · Indonesia · Disabled' });
     const back = await call<HostDetailResponse>('PUT', `/api/hosts/${h.id}/capabilities/${ovo.id}`, { availabilityStatus: 'available' });
-    expect(back.body.activity[0]).toMatchObject({ action: 'Payment method updated', details: 'OVO · PayIn · Indonesia · Available' });
+    expect(back.body.activity[0]).toMatchObject({ action: 'Payment method updated', details: 'OVO · Pay-in · Indonesia · Available' });
     const add = await call<HostDetailResponse>('POST', `/api/hosts/${h.id}/capabilities`, { countryCode: 'ID', paymentMethodCode: 'dana', availabilityStatus: 'available' });
     expect(add.status).toBe(201);
     expect((await call('POST', `/api/hosts/${h.id}/capabilities`, { countryCode: 'ID', paymentMethodCode: 'dana' })).status).toBe(409);

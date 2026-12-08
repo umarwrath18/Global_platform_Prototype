@@ -22,6 +22,7 @@ const STATE: Record<MerchantAccess['state'], { label: string; tone: string }> = 
  */
 @Component({
   selector: 'app-portal-access-panel',
+  host: { class: 'panel-host' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [Icon, CodePrompt],
   template: `

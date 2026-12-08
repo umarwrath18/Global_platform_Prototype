@@ -56,7 +56,7 @@ export class PasskeyNudge {
   protected readonly show = computed(() => {
     const s = this.auth.session();
     if (!s || !this.passkeys.supported || (s.passkeys ?? 0) > 0 || this.dismissed()) return false;
-    if (!/\/dashboard(\/[a-z]{2})?$/i.test(this.url().split(/[?#]/)[0])) return false;
+    if (!/\/(dashboard(\/[a-z]{2})?|partners|security\/users)$/i.test(this.url().split(/[?#]/)[0])) return false;
     try {
       const at = Number(localStorage.getItem(KEY + s.user.id) ?? 0);
       return !at || Date.now() - at > SNOOZE_MS;

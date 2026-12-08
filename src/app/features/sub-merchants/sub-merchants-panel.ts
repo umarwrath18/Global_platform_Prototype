@@ -78,7 +78,7 @@ export class SubMerchantsPanel {
     if (m.lifecycleStatus === 'suspended') return `${m.legalName} is suspended, so it can't add sub-merchants. Risk must reactivate it first.`;
     if (this.countries().length) return null;
     const applied = [...new Set(this.applications().filter((a) => a.status !== 'rejected').map((a) => a.country))];
-    if (!applied.length) return `Start a country application for ${m.legalName} first. Sub-merchants are added in countries where the parent has applied.`;
+    if (!applied.length) return `Start an application for ${m.legalName} first. Sub-merchants are added in countries where the parent has applied.`;
     return `The country rules for ${applied.map(countryName).join(', ')} don't allow Customer Support to create sub-merchants.`;
   });
 

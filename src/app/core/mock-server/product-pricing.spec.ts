@@ -75,7 +75,7 @@ describe('Product & Payment Config', () => {
   });
 
   describe('catalog and modes', () => {
-    it('offers the corridor catalog, PayIn and PayOut (§3.3)', async () => {
+    it('offers the corridor catalog, Pay-in and Payout (§3.3)', async () => {
       const names = async (id: string) => (await view(id)).methods.map((m) => `${m.flow}:${m.name}`);
       // §3.3 products plus the §3.1 additions for Malaysia and Indonesia.
       expect(await names('APP-2026-0010')).toEqual([
@@ -112,7 +112,7 @@ describe('Product & Payment Config', () => {
       expect((await save('APP-2026-0010', 'cs', { off: ['cards', 'duitnow_qr', 'tng'], confirm: true })).body.message).toBe('Switch on at least one product.');
       const res = await save('APP-2026-0010', 'cs', { on: ['fpx', 'bank_transfer_payout'] });
       expect(res.body.message).toBe('Products saved – 5 product(s) switched on.');
-      expect(actions('APP-2026-0010')).toContain("Updated products – PayIn: FPX, DuitNow QR, Touch 'n Go, Cards; Payout: Bank Transfer");
+      expect(actions('APP-2026-0010')).toContain("Updated products – Pay-in: FPX, DuitNow QR, Touch 'n Go, Cards; Payout: Bank Transfer");
     });
 
     it('during onboarding, switching off cancels active, scheduled and pending pricing after confirmation', async () => {
@@ -150,7 +150,7 @@ describe('Product & Payment Config', () => {
       const res = await price('APP-2026-0010', 'cs', percentageDraft('fpx', 1.2, today(), 'payin', { minimumFee: 0.5 }));
       expect(res.status).toBe(201);
       expect(res.body.version).toMatchObject({ status: 'active', version: 1, source: 'onboarding', createdRole: 'cs' });
-      expect(actions('APP-2026-0010')).toContain('Set merchant pricing v1 – FPX (PayIn) – Percentage: 1.2% (min MYR 0.5)');
+      expect(actions('APP-2026-0010')).toContain('Set merchant pricing v1 – FPX (Pay-in) – Percentage: 1.2% (min MYR 0.5)');
       const audit = (await call<PricingAuditEvent[]>('GET', '/api/pricing/audit')).body[0];
       expect(audit).toMatchObject({ role: 'CS', user: 'Sarah Lim', previous: 'No pricing configured', next: 'Percentage: 1.2% (min MYR 0.5)', status: 'active', methodName: 'FPX' });
     });
@@ -291,11 +291,11 @@ describe('Product & Payment Config', () => {
     it('names each blocking item in strict and guided mode, then confirms and issues the keys', async () => {
       for (const s of [call, callOn(guided)]) {
         const res = await confirm(s);
-        expect(res).toMatchObject({ status: 409, body: { code: 'PRODUCT_CONFIG_INCOMPLETE', message: "Set a settlement cycle for every PayIn product before confirming: DuitNow QR, Touch 'n Go, Cards." } });
+        expect(res).toMatchObject({ status: 409, body: { code: 'PRODUCT_CONFIG_INCOMPLETE', message: "Set a settlement cycle for every Pay-in product before confirming: DuitNow QR, Touch 'n Go, Cards." } });
       }
-      expect((await call<any>('GET', '/api/applications/APP-2026-0010')).body.productGaps.map((g: any) => g.message)).toEqual(["Set a settlement cycle for every PayIn product before confirming: DuitNow QR, Touch 'n Go, Cards."]);
+      expect((await call<any>('GET', '/api/applications/APP-2026-0010')).body.productGaps.map((g: any) => g.message)).toEqual(["Set a settlement cycle for every Pay-in product before confirming: DuitNow QR, Touch 'n Go, Cards."]);
       await save('APP-2026-0010', 'cs', { on: ['fpx'] });
-      expect((await confirm()).body.message).toBe("Set pricing for every product before confirming: FPX. Set a settlement cycle for every PayIn product before confirming: FPX, DuitNow QR, Touch 'n Go, Cards.");
+      expect((await confirm()).body.message).toBe("Set pricing for every product before confirming: FPX. Set a settlement cycle for every Pay-in product before confirming: FPX, DuitNow QR, Touch 'n Go, Cards.");
       await save('APP-2026-0010', 'cs', { off: ['fpx', 'cards', 'duitnow_qr', 'tng'], confirm: true }).catch(() => null);
       await completeProductConfig(call, 'APP-2026-0010');
       for (const key of ['settlement_account', 'merchant_portal']) await call('POST', '/api/applications/APP-2026-0010/readiness', { action: 'set_item', stage: 'configuration', key, done: true }, 'cs');

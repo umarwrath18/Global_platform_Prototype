@@ -13,6 +13,7 @@ type Pending = { kind: 'add'; name: string } | { kind: 'remove'; item: PasskeyVi
 /** Account security → Passkeys: add one on this device, see where they're used, remove. */
 @Component({
   selector: 'app-passkeys-panel',
+  host: { class: 'panel-host' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [Icon, CodePrompt],
   template: `

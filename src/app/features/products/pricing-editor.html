@@ -99,7 +99,7 @@
                   }
                 </div>
                 @for (f of flowOptions(); track f.flow) {
-                  @if (!f.enabled) {<p class="f-hint">No {{ flowLabel[f.flow] }} products are switched on. Switch on {{ f.flow === 'payout' ? 'Bank Transfer or an e-wallet payout' : 'a PayIn product' }} in Product &amp; Payment Config.</p>}
+                  @if (!f.enabled) {<p class="f-hint">No {{ flowLabel[f.flow] }} products are switched on. Switch on {{ f.flow === 'payout' ? 'Bank Transfer or an e-wallet payout' : 'a Pay-in product' }} in Product &amp; Payment Config.</p>}
                 }
               </div>
               <div class="f-field">

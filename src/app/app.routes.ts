@@ -72,7 +72,7 @@ export const routes: Routes = [
       },
       {
         path: 'applications/:id',
-        title: 'Country application · Mobi Global Platform',
+        title: 'Application · Mobi Global Platform',
         canDeactivate: [unsavedChangesGuard],
         loadComponent: () => import('./features/applications/application-page').then((m) => m.ApplicationPage),
       },
