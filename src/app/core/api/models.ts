@@ -114,6 +114,8 @@ export interface SecurityUserRow {
   email: string;
   accountId: string;
   accountName: string;
+  /** Set for Mobi staff logins (internal Global Platform); null for merchant portal users. */
+  staffTeam: string | null;
   userStatus: UserStatus;
   accountStatus: AccountStatus;
   mfaStatus: MfaStatus;

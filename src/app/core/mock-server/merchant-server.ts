@@ -749,14 +749,27 @@ export class MerchantServer {
     const duplicates: string[] = [];
     const norm = (v: unknown) => String(v ?? '').replace(/[\s-]/g, '').toLowerCase();
     const acct = norm(app.data.bank['accountNumber']);
-    const label = (a: CountryApplication) => `${a.merchantId === app.merchantId ? 'this merchant' : this.findMerchant(db, a.merchantId).legalName}'s “${accountNameOf(a)}” (${a.id})`;
-    if (acct) for (const a of live.filter((x) => x.country === app.country && norm(x.data.bank['accountNumber']) === acct)) duplicates.push(`The settlement bank account is also used by ${label(a)}.`);
+    // "Company's “Business” (APP-…)", shortened when the business carries the company's own name.
+    const label = (a: CountryApplication) => {
+      const owner = a.merchantId === app.merchantId ? 'this merchant' : this.findMerchant(db, a.merchantId).legalName;
+      const name = accountNameOf(a);
+      return name === owner ? `${name} (${a.id})` : `${owner}'s “${name}” (${a.id})`;
+    };
+    // One line per kind of match, however many records share it.
+    const sentence = (what: string, hits: CountryApplication[]) =>
+      hits.length === 1 ? `The ${what} is also used by ${label(hits[0])}.` : `The ${what} is also used by ${hits.length} other businesses: ${hits.slice(0, -1).map(label).join(', ')} and ${label(hits[hits.length - 1])}.`;
+    if (acct) {
+      const hits = live.filter((x) => x.country === app.country && norm(x.data.bank['accountNumber']) === acct);
+      if (hits.length) duplicates.push(sentence('settlement bank account', hits));
+    }
     const reg = norm(app.account?.legalEntity ? app.account.legalEntity.registrationNumber : app.data.business.localRegistrationNumber);
     if (reg) {
-      for (const a of live.filter((x) => x.country === app.country && x.merchantId !== app.merchantId)) {
+      const hits = live.filter((a) => {
+        if (a.country !== app.country || a.merchantId === app.merchantId) return false;
         const other = norm(a.account?.legalEntity ? a.account.legalEntity.registrationNumber : a.data.business.localRegistrationNumber || (registeredInCountry(this.findMerchant(db, a.merchantId), a.country) ? this.findMerchant(db, a.merchantId).registrationNumber : ''));
-        if (other && other === reg) duplicates.push(`The company registration number is also used by ${label(a)}.`);
-      }
+        return !!other && other === reg;
+      });
+      if (hits.length) duplicates.push(sentence('company registration number', hits));
     }
     return { siblings, duplicates };
   }

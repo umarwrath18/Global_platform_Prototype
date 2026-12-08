@@ -11,11 +11,12 @@
       <button type="button" class="close-mobile" (click)="mobileOpen.set(false)" aria-label="Close navigation"><app-icon name="x" [size]="20" /></button>
     </div>
 
-    <div class="account" [title]="s.account.name + ' · ' + s.account.id">
-      <span class="acc-avatar" aria-hidden="true">{{ accountInitials() }}</span>
+    <!-- Everyone signed in here is Mobi staff: show Mobi, not the demo account their login is stored under. -->
+    <div class="account" title="Mobi Global Platform · internal staff workspace">
+      <span class="acc-avatar" aria-hidden="true">M</span>
       <span class="acc-text">
-        <span class="acc-name">{{ s.account.name }}</span>
-        <span class="acc-id">{{ s.account.id }}</span>
+        <span class="acc-name">Mobi · Internal</span>
+        <span class="acc-id">Staff workspace</span>
       </span>
     </div>
 

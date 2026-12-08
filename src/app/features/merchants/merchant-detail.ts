@@ -130,7 +130,8 @@ export class MerchantDetailPage {
   protected readonly bizError = signal<string | null>(null);
 
   protected openAddBusiness(country: string) {
-    this.bizNameDraft.set('');
+    // Switching country inside the open sheet keeps what was typed.
+    if (!this.addBiz()) this.bizNameDraft.set('');
     this.bizError.set(null);
     this.addBiz.set({ country, existing: (this.detail()?.applications ?? []).filter((a) => a.country === country && a.status !== 'rejected') });
     queueMicrotask(() => document.getElementById('biz-name')?.focus());

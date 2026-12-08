@@ -135,12 +135,11 @@ export class PortalShell {
     { initialValue: this.router.url },
   );
 
-  /** Filters apply to merchant onboarding data, so they're shown on pages that list it. */
-  protected readonly filtersApply = computed(() => /^\/(dashboard(\/[a-z]{2})?|merchants|applications|notifications)$/i.test(this.url().split(/[?#]/)[0]));
+  /** Filters apply to merchant onboarding data, so they're shown only on the pages that list it. */
+  protected readonly filtersApply = computed(() => /^\/(merchants|applications|notifications)$/i.test(this.url().split(/[?#]/)[0]));
   protected readonly latest = computed(() => this.api.myNotifications().slice(0, 6));
   protected readonly selectedMerchantName = computed(() => this.merchants().find((m) => m.id === this.filters.merchantId())?.legalName ?? 'All merchants');
   protected readonly initials = computed(() => this.initialsOf(this.session()?.user.name ?? ''));
-  protected readonly accountInitials = computed(() => this.initialsOf(this.session()?.account.name ?? ''));
 
   protected readonly hits = computed<SearchHit[]>(() => {
     const q = this.query().trim().toLowerCase();

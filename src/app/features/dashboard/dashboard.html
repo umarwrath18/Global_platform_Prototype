@@ -3,7 +3,15 @@
     <div class="portal-head">
       <div>
         <h1>Overview</h1>
-        <p class="sub">Transactions across {{ context()?.country ? context()!.country!.name : 'all countries' }} · {{ rangeLabel() }}</p>
+        <p class="sub">Transactions in {{ context()?.country ? context()!.country!.name : 'all your countries' }} · {{ periodLabel[period()] }}</p>
+      </div>
+      <div class="head-actions">
+        <span class="sample-tag" title="No live transaction service is connected yet. Figures are generated sample data, the same records as the Transactions page.">Sample data · not live</span>
+        <div class="seg" role="radiogroup" aria-label="Period">
+          @for (p of periods; track p) {
+            <button type="button" role="radio" [attr.aria-checked]="period() === p" [class.on]="period() === p" (click)="setPeriod(p)">{{ periodLabel[p] }}</button>
+          }
+        </div>
       </div>
     </div>
 
@@ -31,29 +39,52 @@
       </section>
     }
 
-    <section class="kpis tx" aria-label="Transactions">
-      @for (k of kpis; track k) {
-        <div class="kpi">
-          <span class="k-label">{{ k }}@if (k === 'Volume') {<span class="k-cur"> ({{ volumeCurrency() }})</span>}</span>
-          <span class="k-value" aria-label="No data">—</span>
-          <span class="k-foot"><span class="k-note">No transaction data yet</span></span>
-        </div>
+    @switch (figuresState()) {
+      @case ('no-access') {
+        <section class="notice" role="status">
+          <app-icon name="shield" [size]="18" />
+          <div><strong>Transaction figures aren't part of your team's access.</strong> Use the pages in the menu for your work.</div>
+        </section>
       }
-    </section>
-
-    <section class="panel-card tx-empty">
-      <div class="empty-state">
-        <div class="icon-tile"><app-icon name="card" /></div>
-        <h3>No transaction data yet</h3>
-        <p>Transaction figures appear here once merchants start processing payments. Merchant onboarding is on the <a routerLink="/applications">Applications</a> page.</p>
-      </div>
-    </section>
+      @case ('error') {
+        <section class="notice warn" role="alert">
+          <app-icon name="alert-circle" [size]="18" />
+          <div><strong>We couldn't load transaction figures.</strong>&nbsp;<button type="button" class="link-button" (click)="retryFigures()">Try again</button></div>
+        </section>
+      }
+      @default {
+        @for (flow of flows; track flow) {
+          @let f = figures()?.[flow];
+          <section class="flow" [attr.aria-label]="flow === 'payin' ? 'Pay-ins' : 'Payouts'" [attr.aria-busy]="figuresState() === 'loading'">
+            <div class="flow-head">
+              <h2>{{ flow === 'payin' ? 'Pay-ins' : 'Payouts' }}</h2>
+              <a [routerLink]="['/transactions']" [queryParams]="flow === 'payout' ? { flow: 'payout' } : {}">View transactions<app-icon name="arrow-right" [size]="14" /></a>
+            </div>
+            <div class="kpis tx">
+              <div class="kpi"><span class="k-label">Total</span><span class="k-value">{{ f ? f.total : '—' }}</span></div>
+              <div class="kpi"><span class="k-label">Successful</span><span class="k-value ok">{{ f ? f.successful : '—' }}</span></div>
+              <div class="kpi"><span class="k-label">Failed or expired</span><span class="k-value bad">{{ f ? f.failed : '—' }}</span></div>
+              <div class="kpi"><span class="k-label">Success rate</span><span class="k-value">{{ f?.rate != null ? f!.rate + '%' : '—' }}</span><span class="k-foot">of finished transactions</span></div>
+              <div class="kpi">
+                <span class="k-label">Successful volume</span>
+                @if (f?.volume?.length) {
+                  <span class="k-vols">@for (v of f!.volume; track v.currency) {<span><em>{{ v.currency }}</em> {{ amount(v) }}</span>}</span>
+                } @else {
+                  <span class="k-value">—</span>
+                }
+              </div>
+            </div>
+            @if (f && !f.total) {<p class="muted-line">No {{ flow === 'payin' ? 'pay-ins' : 'payouts' }} in this period.</p>}
+          </section>
+        }
+      }
+    }
 
     <section class="panel-card access">
       <div class="panel-head">
         <div>
-          <h2>Your access</h2>
-          <p>{{ s.account.name }} · {{ s.account.id }}</p>
+          <h2>Countries you can access</h2>
+          <p>Switch the workspace to see one country's figures.</p>
         </div>
         @if (activeCountries().length) {
           <label class="ws-select">

@@ -13,7 +13,7 @@ const TONE: Record<KeySetStatus, string> = { ready: 'info', active: 'success', e
 type Mode = 'collect' | 'roll' | 'revoke';
 
 /**
- * Developers → API keys. Sandbox keys from the portal invitation; production keys per country at
+ * Developers → API keys. Sandbox keys from the portal invitation; production keys per business at
  * go-live. Secrets are shown once after a fresh authenticator code; afterwards only the last 4.
  */
 @Component({
@@ -26,7 +26,7 @@ type Mode = 'collect' | 'roll' | 'revoke';
       <div class="portal-head">
         <div>
           <h1>API keys &amp; webhooks</h1>
-          <p class="sub">Use sandbox keys to build and test. Production keys are issued for each country when it goes live. Secrets are shown once; Mobi never sends them by email.</p>
+          <p class="sub">Use sandbox keys to build and test. Production keys are issued for each business when it goes live. Secrets are shown once; Mobi never sends them by email.</p>
         </div>
         <span class="sample-tag" title="Keys are generated in this prototype and don't work with any real API.">Simulated keys</span>
       </div>
@@ -44,14 +44,16 @@ type Mode = 'collect' | 'roll' | 'revoke';
           } @else {
             <div class="table-wrap">
               <table class="data-table ak-table">
-                <thead><tr><th scope="col">Key set</th><th scope="col">Public key</th><th scope="col">Secret key</th><th scope="col">Webhook secret</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                <thead><tr><th scope="col">Business</th><th scope="col">Public key</th><th scope="col">Secrets</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   @for (k of group.items; track k.id) {
                     <tr>
-                      <td>{{ k.countryName ?? 'All countries' }}@if (k.accountName) {<div class="sub-line">{{ k.accountName }}</div>}<div class="sub-line">{{ k.id }}{{ k.mid ? ' · MID ' + k.mid : '' }}</div></td>
+                      <td><strong class="ak-biz">{{ k.accountName ?? (k.environment === 'sandbox' ? 'All businesses' : k.countryName) }}</strong><div class="sub-line">{{ k.accountName && k.countryName ? k.countryName + ' · ' : '' }}{{ k.id }}{{ k.mid ? ' · MID ' + k.mid : '' }}</div></td>
                       <td><code class="ak-code">{{ k.publicKey }}</code></td>
-                      <td>@if (k.secretLast4) {<code class="ak-code">••••{{ k.secretLast4 }}</code>} @else {<span class="muted">Not collected</span>}</td>
-                      <td>@if (k.webhookLast4) {<code class="ak-code">••••{{ k.webhookLast4 }}</code>} @else {<span class="muted">Not collected</span>}</td>
+                      <td class="ak-secrets">
+                        <div><span class="muted ak-lbl">Secret key</span>@if (k.secretLast4) {<code class="ak-code">••••{{ k.secretLast4 }}</code>} @else {<span class="muted">not collected</span>}</div>
+                        <div><span class="muted ak-lbl">Webhook</span>@if (k.webhookLast4) {<code class="ak-code">••••{{ k.webhookLast4 }}</code>} @else {<span class="muted">not collected</span>}</div>
+                      </td>
                       <td>
                         <span [class]="'status ' + tone[k.status]">{{ statusLabel[k.status] }}</span>
                         @if (k.status === 'expiring' && k.expiresAt) {<div class="sub-line">Stops {{ dateTime(k.expiresAt) }}</div>}
@@ -89,7 +91,7 @@ type Mode = 'collect' | 'roll' | 'revoke';
       <app-side-sheet [label]="sheetTitle()" (dismiss)="close()">
         <header class="sheet-head">
           <div class="sheet-titles">
-            <p class="sheet-eyebrow">{{ s.key.environment === 'sandbox' ? 'Sandbox' : 'Production' }} · {{ s.key.countryName ?? 'All countries' }}</p>
+            <p class="sheet-eyebrow">{{ s.key.environment === 'sandbox' ? 'Sandbox' : 'Production' }} · {{ s.key.accountName ?? s.key.countryName ?? 'All businesses' }}</p>
             <h2 class="sheet-title">{{ sheetTitle() }}</h2>
             <p class="sheet-sub">{{ s.key.id }}{{ s.key.mid ? ' · MID ' + s.key.mid : '' }}</p>
           </div>
@@ -125,9 +127,12 @@ type Mode = 'collect' | 'roll' | 'revoke';
     }
   `,
   styles: `
-    .ak-code { font-size: 12px; white-space: nowrap; }
-    .ak-actions { display: flex; gap: 6px; justify-content: flex-end; }
-    @media (max-width: 900px) { .ak-actions { flex-wrap: wrap; } }
+    .ak-code { font-size: 12px; white-space: normal; word-break: break-all; }
+    .ak-table td:nth-child(2) { max-width: 200px; white-space: normal; }
+    .ak-lbl { display: inline-block; min-width: 72px; margin-right: 6px; }
+    .ak-secrets { font-size: 12px; white-space: nowrap; }
+    .ak-biz { font-weight: 600; }
+    .ak-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
     .ak-tips { margin: 0; padding: 4px 20px 18px 38px; font-size: 13px; line-height: 1.6; color: var(--text-muted); }
     .ak-choice { display: grid; gap: 10px; margin-top: 12px; }
     .ak-choice label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; cursor: pointer; }

@@ -79,6 +79,9 @@ export class UserSecurity {
   protected readonly actionError = signal<ClientError | null>(null);
 
   protected readonly status = STATUS;
+  protected teamLabel(team: string) {
+    return ({ cs: 'Customer Support', risk: 'Risk', finops: 'FinOps', support: 'Mobi Support', security: 'Security Admin', techops: 'Tech Ops', admin: 'Prototype admin', sales: 'Customer Support' } as Record<string, string>)[team] ?? team;
+  }
   protected readonly eventLabel = (t: string) => EVENT_LABEL[t] ?? t;
   protected readonly dateTime = fmtDateTime;
   protected readonly rel = fmtRelative;

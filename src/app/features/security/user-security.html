@@ -2,7 +2,7 @@
   <div class="portal-head">
     <div>
       <h1>User security</h1>
-      <p class="sub">MFA status, reset requests, security blocks and the audit trail for merchant users.</p>
+      <p class="sub">MFA status, reset requests, security blocks and the audit trail for Mobi staff and merchant portal users.</p>
     </div>
     @if (role()) {
       <button type="button" class="btn" (click)="load()" [disabled]="loading()"><app-icon name="rotate" [size]="16" />Refresh</button>
@@ -49,19 +49,19 @@
         @case ('users') {
           <section class="panel-card">
             <div class="panel-head">
-              <div><h2>Merchant users</h2><p>{{ d.users.length }} users across all Global Accounts</p></div>
+              <div><h2>Users</h2><p>{{ d.users.length }} users · Mobi staff and merchant portal users</p></div>
               <input class="f-input" type="search" placeholder="Search name, ID, email or account" aria-label="Search users" style="max-width: 300px" (input)="query.set($any($event.target).value)" />
             </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
-                  <tr><th>User</th><th>Global Account</th><th>MFA</th><th>Last used</th><th>Reset request</th><th><span class="sr-only">Actions</span></th></tr>
+                  <tr><th>User</th><th>Organisation</th><th>MFA</th><th>Last used</th><th>Reset request</th><th><span class="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   @for (u of users(); track u.userId) {
                     <tr>
                       <td><span class="who"><strong>{{ u.name }}</strong><span>{{ u.loginId }} · {{ u.email }}</span></span></td>
-                      <td><span class="who"><strong>{{ u.accountName }}</strong><span>{{ u.accountId }}@if (u.accountStatus !== 'active') { · {{ u.accountStatus }} }@if (u.userStatus === 'disabled') { · user disabled }</span></span></td>
+                      <td>@if (u.staffTeam) {<span class="who"><strong>Mobi staff</strong><span>{{ teamLabel(u.staffTeam) }}@if (u.userStatus === 'disabled') { · user disabled }</span></span>} @else {<span class="who"><strong>{{ u.accountName }}</strong><span>{{ u.accountId }}@if (u.accountStatus !== 'active') { · {{ u.accountStatus }} }@if (u.userStatus === 'disabled') { · user disabled }</span></span>}</td>
                       <td>
                         <span class="status" [class]="status[u.mfaStatus].tone">{{ status[u.mfaStatus].label }}</span>
                         @if (u.blockedAt) {<span class="muted" style="display: block; margin-top: 4px">since {{ dateTime(u.blockedAt) }}</span>}
