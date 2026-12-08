@@ -59,6 +59,8 @@ export class ReadinessPanel {
   /** Unsaved IPN callback URL; null while unchanged. */
   protected readonly ipnDraft = signal<string | null>(null);
   protected readonly ipnEditable = computed(() => ['cs_configuration', 'keys_generated', 'integration', 'go_live_verification', 'operational'].includes(this.application().status));
+  /** The IPN box sits in the stage being worked on: the go-live stage during final checks, else integration. */
+  protected readonly ipnStage = computed(() => (this.application().status === 'go_live_verification' ? 'go_live' : 'integration'));
   /** Customer Support change the IPN callback URL directly (no Risk approval). */
   readonly canEditIpn = input(false);
 
