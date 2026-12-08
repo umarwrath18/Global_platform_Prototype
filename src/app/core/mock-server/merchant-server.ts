@@ -816,7 +816,7 @@ export class MerchantServer {
     this.requireRole(role, 'cs');
     const db = this.load();
     const merchant = this.findMerchant(db, merchantId);
-    this.requireNotSuspended(merchant, 'start a new country application');
+    this.requireNotSuspended(merchant, 'start a new application');
     const country = str(body?.country, 2).toUpperCase();
     const cfg = ONBOARDING_COUNTRIES[country];
     if (!cfg) fail(422, 'COUNTRY_NOT_SUPPORTED', { message: 'Onboarding is not available for this country.' });
@@ -1909,7 +1909,7 @@ export class MerchantServer {
 
   /**
    * What the merchant-facing portal may show for one merchant: its live (operational) countries
-   * and the PayIn payment methods switched on for each. Used by the merchant portal service;
+   * and the Pay-in payment methods switched on for each. Used by the merchant portal service;
    * returns null for an unknown merchant.
    */
   portalProfile(merchantId: string): MerchantPortalProfile | null {

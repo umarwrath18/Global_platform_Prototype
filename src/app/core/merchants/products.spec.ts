@@ -254,7 +254,7 @@ describe('summaries and the onboarding gate', () => {
     expect(productGaps(off, [], methods, '2026-11-10').map((g) => g.message)).toEqual(['Switch on at least one product before confirming.']);
     const on = { ...off, products: methods.map((m) => ({ methodCode: m.code, flow: m.flow, enabled: true })) };
     const gaps = productGaps(on, [], methods, '2026-11-10');
-    expect(gaps.map((g) => g.message)).toEqual(['Set pricing for every product before confirming: FPX, Bank Transfer.', 'Set a settlement cycle for every PayIn product before confirming: FPX.']);
+    expect(gaps.map((g) => g.message)).toEqual(['Set pricing for every product before confirming: FPX, Bank Transfer.', 'Set a settlement cycle for every Pay-in product before confirming: FPX.']);
     expect(gapCount(gaps)).toBe(3);
     const priced = [version({ methodCode: 'fpx' }), version({ methodCode: 'bank_transfer_payout', flow: 'payout' })];
     expect(productGaps({ ...on, settlement: { fpx: 'T+1' } }, priced, methods, '2026-11-10')).toEqual([]);

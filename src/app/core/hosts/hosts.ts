@@ -61,7 +61,7 @@ export type AvailabilityStatus = 'available' | 'unavailable' | 'disabled';
 export const AVAILABILITY_LABEL: Record<AvailabilityStatus, string> = { available: 'Available', unavailable: 'Unavailable', disabled: 'Disabled' };
 
 export type PaymentFlow = 'payin' | 'payout';
-export const PAYMENT_FLOW_LABEL: Record<PaymentFlow, string> = { payin: 'PayIn', payout: 'Payout' };
+export const PAYMENT_FLOW_LABEL: Record<PaymentFlow, string> = { payin: 'Pay-in', payout: 'Payout' };
 
 // ------------------------------------------------------------------ entities
 
@@ -110,7 +110,7 @@ export interface HostCapability {
   countryCode: string;
   /** From the country's payment-method catalogue (onboarding configuration). */
   paymentMethodCode: string;
-  /** Follows the method: a method is PayIn or Payout; a provider doing both has two rows. */
+  /** Follows the method: a method is Pay-in or Payout; a provider doing both has two rows. */
   paymentFlow: PaymentFlow;
   supportedCurrencies: string[];
   availabilityStatus: AvailabilityStatus;

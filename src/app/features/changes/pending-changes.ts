@@ -14,6 +14,7 @@ import { fmtDateTime } from '../../shared/merchant-ui';
 /** Change requests with their field-by-field changes (bank numbers masked). Risk decides here. */
 @Component({
   selector: 'app-pending-changes',
+  host: { class: 'panel-host' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [Icon, DocumentSheet],
   templateUrl: './pending-changes.html',

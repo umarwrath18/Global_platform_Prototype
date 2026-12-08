@@ -270,7 +270,7 @@ const blankVersion = (over: Partial<PricingVersion> & Pick<PricingVersion, 'id' 
 
 /**
  * Products and pricing for seed applications that are past Product & Payment Config: the chosen
- * PayIn products (default: the country's first three), settlement T+1, Percentage pricing at the
+ * Pay-in products (default: the country's first three), settlement T+1, Percentage pricing at the
  * demo MDR from the day CS configuration started. An application still in configuration gets its
  * chosen products and pricing only, with no settlement. Others have none: CS sets them in Stage 4.
  */
@@ -281,7 +281,7 @@ function seedProducts(s: AppSeed, app: CountryApplication): { config: ProductCon
   const cfg = ONBOARDING_COUNTRIES[s.country];
   const payin = cfg.paymentMethods.filter((m) => m.flow === 'payin');
   const payinCodes = s.enabledMethods ?? payin.slice(0, 3).map((m) => m.code);
-  // Configured MIDs also pay out: Bank Transfer and one e-wallet (onboarding stays PayIn only).
+  // Configured MIDs also pay out: Bank Transfer and one e-wallet (onboarding stays Pay-in only).
   const payoutCodes = configured ? (SEED_PAYOUTS[s.country] ?? []).filter((c) => cfg.paymentMethods.some((m) => m.code === c)) : [];
   const codes = [...payinCodes, ...payoutCodes];
   const started = app.history.find((h) => h.toStatus === 'cs_configuration') ?? app.history[0];
@@ -315,7 +315,7 @@ function seedAudit(versions: PricingVersion[], applications: CountryApplication[
       id: `PA-SEED-${String(i + 1).padStart(3, '0')}`,
       at: v.createdAt,
       user: v.createdBy,
-      role: pending ? 'Ops' : 'CS',
+      role: 'CS',
       applicationId: app.id,
       merchantId: app.merchantId,
       merchantName: merchants.find((m) => m.id === app.merchantId)?.legalName ?? app.merchantId,
@@ -563,5 +563,5 @@ export function addDemoSubMerchants(db: MerchantDb, now: number) {
   });
   (db.pricingVersions ??= []).push(v);
   const [audit] = seedAudit([v], db.applications, db.merchants);
-  (db.pricingAudit ??= []).push({ ...audit, id: 'PA-SEED-SUB-1', role: 'Ops', previous: 'No pricing configured', subMerchantName: online.displayName });
+  (db.pricingAudit ??= []).push({ ...audit, id: 'PA-SEED-SUB-1', role: 'CS', previous: 'No pricing configured', subMerchantName: online.displayName });
 }

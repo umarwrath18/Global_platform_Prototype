@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { RouterLink } from '@angular/router';
 import { DATE_PRESET_LABEL, DatePreset, formatAmount, MerchantPortalOverview, TransactionSummary } from '@gp/core/merchants/merchant-portal';
 import { MerchantPortalApi } from '@gp/core/merchants/merchant-portal-api.service';
+import { MerchantSelfApi, SelfOverview } from '@gp/core/merchants/merchant-self-api.service';
 import { Icon } from '@gp/shared/icon';
 import { fmtDateTime } from '@gp/shared/merchant-ui';
 
@@ -18,11 +19,38 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
           <h1>Dashboard</h1>
           <p class="sub">{{ overview()?.merchant?.name ?? '' }}</p>
         </div>
-        @if (overview()?.sampleData || summary()?.sampleData) {
+        @if (self()?.live !== false && (overview()?.sampleData || summary()?.sampleData)) {
           <span class="sample-tag" title="No live transaction or balance service is connected yet. Figures are generated sample data.">Sample data · not live</span>
         }
       </div>
 
+      @if (self(); as o) {
+        @if (!o.live) {
+          <!-- Not live yet: no balance or transactions can exist, so show what to do instead of zero tiles. -->
+          <section class="panel-card" aria-labelledby="sandbox-h">
+            <div class="panel-head">
+              <div><h2 id="sandbox-h">You’re in sandbox</h2><p>Balance and transactions appear here once Mobi takes a business live.</p></div>
+            </div>
+            <div class="panel-body">
+              @if (o.countries.length) {
+                <ul class="sbx-status">
+                  @for (c of o.countries; track c.applicationId) {
+                    <li><strong>{{ c.accountName }}</strong><span class="muted">{{ c.name }}</span><span class="sbx-stage">{{ c.label }}</span></li>
+                  }
+                </ul>
+              }
+              <ol class="sbx-steps">
+                <li><strong>Collect your sandbox keys.</strong> <a routerLink="/api-keys">API keys</a></li>
+                <li><strong>Set your webhook URL</strong> so Mobi can send payment notifications. <a routerLink="/api-keys" fragment="webhooks">Webhooks</a></li>
+                <li><strong>Build and test</strong> your integration with sandbox payments. No real money moves.</li>
+                <li><strong>Mobi verifies and takes you live.</strong> Production keys, balance and live transactions then appear.</li>
+              </ol>
+            </div>
+          </section>
+        }
+      }
+
+      @if (self()?.live !== false) {
       <!-- ---------------------------------------- Available balance -->
       <section class="panel-card" aria-labelledby="balance-h">
         <div class="panel-head">
@@ -88,11 +116,22 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
           }
         </div>
       </section>
+      }
     </main>
+  `,
+  styles: `
+    .sbx-status { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 8px; }
+    .sbx-status li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; font-size: 14px; }
+    .sbx-stage { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--mobi-blue); }
+    .sbx-steps { margin: 0; padding-left: 20px; display: grid; gap: 10px; font-size: 14px; line-height: 1.5; }
+    .sbx-steps a { margin-left: 4px; }
   `,
 })
 export class MerchantDashboard {
   private readonly api = inject(MerchantPortalApi);
+  private readonly selfApi = inject(MerchantSelfApi);
+  /** Live status and onboarding stage per business; null until loaded (or if it fails: show the figures). */
+  protected readonly self = signal<SelfOverview | null>(null);
 
   protected readonly presets: DatePreset[] = ['today', '7d', '30d'];
   protected readonly presetLabel = DATE_PRESET_LABEL;
@@ -109,6 +148,7 @@ export class MerchantDashboard {
   constructor() {
     void this.loadOverview();
     void this.loadSummary();
+    this.selfApi.overview().then((o) => this.self.set(o), () => this.self.set(null));
   }
 
   protected async loadOverview() {

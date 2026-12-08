@@ -37,7 +37,7 @@ import { Icon } from '@gp/shared/icon';
                 <tbody>
                   @for (p of c.products; track p.name + p.flow) {
                     <tr>
-                      <td>{{ p.name }}<div class="sub-line">{{ p.flow === 'payin' ? 'PayIn' : 'PayOut' }}</div></td>
+                      <td>{{ p.name }}<div class="sub-line">{{ p.flow === 'payin' ? 'Pay-in' : 'Payout' }}</div></td>
                       <td>
                         {{ p.pricing ?? 'Not priced yet' }}
                         @if (p.extras) {<div class="sub-line">{{ p.extras }}</div>}

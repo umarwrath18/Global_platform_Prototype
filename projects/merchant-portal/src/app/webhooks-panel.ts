@@ -13,10 +13,11 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
  */
 @Component({
   selector: 'app-webhooks-panel',
+  host: { class: 'panel-host' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [Icon, CodePrompt],
   template: `
-    <section class="panel-card" aria-labelledby="wh-title">
+    <section class="panel-card" id="webhooks" aria-labelledby="wh-title">
       <div class="panel-head">
         <div>
           <h2 id="wh-title">Webhooks</h2>

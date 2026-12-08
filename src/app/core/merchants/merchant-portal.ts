@@ -72,7 +72,7 @@ export interface MerchantSettingsView {
     products: {
       name: string;
       flow: 'payin' | 'payout';
-      /** PayIn only. */
+      /** Pay-in only. */
       settlement: string | null;
       /** Pricing in effect today (merchant level); null when none. */
       pricing: string | null;

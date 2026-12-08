@@ -79,7 +79,7 @@ interface ProductState {
 
 /** Who changes products, settlement and pricing in each mode (§2.2; "Ops" is Sales / Operations). */
 const MAKER: Record<PricingMode, StaffRole | null> = { onboarding: 'cs', change: 'cs', read_only: null };
-const AUDIT_ROLE: Record<string, string> = { cs: 'CS', sales: 'Ops', finops: 'Finance', risk: 'Risk', system: 'System' };
+const AUDIT_ROLE: Record<string, string> = { cs: 'CS', sales: 'CS', finops: 'Finance', risk: 'Risk', system: 'System' };
 
 const merchantOf = (db: MerchantDb, app: CountryApplication) => db.merchants.find((m) => m.id === app.merchantId)!;
 const suspendedOf = (db: MerchantDb, app: CountryApplication) => merchantOf(db, app).lifecycleStatus === 'suspended';
@@ -233,7 +233,7 @@ export function saveProducts(ctx: ProductContext, body: any): string {
   const next = state.methods.map((m) => ({ methodCode: m.code, flow: m.flow, enabled: requested.find((p) => p.methodCode === m.code)?.enabled === true }));
   const productsChanged = next.some((n) => n.enabled !== state.config.products.find((p) => p.methodCode === n.methodCode)?.enabled);
 
-  // Settlement: only saved PayIn products that stay on; cycles for products being switched off are dropped.
+  // Settlement: only saved Pay-in products that stay on; cycles for products being switched off are dropped.
   const nextSettlement: Record<string, SettlementCycle> = {};
   const errors: { section: 'pricing'; field: string; message: string }[] = [];
   for (const [code, cycle] of Object.entries(body?.settlement ?? {})) {
@@ -287,7 +287,7 @@ export function saveProducts(ctx: ProductContext, body: any): string {
   stored.savedBy = ctx.caller.name;
 
   const list = (flow: 'payin' | 'payout') => next.filter((p) => p.enabled && p.flow === flow).map((p) => name(p.methodCode)).join(', ') || 'none';
-  if (productsChanged) ctx.record(`Updated products – PayIn: ${list('payin')}; Payout: ${list('payout')}`);
+  if (productsChanged) ctx.record(`Updated products – Pay-in: ${list('payin')}; Payout: ${list('payout')}`);
   for (const text of settlementText) ctx.record(`Changed settlement cycle – ${text}`);
   syncDerivedChecklist(ctx);
   const on = next.filter((p) => p.enabled).length;

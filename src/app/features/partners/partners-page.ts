@@ -21,7 +21,7 @@ type Tab = 'partners' | 'activity';
 <main class="page host-page">
   <div class="host-head">
     <div>
-      <h1>Partners <span class="sample-tag" title="No live provider connections exist in this prototype.">Sample data</span></h1>
+      <h1>Partners <span class="sample-tag" title="No live provider connections exist in this prototype.">Sample data</span> @if (data() && !data()!.can.manage) {<span class="view-only-tag" title="Only Tech Ops can change partners. You can see everything here.">View only</span>}</h1>
       <p>Payment partners Mobi connects to: what they process, what they cost Mobi, and where they sit in routing.</p>
     </div>
     @if (data()?.can?.manage) {<div class="actions"><a class="btn primary" routerLink="/partners/new"><app-icon name="plus" [size]="16" />Add partner</a></div>}

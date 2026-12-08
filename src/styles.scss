@@ -631,6 +631,24 @@ a {
   }
 }
 
+// A card drawn by a child component sits inside that component's host element, so `.panel-card + .panel-card`
+// misses it. Such hosts carry .panel-host: they stack like a card, and when they render nothing they take no space
+// and the cards on either side still get their gap.
+.panel-host {
+  display: block;
+  min-width: 0;
+
+  &:empty {
+    display: none;
+  }
+}
+
+:is(.panel-card, .panel-host:not(:empty)) + .panel-host:not(:empty),
+.panel-host:not(:empty) + .panel-card,
+.panel-card + .panel-host:empty + :is(.panel-card, .panel-host:not(:empty)) {
+  margin-top: 16px;
+}
+
 .panel-head {
   display: flex;
   flex-wrap: wrap;
@@ -917,6 +935,33 @@ textarea.f-input {
   overflow-x: auto;
 }
 
+/* When a table is wider than its card, the first column (the name or ID that says which row you are on) stays put
+   while the rest scrolls sideways. The cell keeps the row's background so scrolled content slides under it. */
+:where(.table-wrap > .data-table) {
+  /* :where keeps this low-specificity, so row states (selected, unpriced …) still colour the first cell. */
+  tbody tr {
+    --row-bg: var(--surface);
+  }
+
+  tbody tr:hover {
+    --row-bg: #fafbfd;
+  }
+
+  :is(th, td):first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+  }
+
+  th:first-child:not([colspan]) {
+    background: var(--surface-page);
+  }
+
+  td:first-child:not([colspan]) {
+    background: var(--row-bg);
+  }
+}
+
 .data-table {
   width: 100%;
   border-collapse: collapse;
@@ -1108,7 +1153,7 @@ textarea.f-input {
   text-overflow: ellipsis;
 }
 
-// PayIn / PayOut group header inside a rule table.
+// Pay-in / Payout group header inside a rule table.
 .data-table tr.flow-head th {
   height: 32px;
   padding: 0 16px;
@@ -1125,3 +1170,18 @@ textarea.f-input {
   border-top: 1px solid var(--border);
 }
 
+
+/* Shown next to a page title when the user's team can look but not change anything there. */
+.view-only-tag {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-page);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  vertical-align: middle;
+}

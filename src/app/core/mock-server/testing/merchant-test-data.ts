@@ -132,7 +132,7 @@ export function percentageDraft(methodCode: string, mdrPct: number, startDate: s
 
 /**
  * Completes Product & Payment Config as Customer Success (test only): keeps the switched-on
- * products (or switches on the first PayIn one), gives each PayIn product a T+1 settlement cycle
+ * products (or switches on the first Pay-in one), gives each Pay-in product a T+1 settlement cycle
  * and prices any unpriced product at 1% (Percentage) from today.
  */
 export async function completeProductConfig(call: Call, applicationId: string, code?: () => Promise<string>) {

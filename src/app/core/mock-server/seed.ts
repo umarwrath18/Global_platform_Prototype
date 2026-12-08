@@ -56,7 +56,7 @@ export interface SeedUser {
 export type StaffTeam = 'sales' | 'risk' | 'cs' | 'finops' | 'support' | 'security' | 'techops' | 'admin';
 
 export const STAFF_TEAM_LABEL: Record<StaffTeam, string> = {
-  sales: 'Sales / Operations',
+  sales: 'Customer Support',
   risk: 'Risk',
   cs: 'Customer Support',
   finops: 'FinOps',

@@ -22,7 +22,7 @@ export function seesNotification(audience: readonly string[], role: string): boo
 }
 
 export const STAFF_ROLE_LABEL: Record<StaffRole, string> = {
-  sales: 'Sales / Operations',
+  sales: 'Customer Support', // Customer Support took over Sales / Operations; older records keep 'sales'.
   risk: 'Risk',
   cs: 'Customer Support',
   /** Prototype only: approves or rejects pricing changes after onboarding, nothing else. */

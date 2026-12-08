@@ -67,10 +67,10 @@ async function render<T>(component: new (...args: any[]) => T, inputs: Record<st
 describe('Products card (§8.2, §8.3)', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('shows PayIn and PayOut rows, the count, Priced tags and drafts', async () => {
+  it('shows Pay-in and Payout rows, the count, Priced tags and drafts', async () => {
     const { el, settle, button } = await render(ProductsCard, { view: makeView() });
     expect(el.querySelector('.step-meta')?.textContent).toContain('2 of 4 switched on');
-    expect([...el.querySelectorAll('.flow-label')].map((x) => x.textContent?.trim())).toEqual(['PayIn – Collections', 'PayOut – Disbursements']);
+    expect([...el.querySelectorAll('.flow-label')].map((x) => x.textContent?.trim())).toEqual(['Pay-in – Collections', 'Payout – Disbursements']);
     expect(el.querySelector('.p-chip.on .p-state.priced')?.textContent?.trim()).toBe('Priced');
     expect(el.textContent).not.toContain('Needs pricing');
     button('DuitNow QR')!.click();
@@ -120,8 +120,8 @@ describe('Pricing table (§8.4)', () => {
   it('lists unpriced products as amber rows with "Set pricing", and versions with technique, pricing and period', async () => {
     const { el } = await render(PricingPanel, { view: makeView() });
     const rows = [...el.querySelectorAll('tbody tr:not(.flow-head)')].map((r) => r.textContent?.replace(/\s+/g, ' ').trim());
-    // Rows sit under a PayIn / PayOut header; versions aren't repeated on every row.
-    expect(el.querySelector('tr.flow-head')?.textContent?.trim()).toBe('PayIn');
+    // Rows sit under a Pay-in / Payout header; versions aren't repeated on every row.
+    expect(el.querySelector('tr.flow-head')?.textContent?.trim()).toBe('Pay-in');
     expect(rows[0]).toContain('FPX');
     expect(rows[0]).toContain('No pricing yet');
     expect(rows[0]).toContain('Not priced');
@@ -159,7 +159,7 @@ describe('Pricing editor (§7.4, §8.5)', () => {
     const { el, settle, button } = await editor({ flow: 'payin', methodCode: 'fpx', editOf: null });
     expect(el.querySelector('.scope-strip')?.textContent).toContain('Corridor: 🇲🇾 Malaysia | Currency: MYR');
     const scope = [...el.querySelectorAll('.scope-dl dd')].map((d) => d.textContent?.trim());
-    expect(scope).toEqual(['Kedai Ujian Sdn Bhd', 'Master Merchant', 'FPX · PayIn']);
+    expect(scope).toEqual(['Kedai Ujian Sdn Bhd', 'Master Merchant', 'FPX · Pay-in']);
     button('Next')!.click();
     await settle();
     expect([...el.querySelectorAll('.t-card strong')].map((x) => x.textContent)).toEqual(['Percentage', 'Fixed Fee', 'Percentage + Fixed Fee', 'Higher of Percentage or Fixed Fee', 'Volume-Based (Waterfall)', 'Historical Volume']);

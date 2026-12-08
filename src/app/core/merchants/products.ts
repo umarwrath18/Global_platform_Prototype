@@ -5,8 +5,8 @@ import { CountryOnboardingConfig } from './onboarding-config';
 // one country application (the MID it becomes). Shared by the portal and the simulated backend, so
 // the screens and the server apply the same rules. The server always re-checks everything.
 //
-// - Products come from the country's catalog (§3.3), PayIn and PayOut.
-// - Settlement is a PayIn product setting; saving it never creates a pricing version.
+// - Products come from the country's catalog (§3.3), Pay-in and Payout.
+// - Settlement is a Pay-in product setting; saving it never creates a pricing version.
 // - Pricing is versioned per scope (MID + flow + payment method, + VA banks for Indonesia VA), with
 //   one of six primary methods (or subscription only), optional secondary charges, and effective
 //   periods with overlap and supersession rules (§4.2).
@@ -17,8 +17,8 @@ export const SETTLEMENT_CYCLES = ['T+0', 'T+1', 'T+2', 'T+3', 'T+4', 'T+5'] as c
 export type SettlementCycle = (typeof SETTLEMENT_CYCLES)[number];
 
 export type ProductFlow = 'payin' | 'payout';
-export const FLOW_LABEL: Record<ProductFlow, string> = { payin: 'PayIn', payout: 'PayOut' };
-export const FLOW_ROW_LABEL: Record<ProductFlow, string> = { payin: 'PayIn – Collections', payout: 'PayOut – Disbursements' };
+export const FLOW_LABEL: Record<ProductFlow, string> = { payin: 'Pay-in', payout: 'Payout' };
+export const FLOW_ROW_LABEL: Record<ProductFlow, string> = { payin: 'Pay-in – Collections', payout: 'Payout – Disbursements' };
 
 export interface ProductMethod {
   code: string;
@@ -732,7 +732,7 @@ export interface ProductSetting {
 export interface ProductConfig {
   applicationId: string;
   products: ProductSetting[];
-  /** Settlement cycle per PayIn product. */
+  /** Settlement cycle per Pay-in product. */
   settlement: Record<string, SettlementCycle>;
   /** Increases on every save; saves must quote the revision they were based on. */
   revision: number;
@@ -825,11 +825,11 @@ export function productGaps(config: ProductConfig, versions: PricingVersion[], m
   const noCycle = enabled.filter((p) => p.flow === 'payin' && !config.settlement[p.methodCode]).map((p) => p.methodCode);
   const gaps: ProductGap[] = [];
   if (unpriced.length) gaps.push({ issue: 'pricing', methodCodes: unpriced, message: `Set pricing for every product before confirming: ${unpriced.map(name).join(', ')}.` });
-  if (noCycle.length) gaps.push({ issue: 'settlement', methodCodes: noCycle, message: `Set a settlement cycle for every PayIn product before confirming: ${noCycle.map(name).join(', ')}.` });
+  if (noCycle.length) gaps.push({ issue: 'settlement', methodCodes: noCycle, message: `Set a settlement cycle for every Pay-in product before confirming: ${noCycle.map(name).join(', ')}.` });
   return gaps;
 }
 
-/** Stage 4 badge: products not priced + PayIn products without a cycle, or 1 if no products are on. */
+/** Stage 4 badge: products not priced + Pay-in products without a cycle, or 1 if no products are on. */
 export const gapCount = (gaps: ProductGap[]) => gaps.reduce((n, g) => n + (g.issue === 'no_products' ? 1 : g.methodCodes.length), 0);
 
 // ------------------------------------------------------------------ API shapes

@@ -81,7 +81,7 @@ describe('Payment-method deactivation and re-authentication', () => {
       expect(config('APP-2026-0001').settlement['cards']).toBeUndefined();
       const note = db().notifications[0];
       expect(note).toMatchObject({ event: 'payment_method_deactivated', audience: ['finops'], title: 'Cards deactivated: Tanjung Global Trading Sdn Bhd', email: { to: ['finops@mobi.xyz'], status: 'simulated' } });
-      expect(db().applications.find((a) => a.id === 'APP-2026-0001')!.history.at(-1)).toMatchObject({ action: 'Deactivated Cards (PayIn) for the Master Merchant and all sub-merchants immediately', comment: 'Provider contract ended' });
+      expect(db().applications.find((a) => a.id === 'APP-2026-0001')!.history.at(-1)).toMatchObject({ action: 'Deactivated Cards (Pay-in) for the Master Merchant and all sub-merchants immediately', comment: 'Provider contract ended' });
       // Pricing for it can't be set again until the product is switched back on.
       expect((await call<any>('POST', '/api/applications/APP-2026-0001/pricing', { draft: percentageDraft('cards', 2, addDays(today(), 1)) })).status).toBe(422);
     });

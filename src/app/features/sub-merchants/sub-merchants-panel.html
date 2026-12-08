@@ -13,7 +13,7 @@
     @let f = form();
     <form class="sm-form" (submit)="$event.preventDefault(); create(true)" novalidate aria-label="New sub-merchant">
       <div class="f-grid">
-        <div class="f-field"><label for="sm-name">Business Name <span class="req">*</span></label><input id="sm-name" class="f-input" autocomplete="organization" [class.invalid]="issue('displayName')" [value]="f.displayName" (input)="set('displayName', $any($event.target).value)" />@if (issue('displayName'); as m) {<p class="f-error">{{ m }}</p>}</div>
+        <div class="f-field"><label for="sm-name">Business name <span class="req">*</span></label><input id="sm-name" class="f-input" autocomplete="organization" [class.invalid]="issue('displayName')" [value]="f.displayName" (input)="set('displayName', $any($event.target).value)" />@if (issue('displayName'); as m) {<p class="f-error">{{ m }}</p>}</div>
         <div class="f-field"><label for="sm-email">Email <span class="req">*</span></label><input id="sm-email" type="email" class="f-input" autocomplete="email" [class.invalid]="issue('email')" [value]="f.email" (input)="set('email', $any($event.target).value)" />@if (issue('email'); as m) {<p class="f-error">{{ m }}</p>}</div>
         <div class="f-field"><label for="sm-website">Website <span class="req">*</span></label><input id="sm-website" type="url" class="f-input" placeholder="https://" [class.invalid]="issue('website')" [value]="f.website" (input)="set('website', $any($event.target).value)" />@if (issue('website'); as m) {<p class="f-error">{{ m }}</p>}</div>
         <div class="f-field"><label for="sm-country">Country of Jurisdiction <span class="req">*</span></label>

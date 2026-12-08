@@ -37,9 +37,8 @@ const NAV: NavItem[] = [
   { label: 'Routing', icon: 'swap', link: '/routing' },
 ];
 
-/** What Tech Ops sees: Partners and Routing (it manages both) and the Dashboard; no merchant permissions. */
+/** What Tech Ops sees: Partners and Routing (it manages both); no merchant or transaction permissions, so no Dashboard. */
 const TECHOPS_NAV: NavItem[] = [
-  { label: 'Dashboard', icon: 'grid', link: '/dashboard' },
   { label: 'Partners', icon: 'route', link: '/partners' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
 ];
@@ -53,9 +52,8 @@ const SUPPORT_NAV: NavItem[] = [
   { label: 'Routing', icon: 'swap', link: '/routing' },
 ];
 
-/** What Security Admin sees: no merchant or transaction permissions. */
+/** What Security Admin sees: no merchant or transaction permissions, so no Dashboard. */
 const SECURITY_NAV: NavItem[] = [
-  { label: 'Dashboard', icon: 'grid', link: '/dashboard' },
   { label: 'User security', icon: 'shield', link: '/security/users' },
   { label: 'Partners', icon: 'route', link: '/partners' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
