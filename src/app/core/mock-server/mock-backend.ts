@@ -2,6 +2,7 @@ import { HostServer } from './host-server';
 import type { ApprovalItem } from '../merchants/change-requests';
 import { countryName } from '../merchants/onboarding-config';
 import { RoutingServer } from './routing-server';
+import { ErrorServer } from './error-server';
 import { HttpErrorResponse, HttpInterceptorFn, HttpResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { from, mergeMap, Observable, timer } from 'rxjs';
@@ -51,7 +52,9 @@ export class MockBackend {
   readonly hosts = new HostServer({ storage: localStorage, auth: this.server });
   /** Routing (5B + 5C): reads hosts from Host Management and live merchants from the merchant service. */
   readonly routing = new RoutingServer({ storage: localStorage, auth: this.server, hosts: () => this.hosts.snapshot(), merchants: () => this.merchants.transactionSources() });
-  readonly transactions = new TransactionServer({ storage: localStorage, auth: this.server, sources: () => this.merchants.transactionSources() });
+  readonly transactions: TransactionServer = new TransactionServer({ storage: localStorage, auth: this.server, sources: () => this.merchants.transactionSources(), hosts: () => this.hosts.snapshot(), errors: { resolveTransaction: (t) => this.errors.resolveTransaction(t) } });
+  /** Error taxonomy: Mobi Error Master, host error mappings and the unmapped register (fed by failed transactions). */
+  readonly errors: ErrorServer = new ErrorServer({ storage: localStorage, auth: this.server, hosts: () => this.hosts.snapshot(), failures: () => this.transactions.failures() });
 
   /** Merchant-facing portal (Dashboard, My Transactions; see merchant-portal-server.ts). */
   readonly merchantPortal = new MerchantPortalServer({ storage: localStorage, auth: this.server, profile: (id) => this.merchants.portalProfile(id), transactions: this.transactions });
@@ -84,6 +87,7 @@ export class MockBackend {
         this.transactions.resetAll();
         this.hosts.resetAll();
         this.routing.resetAll();
+        this.errors.resetAll();
       },
       // Transactions: the audit log (views, exports, notes, flags), newest first.
       transactionAudit: () => console.table(this.transactions.auditLog().map((e) => ({ ...e, at: new Date(e.at).toISOString() }))),
@@ -113,7 +117,9 @@ export const mockBackendInterceptor: HttpInterceptorFn = (req, next) => {
       return;
     }
     const token = req.headers.get('Authorization')?.replace(/^Bearer /, '') ?? null;
-    const handle = RoutingServer.handles(req.url)
+    const handle = ErrorServer.handles(req.url)
+      ? () => backend.errors.handle(req.method, req.urlWithParams, req.body, token, req.headers.get('X-Demo-Role'))
+      : RoutingServer.handles(req.url)
       ? () => backend.routing.handle(req.method, req.urlWithParams, req.body, token, req.headers.get('X-Demo-Role'))
       : HostServer.handles(req.url)
       ? () => backend.hosts.handle(req.method, req.urlWithParams, req.body, token, req.headers.get('X-Demo-Role'))

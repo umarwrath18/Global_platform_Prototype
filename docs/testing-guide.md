@@ -29,7 +29,7 @@ same way real staff will. To see another team's view, sign in with that team's l
 | `TANJUNG-ADMIN`  | FinOps                     | Approve or reject pricing changes in **Approvals**                        |
 | `MOBI-SUPPORT`   | Mobi Support               | **User security**: open MFA reset requests for users who lost their device |
 | `MOBI-SECURITY`  | Security Admin (Tech)      | **User security**: verify and reset MFA, waive blocks, see Tech alerts  |
-| `MOBI-TECHOPS`   | Tech Ops                   | **Partners** and **Routing**: add and set up partners, set credentials and cost pricing (FinOps approves), switch partners and methods on / off, set routes and overrides |
+| `MOBI-TECHOPS`   | Tech Ops                   | **Partners** and **Routing**: add and set up partners, set credentials and cost pricing (FinOps approves), switch partners and methods on / off, set routes and overrides; **Error codes**: Mobi errors, host mappings, import, map unmapped errors |
 | `MOBI-ADMIN`     | Prototype admin            | Switch teams with **View as** to review any screen                      |
 | `TANJUNG-VIEWER` | Viewer (Customer Support)  | Check read-only access                                                 |
 
@@ -218,6 +218,14 @@ pre-fill from a document*, choose **Download a filled sample**, then **Upload Mo
 file. Review the values, choose **Fill N fields**, and check the *From document* tags. Edit one value
 to see *Changed after pre-fill*, then open **Preview** to see what Risk will see. In Malaysia,
 **Upload SSM profile** shows the (simulated) SSM reading.
+
+## Error codes (error taxonomy)
+- Sign in as `MOBI-TECHOPS` → **Error codes**. Open a Mobi error, **Edit** (a reason is required), and see the change in **Activity log**.
+- **Host mappings → Import**: **Use the sample rows** → **Check rows** → add a reason → **Import**.
+- **Unmapped**: open an entry for a host set up in Partners → **Map now** → choose a Mobi error → **Add mapping**. Its status becomes Mapped.
+- Sign in as `MOBI-CS` or `MOBI-SUPPORT` → **Error codes → Unmapped** → open one → **Request mapping** with a note (status Under review).
+- **Transactions** → filter Failed → open one: the **Error** section shows the host code and message, the Mobi error, classification, retriable and outcome certainty, or Unclassified with a link to the register.
+- `MOBI-SECURITY` has no access.
 
 ## What isn't real
 

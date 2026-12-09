@@ -39,6 +39,9 @@ import {
   TYPE_COLUMNS,
 } from '../transactions/transactions';
 import type { TxnSource } from './merchant-server';
+import type { ErrorHostSnapshot, ErrorTxn } from './error-server';
+import { hostForMethod } from './error-server';
+import type { TxnErrorView } from '../errors/error-taxonomy';
 import { generateTables, hash, statusAt, TxnDetailRecord, TxnRecord, TxnTables, updatedAt } from './transaction-data';
 
 // Simulated Transaction Management API, phase 1 (docs/transaction-management-phase-1.md):
@@ -78,6 +81,10 @@ export interface TransactionServerOptions {
   auth: { authenticate(token: string | null, portal?: 'internal' | 'merchant'): Promise<{ ok: true; caller: TxnCaller } | { ok: false; response: Reply }> };
   /** Live MIDs (merchant data). */
   sources: () => TxnSource[];
+  /** Partners (hosts): each transaction's provider is attributed to the host registered for its method. */
+  hosts?: () => ErrorHostSnapshot;
+  /** Error taxonomy: what a failed transaction's host error maps to (stored on first resolution). */
+  errors?: { resolveTransaction(t: ErrorTxn): TxnErrorView };
   /** When true, a login works only as its own team (only `admin` may switch). Default true. */
   fixedTeams?: boolean;
   now?: () => number;
@@ -187,6 +194,14 @@ export class TransactionServer {
     this.cache = null;
   }
 
+  /** Failed and expired transactions with a final outcome now (the error taxonomy's unmapped register). */
+  failures(): ErrorTxn[] {
+    const now = this.now();
+    const out: ErrorTxn[] = [];
+    for (const flow of TXN_FLOWS) for (const t of this.rows(flow)) if (t.outcome !== 'successful' && t.finalAt <= now) out.push(errorTxn(t));
+    return out;
+  }
+
   /** Prototype/QA: the transaction audit log, newest first. */
   auditLog(): TxnAuditEntry[] {
     return [...this.ops().audit].reverse();
@@ -209,8 +224,13 @@ export class TransactionServer {
   private tables(): TxnTables {
     const sources = this.opts.sources();
     const day = new Date(this.now());
-    const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}|${hash(JSON.stringify(sources))}`;
-    if (this.cache?.key !== key) this.cache = { key, tables: generateTables(sources, this.now()) };
+    const hosts = this.opts.hosts?.() ?? null;
+    const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}|${hash(JSON.stringify(sources))}|${hosts ? hash(JSON.stringify(hosts)) : ''}`;
+    if (this.cache?.key !== key) {
+      const tables = generateTables(sources, this.now());
+      if (hosts) attributeHosts(tables, hosts);
+      this.cache = { key, tables };
+    }
     return this.cache.tables;
   }
 
@@ -692,6 +712,7 @@ export class TransactionServer {
       customerName: flow === 'payin' ? (t.customer.name ?? null) : null,
       beneficiary: flow === 'payout' ? beneficiaryOf(d) : null,
       document: status === 'successful' && DOCUMENT_TEAMS.includes(who.team) ? (flow === 'payin' ? 'sales_slip' : 'payment_advice') : null,
+      error: final && status !== 'successful' && this.opts.errors ? this.opts.errors.resolveTransaction(errorTxn(t)) : null,
       sampleData: true,
     };
   }
@@ -1381,3 +1402,36 @@ function slug(name: string) {
   );
 }
 
+
+/** Replaces the generated provider with the Partners host registered for the payment method, where one exists. */
+function attributeHosts(tables: TxnTables, hosts: ErrorHostSnapshot) {
+  const memo = new Map<string, { id: string; name: string } | null>();
+  for (const flow of TXN_FLOWS) {
+    for (const t of tables[flow]) {
+      const k = `${t.country}|${t.methodCode}`;
+      if (!memo.has(k)) memo.set(k, hostForMethod(hosts, t.country, t.methodCode));
+      const h = memo.get(k);
+      t.hostId = h?.id ?? null;
+      if (h) {
+        t.providerId = h.id;
+        t.providerName = h.name;
+      }
+    }
+  }
+}
+
+/** A failed transaction as the error taxonomy sees it. Expired and Mobi-stopped ones are raised by Mobi. */
+function errorTxn(t: TxnRecord): ErrorTxn {
+  return {
+    id: t.id,
+    flow: t.flow,
+    createdAt: t.createdAt,
+    country: t.country,
+    methodCode: t.methodCode,
+    hostId: t.hostId ?? null,
+    providerName: t.providerName,
+    raisedByMobi: t.outcome === 'expired' || t.failStage === 'mobi',
+    code: t.reasonCode,
+    message: t.reasonText,
+  };
+}
