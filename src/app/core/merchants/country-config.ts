@@ -132,7 +132,7 @@ export function readCountryConfigInput(current: CountryOnboardingConfig, raw: an
 
   const d = raw?.directors ?? {};
   const minCount = typeof d.minCount === 'number' && Number.isInteger(d.minCount) ? d.minCount : NaN;
-  const directors = { required: d.required === true, minCount, note: str(d.note, 300), idLabel: str(d.idLabel, 60) || current.directors.idLabel, ...(current.directors.nationalId ? { nationalId: current.directors.nationalId } : {}) };
+  const directors = { required: d.required === true, minCount, note: str(d.note, 300), idLabel: str(d.idLabel, 60) || current.directors.idLabel };
   if (!(minCount >= 0 && minCount <= 20)) errors.push({ section: 'directors', field: 'directors.minCount', message: 'Enter a whole number from 0 to 20.' });
   else if (directors.required && minCount < 1) errors.push({ section: 'directors', field: 'directors.minCount', message: 'When directors are required, at least 1 must be listed.' });
 

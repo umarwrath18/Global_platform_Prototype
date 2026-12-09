@@ -214,7 +214,6 @@ describe('MerchantServer', () => {
     for (const key of ['docs_shared', 'sandbox_tests', 'webhook_verified']) await call('POST', `/api/applications/${id}/readiness`, { action: 'set_item', stage: 'integration', key, done: true }, 'cs');
     await call('POST', `/api/applications/${id}/readiness`, { action: 'request_go_live' }, 'cs');
     for (const key of ['live_transaction', 'settlement_test', 'merchant_signoff']) await call('POST', `/api/applications/${id}/readiness`, { action: 'set_item', stage: 'go_live', key, done: true }, 'cs');
-    await call('POST', `/api/applications/${id}/readiness`, { action: 'test_callback' }, 'cs');
     const live = (await call<CountryApplication>('POST', `/api/applications/${id}/readiness`, { action: 'confirm_go_live' }, 'cs')).body;
     expect(live.status).toBe('operational');
 
@@ -249,7 +248,6 @@ describe('MerchantServer', () => {
     expect(set.data.transaction.ipnCallbackUrl).toBe('https://lumihome.example/ipn');
     expect(set.history.map((h) => h.action)).toContain('IPN callback URL set');
 
-    await call('POST', `/api/applications/${id}/readiness`, { action: 'test_callback' }, 'cs');
     await call('POST', `/api/applications/${id}/readiness`, { action: 'confirm_go_live' }, 'cs');
     expect(countries()).toContain('MY:active');
     // Other countries are untouched.
@@ -269,7 +267,6 @@ describe('MerchantServer', () => {
     await call('POST', `/api/applications/${id}/readiness`, { action: 'request_go_live' }, 'cs');
     for (const key of ['live_transaction', 'settlement_test', 'merchant_signoff']) await call('POST', `/api/applications/${id}/readiness`, { action: 'set_item', stage: 'go_live', key, done: true }, 'cs');
     await call('POST', `/api/applications/${id}/readiness`, { action: 'set_ipn', url: 'https://lumihome.example/ipn' }, 'cs');
-    await call('POST', `/api/applications/${id}/readiness`, { action: 'test_callback' }, 'cs');
     // Sarah Lim (login 123) submitted it.
     const db = JSON.parse(storage.getItem('mobi.gp.merchantdb')!);
     db.applications.find((a: any) => a.id === id).preparedBy = { userId: 'U-1', name: 'Sarah Lim' };
@@ -411,7 +408,6 @@ describe('MerchantServer', () => {
       expect(held.history.some((h) => /activated on Global Account/.test(h.action))).toBe(false);
 
       await lifecycle('GM-109001', 'reactivate', 'risk', 'Reviewed and cleared');
-      await ready({ action: 'test_callback' });
       expect((await ready({ action: 'confirm_go_live' })).body.status).toBe('operational');
       expect((await call<MerchantDetail>('GET', '/api/merchants/GM-109001')).body.merchant.lifecycleStatus).toBe('active');
     });

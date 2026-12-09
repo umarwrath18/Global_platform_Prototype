@@ -39,8 +39,6 @@ export interface DirectorRules {
   note: string;
   /** Label of the ID / passport field, e.g. "NRIC / Passport No.". */
   idLabel: string;
-    /** The national ID's name and format (e.g. NRIC: 12 digits, YYMMDD-PB-####). Each director gives this or a passport, not both. */
-    nationalId?: { name: string; pattern: string; example: string };
 }
 
 export interface CountryOnboardingConfig {
@@ -99,7 +97,7 @@ export const ONBOARDING_COUNTRIES: Record<string, CountryOnboardingConfig> = {
       { key: 'accountNumber', label: 'Bank account number', required: true, pattern: '^\\d{10,16}$', hint: '10–16 digits' },
       { key: 'swiftCode', label: 'SWIFT / BIC', required: false, pattern: '^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$', hint: '8 or 11 characters' },
     ],
-    directors: { required: true, minCount: 1, note: 'Add every director of the company.', idLabel: 'NRIC / Passport No.', nationalId: { name: 'NRIC', pattern: '^\\d{6}-?\\d{2}-?\\d{4}$', example: '850101-14-5678' } },
+    directors: { required: true, minCount: 1, note: 'Add every director of the company.', idLabel: 'NRIC / Passport No.' },
     documents: [
       { type: 'ssm_profile', label: 'SSM company profile (Section 14 / e-Info)', required: true },
       { type: 'director_id', label: 'Director NRIC / passport copies', required: true },
@@ -242,20 +240,16 @@ export const INDUSTRIES = [
   'Other',
 ];
 
-/**
- * CS readiness checklists for Malaysia Phase 1 (RD-01..RD-12). `naAllowed` marks the only items
- * where "Not applicable" may be chosen (with a reason). Every business starts its own checklist:
- * nothing is inherited from another business of the same merchant.
- */
-export const READINESS_CHECKLISTS: Record<ReadinessStage, { key: string; label: string; naAllowed?: boolean }[]> = {
+/** Sample CS readiness checklists (same in every country for this demo). */
+export const READINESS_CHECKLISTS: Record<ReadinessStage, { key: string; label: string }[]> = {
   configuration: [
     { key: 'settlement_account', label: 'Settlement bank account confirmed' },
     { key: 'payment_methods', label: 'Approved payment methods enabled for the country' },
     { key: 'pricing_loaded', label: 'Approved MDR pricing loaded' },
-    { key: 'merchant_portal', label: 'Merchant portal access prepared', naAllowed: true },
+    { key: 'merchant_portal', label: 'Merchant portal access prepared' },
   ],
   integration: [
-    { key: 'docs_shared', label: 'Integration guide shared with the merchant', naAllowed: true },
+    { key: 'docs_shared', label: 'Integration guide shared with the merchant' },
     { key: 'sandbox_tests', label: 'Sandbox test transactions passed' },
     { key: 'webhook_verified', label: 'Webhook / callback endpoint verified' },
   ],

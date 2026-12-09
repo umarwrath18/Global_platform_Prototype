@@ -20,11 +20,6 @@
       </div>
     }
 
-    @if (a.submissions?.length) {
-      @let snap = a.submissions![a.submissions!.length - 1];
-      <p class="hint-line"><app-icon name="lock" [size]="14" />You're reviewing submission {{ snap.number }}, frozen on {{ dateTime(snap.at) }} by {{ snap.by }} (fingerprint {{ snap.fingerprint }}). It can't be edited while it's with Risk.</p>
-    }
-
     <dl class="kv review-mcc">
       <div><dt>Approval priority</dt><dd>{{ priorityLabel[application().data.business.approvalPriority] }}</dd></div>
       <div><dt>Merchant category</dt><dd>{{ categoryLabel(application().data.transaction.merchantCategory) ?? 'Not captured' }}</dd></div>

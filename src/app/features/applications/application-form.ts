@@ -284,7 +284,7 @@ export class ApplicationForm implements OnInit {
   }
 
   protected setPerson(id: string, key: Exclude<keyof Director, 'id'>, value: string) {
-    this.edit((d) => ((d.directors.find((x) => x.id === id) as unknown as Record<string, string>)[key] = value));
+    this.edit((d) => (d.directors.find((x) => x.id === id)![key] = value));
   }
 
   protected filesFor(type: string) {

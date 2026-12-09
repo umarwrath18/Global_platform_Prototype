@@ -1,8 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { AuthService } from '../../core/auth/auth.service';
 import { MerchantApi, toMerchantError } from '../../core/merchants/merchant-api.service';
-import { ApplicationStatus, BLOCKER_OWNERS, ChecklistItem, CountryApplication, itemState, ReadinessAction, READINESS_ITEM_STATE_LABEL, ReadinessItemState, readinessSummary, ReadinessStage } from '../../core/merchants/merchant-models';
-import { READINESS_CHECKLISTS } from '../../core/merchants/onboarding-config';
+import { ApplicationStatus, ChecklistItem, CountryApplication, ReadinessAction, ReadinessStage } from '../../core/merchants/merchant-models';
 import { rulesFor } from '../../core/merchants/onboarding-config';
 import { gapCount, ProductGap } from '../../core/merchants/products';
 
@@ -57,8 +56,6 @@ export class ReadinessPanel {
   protected readonly dateTime = fmtDateTime;
 
   protected readonly cfg = computed(() => rulesFor(this.application()));
-  /** Go-live gate: a successful test notification to the callback URL as it is now. */
-  protected readonly callbackTested = computed(() => { const a = this.application(); return !!a.webhookTest?.ok && a.webhookTest.url === a.data.transaction.ipnCallbackUrl; });
   /** Unsaved IPN callback URL; null while unchanged. */
   protected readonly ipnDraft = signal<string | null>(null);
   protected readonly ipnEditable = computed(() => ['cs_configuration', 'keys_generated', 'integration', 'go_live_verification', 'operational'].includes(this.application().status));
@@ -114,64 +111,8 @@ export class ReadinessPanel {
     return this.canAct() && ((stage === 'configuration' && s === 'cs_configuration') || (stage === 'integration' && s === 'integration') || (stage === 'go_live' && s === 'go_live_verification'));
   }
 
-  protected readonly stateLabel = READINESS_ITEM_STATE_LABEL;
-  protected readonly stateKeys = Object.keys(READINESS_ITEM_STATE_LABEL) as ReadinessItemState[];
-  protected readonly stateTone: Record<ReadinessItemState, string> = { not_started: '', in_progress: 'progress', blocked: 'danger', complete: 'success', not_applicable: 'info' };
-  protected readonly owners = BLOCKER_OWNERS;
-  protected readonly state = itemState;
-  protected summary(stage: ReadinessStage) {
-    return readinessSummary(this.items(stage));
-  }
-  protected naAllowed(stage: ReadinessStage, item: ChecklistItem) {
-    return READINESS_CHECKLISTS[stage].find((c) => c.key === item.key)?.naAllowed === true;
-  }
-
-  /** The item being updated, with the draft values of its editor. */
-  protected readonly editing = signal<{ stage: ReadinessStage; key: string; state: ReadinessItemState; evidence: string; description: string; owner: string; nextAction: string; naReason: string } | null>(null);
-  protected readonly itemError = signal<string | null>(null);
-
-  protected openEditor(stage: ReadinessStage, item: ChecklistItem) {
-    this.itemError.set(null);
-    if (this.editing()?.key === item.key) return this.editing.set(null);
-    this.editing.set({
-      stage,
-      key: item.key,
-      state: itemState(item),
-      evidence: item.autoCompleted ? '' : (item.evidence ?? ''),
-      description: item.blocker?.description ?? '',
-      owner: item.blocker?.owner ?? '',
-      nextAction: item.blocker?.nextAction ?? '',
-      naReason: item.naReason ?? '',
-    });
-  }
-
-  protected patch(p: Partial<NonNullable<ReturnType<typeof this.editing>>>) {
-    const e = this.editing();
-    if (e) this.editing.set({ ...e, ...p });
-  }
-
-  protected async saveItem(item: ChecklistItem) {
-    const e = this.editing();
-    if (!e) return;
-    this.busy.set(`${e.stage}:${item.key}`);
-    this.itemError.set(null);
-    try {
-      const app = await this.api.readiness(this.application().id, {
-        action: 'update_item',
-        stage: e.stage,
-        key: item.key,
-        state: e.state,
-        evidence: e.evidence,
-        blocker: { description: e.description, owner: e.owner, nextAction: e.nextAction },
-        naReason: e.naReason,
-      });
-      this.editing.set(null);
-      this.changed.emit({ application: app, message: `${item.label}: ${READINESS_ITEM_STATE_LABEL[e.state]}` });
-    } catch (err) {
-      this.itemError.set(toMerchantError(err).message ?? "We couldn't save that item. Please try again.");
-    } finally {
-      this.busy.set(null);
-    }
+  protected toggle(stage: ReadinessStage, item: ChecklistItem, done: boolean) {
+    void this.run({ action: 'set_item', stage, key: item.key, done }, `${stage}:${item.key}`);
   }
 
   /** The stage action whose error shows next to its button. */

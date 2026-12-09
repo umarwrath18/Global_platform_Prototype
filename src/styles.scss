@@ -1185,32 +1185,3 @@ textarea.f-input {
   color: var(--text-muted);
   vertical-align: middle;
 }
-
-/* Explicit choice (no default): a row of radio buttons with a legend. */
-.f-radios {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  align-items: center;
-  margin: 0 0 6px;
-  padding: 0;
-  border: 0;
-  font-size: 13px;
-
-  legend {
-    width: 100%;
-    margin-bottom: 4px;
-    padding: 0;
-    font-weight: 600;
-  }
-
-  label {
-    display: inline-flex;
-    gap: 6px;
-    align-items: center;
-  }
-
-  &.invalid legend {
-    color: var(--danger);
-  }
-}

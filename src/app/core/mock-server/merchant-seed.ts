@@ -77,7 +77,7 @@ export function buildMerchantSeed(now: number, version: number): MerchantDb {
     demo: true,
   });
 
-  const person = (name: string, nationality: string, idNumber: string, contactNumber: string, i: number, profileUrl = ''): Director => ({ id: `seed${i}`, name, contactNumber, nationality, profileUrl, idType: /^[A-Z]/i.test(idNumber) ? 'passport' : 'national', idNumber });
+  const person = (name: string, nationality: string, idNumber: string, contactNumber: string, i: number, profileUrl = ''): Director => ({ id: `seed${i}`, name, contactNumber, nationality, profileUrl, idNumber });
 
   const trading = merchant(100101, 'Tanjung Global Trading Sdn Bhd', 'MY', '201901012345', ['Farah Ismail', 'farah.ismail@tanjungtrading.example', '+60 12 345 6789'], 230, 'GA-1001');
   const lumi = merchant(100102, 'Lumi Home Living Sdn Bhd', 'MY', '202301045678', ['Nguyen Lan', 'lan@lumihome.example', '+60 13 222 3344'], 95, 'GA-4004');
@@ -364,7 +364,7 @@ function buildApplication(s: AppSeed, ago: (d: number) => number): CountryApplic
   }
   if (!s.incomplete?.includes('transaction')) {
     const integrating = s.steps.some((x) => x[2] === 'integration');
-    data.transaction = { dailyLimit: sample.dailyLimit, minTransactionValue: sample.minValue, merchantCategory: s.category ?? 'sme', connectionType: ['GM-100101', 'GM-100106', 'GM-109001'].includes(m.id) ? 'payfac' : 'direct', ipnCallbackUrl: integrating ? `https://${domain}/payments/ipn` : '', sendReceipts: false };
+    data.transaction = { dailyLimit: sample.dailyLimit, minTransactionValue: sample.minValue, merchantCategory: s.category ?? 'sme', connectionType: 'direct', ipnCallbackUrl: integrating ? `https://${domain}/payments/ipn` : '', sendReceipts: false };
   }
   if (!s.incomplete?.includes('documents')) {
     data.documents = cfg.documents
@@ -412,10 +412,6 @@ function buildApplication(s: AppSeed, ago: (d: number) => number): CountryApplic
     corrections,
     verification,
     readiness,
-    // Demo data: a simulated successful test to the seeded callback URL once integration is done.
-    ...(['go_live_verification', 'operational'].includes(status) && data.transaction.ipnCallbackUrl
-      ? { webhookTest: { at: history[history.length - 1].at, by: m.primaryContact.name, url: data.transaction.ipnCallbackUrl, ok: true, detail: 'Delivered test event EVT-TEST-SEED: HTTP 200 (simulated)' } }
-      : {}),
     previousApplicationId: s.previousApplicationId ?? null,
     ...(s.account ? { account: s.account } : {}),
     submissionCount,
@@ -475,8 +471,8 @@ export function buildSeedAdditions(now: number): { merchants: MerchantRecord[]; 
     demo: true,
   };
   const directors: Director[] = [
-    { id: 'seed90', name: 'Siti Aminah', contactNumber: '+60 12 888 4321', nationality: 'Malaysian', profileUrl: '', idType: 'national', idNumber: '880404-14-2468' },
-    { id: 'seed91', name: 'Hendra Gunawan', contactNumber: '+62 811 2345 6789', nationality: 'Indonesian', profileUrl: '', idType: 'national', idNumber: '3171234567890090' },
+    { id: 'seed90', name: 'Siti Aminah', contactNumber: '+60 12 888 4321', nationality: 'Malaysian', profileUrl: '', idNumber: '880404-14-2468' },
+    { id: 'seed91', name: 'Hendra Gunawan', contactNumber: '+62 811 2345 6789', nationality: 'Indonesian', profileUrl: '', idNumber: '3171234567890090' },
   ];
   const live = (start: number): Step[] => [
     [start, 'Application created', 'draft', 'sales'],

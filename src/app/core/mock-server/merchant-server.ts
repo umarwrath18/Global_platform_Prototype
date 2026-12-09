@@ -28,11 +28,6 @@ import {
   Readiness,
   ReadinessAction,
   ReadinessStage,
-  ChecklistItem,
-  ReadinessItemState,
-  READINESS_ITEM_STATE_LABEL,
-  itemState,
-  BLOCKER_OWNERS,
   ReviewRequest,
   SectionKey,
   StaffRole,
@@ -40,7 +35,7 @@ import {
 import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } from '../merchants/onboarding-config';
 import { fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, secondarySummary, todayIso } from '../merchants/products';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
-import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, regionalId, seesNotification } from '../merchants/merchant-models';
+import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, seesNotification } from '../merchants/merchant-models';
 import type { DemoEmail, MerchantAccess } from './auth-server';
 import { ApprovalItem, ChangeRequest, ChangeRequestRecord, describeChange, FieldChange, ProfileEvent } from '../merchants/change-requests';
 import { EMPTY_MCC_CATALOGUE, MccAuditEvent, MccCatalogue, MccCatalogueEntry, MccChangeRequest, mccCountryCheck, mccIssue, mccLabel, MccRef } from '../merchants/mcc';
@@ -245,71 +240,9 @@ export function deriveGlobalStatus(apps: Pick<CountryApplication, 'status'>[]): 
   return 'onboarding';
 }
 
-/** Short, stable fingerprint (FNV-1a) of a submission's data. Not a security control. */
-export function fingerprint(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, '0').toUpperCase();
-}
-
 export function newReadiness(): Readiness {
-  const list = (stage: ReadinessStage): ChecklistItem[] => READINESS_CHECKLISTS[stage].map((i) => ({ ...i, done: false, doneAt: null, doneBy: null, state: 'not_started' }));
+  const list = (stage: ReadinessStage) => READINESS_CHECKLISTS[stage].map((i) => ({ ...i, done: false, doneAt: null, doneBy: null }));
   return { configuration: list('configuration'), integration: list('integration'), go_live: list('go_live'), keySet: null };
-}
-
-/**
- * One readiness item change (RD-01..RD-05). Complete needs evidence; Blocked needs a description,
- * an owner and a next action; Not applicable needs a reason and is only allowed where configured.
- * Returns the history line. Throws 422 with a field error when something is missing.
- */
-export function applyItemUpdate(
-  item: ChecklistItem,
-  stage: ReadinessStage,
-  body: { state?: unknown; evidence?: unknown; blocker?: unknown; naReason?: unknown },
-  now: number,
-  by: string,
-): string {
-  const state = body.state as ReadinessItemState;
-  if (!(state in READINESS_ITEM_STATE_LABEL)) fail(422, 'VALIDATION_FAILED', { message: 'Choose a valid status.' });
-  const field = (f: string, message: string) => fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'pricing', field: `readiness.${item.key}.${f}`, message }], message });
-  const evidence = str(body.evidence, 300).trim();
-  const naReason = str(body.naReason, 300).trim();
-  const b = (body.blocker ?? {}) as Record<string, unknown>;
-  const blocker = { description: str(b['description'], 300).trim(), owner: str(b['owner'], 60).trim(), nextAction: str(b['nextAction'], 300).trim() };
-  if (state === 'complete' && evidence.length < 3) field('evidence', 'Add the evidence for this item, e.g. a reference, ticket or test ID.');
-  if (state === 'blocked') {
-    if (blocker.description.length < 5) field('blocker.description', 'Describe what is blocking this item (at least 5 characters).');
-    if (!(BLOCKER_OWNERS as readonly string[]).includes(blocker.owner)) field('blocker.owner', 'Choose who owns the fix.');
-    if (blocker.nextAction.length < 5) field('blocker.nextAction', 'Say what happens next (at least 5 characters).');
-  }
-  if (state === 'not_applicable') {
-    const allowed = READINESS_CHECKLISTS[stage].find((c) => c.key === item.key)?.naAllowed === true;
-    if (!allowed) fail(409, 'NOT_APPLICABLE_NOT_ALLOWED', { message: `“${item.label}” must be completed; it can't be marked not applicable.` });
-    if (naReason.length < 5) field('naReason', 'Say why this item does not apply (at least 5 characters).');
-  }
-  const was = itemState(item);
-  Object.assign(item, {
-    state,
-    done: state === 'complete' || state === 'not_applicable',
-    doneAt: state === 'complete' || state === 'not_applicable' ? now : null,
-    doneBy: state === 'complete' || state === 'not_applicable' ? by : null,
-    evidence: state === 'complete' ? evidence : null,
-    blocker: state === 'blocked' ? blocker : null,
-    naReason: state === 'not_applicable' ? naReason : null,
-    autoCompleted: false,
-  });
-  const label = READINESS_ITEM_STATE_LABEL;
-  const detail = state === 'complete' ? ` · evidence: ${evidence}` : state === 'blocked' ? ` · ${blocker.description} · owner ${blocker.owner} · next: ${blocker.nextAction}` : state === 'not_applicable' ? ` · reason: ${naReason}` : '';
-  return `${item.label}: ${label[was]} → ${label[state]}${detail}`;
-}
-
-/** Guided mode only (prototype): completes an open item without a person confirming it, and says so. */
-export function autoComplete(item: ChecklistItem, now: number, by: string, record: (text: string) => void) {
-  Object.assign(item, { state: 'complete', done: true, doneAt: now, doneBy: by, evidence: 'Auto-completed in guided mode (prototype only, not evidence)', blocker: null, naReason: null, autoCompleted: true });
-  record(`Auto-completed (prototype only): ${item.label}`);
 }
 
 export class MerchantServer {
@@ -859,19 +792,7 @@ export class MerchantServer {
       app.account = { name: app.account?.name ?? '', ...app.account, legalEntity: { legalName: name, registrationNumber: reg } };
     }
     const after = app.account?.legalEntity?.legalName ?? null;
-    if (before !== after) {
-      const why = [!sameName && 'legal name differs', !sameReg && 'registration number differs'].filter(Boolean).join(' and ');
-      this.event(
-        app, caller, role,
-        after
-          ? `Different company: ${after} (full KYB)`
-          : `Company set to ${merchant.legalName} (the merchant's)`,
-        null, null,
-        after
-          ? `Reclassified ${before ? `from ${before} ` : 'from the merchant’s company '}to a different company because the ${why}. Full KYB applies; the merchant's directors and documents are not copied.`
-          : `Reclassified from ${before} back to the merchant's company: legal name and registration number match ${merchant.legalName}.`,
-      );
-    }
+    if (before !== after) this.event(app, caller, role, after ? `Different company: ${after} (full KYB)` : `Company set to ${merchant.legalName} (the merchant's)`, null, null);
   }
 
   /** A business's own MCC (draft or returned). The merchant's first business uses the merchant's MCC. */
@@ -1052,8 +973,6 @@ export class MerchantServer {
     app.submittedProfile = { legalName: company.legalName, registrationCountry: company.registrationCountry, registrationNumber: company.registrationNumber, mcc: mccNow ? { code: mccNow.code, description: mccNow.description } : null };
     app.verification = simulateVerification(company, app.data, now);
     app.rulesSnapshot = JSON.parse(JSON.stringify(ONBOARDING_COUNTRIES[app.country]));
-    const frozen = JSON.stringify(app.data);
-    app.submissions = [...(app.submissions ?? []), { number: app.submissionCount, at: now, by: caller.name, data: JSON.parse(frozen), fingerprint: fingerprint(frozen) }];
     app.corrections = null;
     app.updatedAt = now;
     const note = [str(body?.comment, 1000).trim(), errors.length ? `Submitted with ${errors.length} incomplete item${errors.length === 1 ? '' : 's'}.` : ''].filter(Boolean).join(' ') || undefined;
@@ -1350,13 +1269,6 @@ export class MerchantServer {
   private testWebhook(gmid: string, appId: string, caller: Caller): WebhookSetting {
     const db = this.load();
     const app = this.selfApplication(gmid, appId, db);
-    this.runCallbackTest(app, caller, 'merchant');
-    this.save(db);
-    return this.webhookView(app);
-  }
-
-  /** Sends the SIMULATED test notification to the application's callback URL and records the result. */
-  private runCallbackTest(app: CountryApplication, caller: Caller, role: StaffRole | 'merchant') {
     const url = app.data.transaction.ipnCallbackUrl;
     if (!url) fail(409, 'IPN_REQUIRED', { message: 'Set the callback URL first.' });
     let host = '';
@@ -1368,7 +1280,9 @@ export class MerchantServer {
     const ok = !!host && !host.endsWith('.invalid');
     const eventId = `EVT-TEST-${randomToken(3).toUpperCase()}`;
     app.webhookTest = { at: this.now(), by: caller.name, url, ok, detail: ok ? `Delivered test event ${eventId}: HTTP 200 (simulated)` : `Couldn't connect to ${host || url} (simulated)` };
-    this.event(app, caller, role, ok ? 'Test notification delivered to the callback URL' : 'Test notification to the callback URL failed', null, null, app.webhookTest.detail);
+    this.event(app, caller, 'merchant', ok ? 'Test notification delivered to the callback URL' : 'Test notification to the callback URL failed', null, null, app.webhookTest.detail);
+    this.save(db);
+    return this.webhookView(app);
   }
 
   /** Where the merchant is: sandbox until the first country goes live. */
@@ -1424,8 +1338,11 @@ export class MerchantServer {
     const requireDone = (stage: ReadinessStage) => {
       const open = r[stage].filter((i) => !i.done);
       if (open.length && this.strict) fail(409, 'CHECKLIST_INCOMPLETE', { message: `Complete: ${open.map((i) => i.label).join('; ')}.` });
-      // Guided mode (prototype only): moving on completes whatever is still open, and the history says so.
-      for (const item of open) autoComplete(item, this.now(), caller.name, (t) => this.event(app, caller, role, t, null, null));
+      // Guided mode: moving on completes whatever is still open, and the history says so.
+      for (const item of open) {
+        Object.assign(item, { done: true, doneAt: this.now(), doneBy: caller.name });
+        this.event(app, caller, role, `Completed: ${item.label}`, null, null);
+      }
     };
     const now = this.now();
 
@@ -1441,21 +1358,10 @@ export class MerchantServer {
         }
         const item = r[body.stage].find((i) => i.key === body.key);
         if (!item) fail(404, 'NOT_FOUND');
-        // Shortcut kept for older clients: "done" means Complete (with evidence), not done means Not started.
-        const evidence = str((body as { evidence?: unknown }).evidence, 300).trim() || `Confirmed by ${caller.name}`;
-        const update = body.done === true ? { state: 'complete' as const, evidence } : { state: 'not_started' as const };
-        this.event(app, caller, role, applyItemUpdate(item!, body.stage, update, now, caller.name), null, null);
-        break;
-      }
-      case 'update_item': {
-        const stageStatus: Record<ReadinessStage, ApplicationStatus> = { configuration: 'cs_configuration', integration: 'integration', go_live: 'go_live_verification' };
-        if (!(body.stage in stageStatus) || app.status !== stageStatus[body.stage]) fail(409, 'INVALID_TRANSITION', { message: 'This checklist is not open at the current stage.' });
-        if (body.stage === 'configuration' && DERIVED_CHECKLIST.includes(body.key)) {
-          fail(409, 'INVALID_TRANSITION', { message: 'This item is set automatically from Product & Payment Config.' });
-        }
-        const item = r[body.stage].find((i) => i.key === body.key);
-        if (!item) fail(404, 'NOT_FOUND');
-        this.event(app, caller, role, applyItemUpdate(item!, body.stage, body, now, caller.name), null, null);
+        item!.done = body.done === true;
+        item!.doneAt = item!.done ? now : null;
+        item!.doneBy = item!.done ? caller.name : null;
+        this.event(app, caller, role, `${item!.done ? 'Completed' : 'Reopened'}: ${item!.label}`, null, null);
         break;
       }
       case 'confirm_onboarding':
@@ -1487,10 +1393,6 @@ export class MerchantServer {
         break;
       case 'set_ipn':
         this.applyIpn(app, body.url, caller, role);
-        break;
-      case 'test_callback':
-        if (!MerchantServer.IPN_STATUSES.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'The callback can be tested once setup has started.' });
-        this.runCallbackTest(app, caller, role);
         break;
       case 'request_go_live':
         requireDone('integration');
@@ -1529,10 +1431,7 @@ export class MerchantServer {
     if (url === before) return;
     app.data.transaction.ipnCallbackUrl = url;
     app.updatedAt = this.now();
-    // A new URL needs a new test: the previous result no longer proves anything (go-live gate).
-    const hadTest = !!app.webhookTest;
-    app.webhookTest = null;
-    this.event(app, caller, role, before ? 'IPN callback URL changed' : 'IPN callback URL set', null, null, `${before ? `${before} → ` : ''}${url}${hadTest ? ' · previous test no longer counts' : ''}`);
+    this.event(app, caller, role, before ? 'IPN callback URL changed' : 'IPN callback URL set', null, null, `${before ? `${before} → ` : ''}${url}`);
   }
 
   /**
@@ -1554,17 +1453,16 @@ export class MerchantServer {
       fail(503, 'MIGRATION_PENDING', { message: 'Merchant data could not be upgraded yet, so go-live is paused. Nothing has changed; try again shortly.' });
     }
     if (!app.data.transaction?.ipnCallbackUrl) fail(409, 'IPN_REQUIRED', { message: 'Set the IPN callback URL before go-live.' });
-    const test = app.webhookTest;
-    if (this.strict && !(test?.ok && test.url === app.data.transaction.ipnCallbackUrl)) {
-      fail(409, 'CALLBACK_TEST_REQUIRED', { message: 'The merchant must send a successful test notification to the current callback URL (Merchant Portal → API keys & webhooks) before go-live.' });
-    }
     const entityId = this.goLiveChecks(db, app).entityId;
     const open = app.readiness.go_live.filter((i) => !i.done);
     if (open.length && this.strict) fail(409, 'CHECKLIST_INCOMPLETE', { message: `Complete: ${open.map((i) => i.label).join('; ')}.` });
 
     const now = this.now();
-    // Guided mode (prototype only): going live completes whatever is still open, and the history says so.
-    for (const item of open) autoComplete(item, now, caller.name, (t) => this.event(app, caller, role, t, null, null));
+    // Guided mode: going live completes whatever is still open, and the history says so.
+    for (const item of open) {
+      Object.assign(item, { done: true, doneAt: now, doneBy: caller.name });
+      this.event(app, caller, role, `Completed: ${item.label}`, null, null);
+    }
     db.goLiveIntents ??= [];
     if (!db.goLiveIntents.some((i) => i.applicationId === app.id)) db.goLiveIntents.push({ applicationId: app.id, startedAt: now, by: caller.name });
     app.updatedAt = now;
@@ -1922,7 +1820,7 @@ export class MerchantServer {
 
   private summary(db: MerchantDb, a: CountryApplication, m: MerchantRecord): ApplicationSummary {
     const mid = (db.mids ?? []).find((x) => x.applicationId === a.id);
-    return { id: a.id, merchantId: a.merchantId, merchantName: m.legalName, accountName: accountNameOf(a), legalCompany: a.account?.legalEntity?.legalName ?? m.legalName, regionalId: regionalId(a.merchantId, a.country), country: a.country, currency: a.currency, status: a.status, priority: a.data.business.approvalPriority ?? 'medium', submissionCount: a.submissionCount, createdAt: a.createdAt, updatedAt: a.updatedAt, liveMid: mid ? { mid: mid.mid, source: mid.source } : null };
+    return { id: a.id, merchantId: a.merchantId, merchantName: m.legalName, accountName: accountNameOf(a), country: a.country, currency: a.currency, status: a.status, priority: a.data.business.approvalPriority ?? 'medium', submissionCount: a.submissionCount, createdAt: a.createdAt, updatedAt: a.updatedAt, liveMid: mid ? { mid: mid.mid, source: mid.source } : null };
   }
 
   /** Who uploaded each file: kept for known files, the caller for new ones. */
@@ -1972,7 +1870,7 @@ export class MerchantServer {
       merchantCategory: merchantCategoryLabel(t.merchantCategory) ? t.merchantCategory : '',
       connectionType: connectionTypeLabel(t.connectionType) ? t.connectionType : '',
       ipnCallbackUrl: str(t.ipnCallbackUrl, 500).trim(),
-      sendReceipts: t.sendReceipts === true ? true : t.sendReceipts === false ? false : null,
+      sendReceipts: t.sendReceipts === true,
     };
     base.directors = (Array.isArray(raw?.directors) ? raw.directors : []).slice(0, 20).map(
       (d: any): Director => ({
@@ -1981,7 +1879,6 @@ export class MerchantServer {
         contactNumber: str(d?.contactNumber, 30).trim(),
         nationality: str(d?.nationality, 60),
         profileUrl: str(d?.profileUrl, 200).trim(),
-        idType: d?.idType === 'national' || d?.idType === 'passport' ? d.idType : undefined,
         idNumber: str(d?.idNumber, 40),
       }),
     );
@@ -2053,7 +1950,7 @@ export class MerchantServer {
             ipnCallbackUrl: t.ipnCallbackUrl,
             dailyLimit: t.dailyLimit,
             minTransactionValue: t.minTransactionValue,
-            sendReceipts: t.sendReceipts === true,
+            sendReceipts: t.sendReceipts,
             products: state.config.products
               .filter((p) => p.enabled)
               .map((p) => {

@@ -77,7 +77,6 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
   if (!parentApplication(ctx.db, parent, country)) fail(422, 'VALIDATION_FAILED', { message: `${merchant.legalName} has no application in ${cfg.name}, so it can't have sub-merchants there.` });
   const applicationId = str(body?.applicationId, 30) || null;
   if (applicationId && parentApplication(ctx.db, parent, country, applicationId)?.id !== applicationId) fail(422, 'VALIDATION_FAILED', { message: `Choose one of ${merchant.legalName}'s accounts in ${cfg.name}.` });
-  requireNotDirect(parentApplication(ctx.db, parent, country, applicationId));
 
   const errors: { section: 'business'; field: string; message: string }[] = [];
   const displayName = str(body?.displayName, 200).trim();
@@ -292,18 +291,11 @@ export function subMerchantsOf(db: MerchantDb, gmid: string, now: number): SubMe
 const ISO2 = /^[A-Z]{2}$/;
 
 /** Operating countries for portal registrations: where the parent is live, with its pay-in methods. */
-/** Connection type Direct means the business takes payments only for itself: no sub-merchants (BR). */
-export const isDirect = (a: CountryApplication | undefined): boolean => a?.data.transaction?.connectionType === 'direct';
-export function requireNotDirect(a: CountryApplication | undefined) {
-  if (isDirect(a)) fail(409, 'DIRECT_NO_SUB_MERCHANTS', { message: `${accountName(a!)} is a Direct merchant, so it can't have sub-merchants. Change the connection type first (Customer Support, with Risk approval).` });
-}
-
 export function portalSubMerchantOptions(db: MerchantDb, gmid: string): PortalSubMerchantOptions {
   const merchant = db.merchants.find((m) => m.id === gmid);
   const parent = parentEntityOf(db.entities ?? [], gmid);
-  const live = db.applications.filter((a) => a.merchantId === gmid && a.status === 'operational' && subMerchantRoutes(ONBOARDING_COUNTRIES[a.country]).parentInitiated);
-  const countries = live
-    .filter((a) => !isDirect(a))
+  const countries = db.applications
+    .filter((a) => a.merchantId === gmid && a.status === 'operational' && subMerchantRoutes(ONBOARDING_COUNTRIES[a.country]).parentInitiated)
     .filter((a) => !parent || entityOfApplication(db.entities ?? [], a)?.id === parent.id)
     .sort((a, b) => a.createdAt - b.createdAt)
     .map((a) => {

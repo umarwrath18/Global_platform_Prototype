@@ -991,7 +991,7 @@ export function syncDerivedChecklist(ctx: ProductContext) {
   const target: Record<string, boolean> = { payment_methods: anyOn, pricing_loaded: anyOn && !gaps.some((g) => g.issue === 'pricing') };
   for (const item of ctx.app.readiness.configuration) {
     if (!(item.key in target) || item.done === target[item.key]) continue;
-    Object.assign(item, { done: target[item.key], doneAt: target[item.key] ? ctx.now : null, doneBy: target[item.key] ? 'System' : null, state: target[item.key] ? 'complete' : 'not_started', evidence: target[item.key] ? 'Set from Product & Payment Config' : null });
+    Object.assign(item, { done: target[item.key], doneAt: target[item.key] ? ctx.now : null, doneBy: target[item.key] ? 'System' : null });
     ctx.record(`${target[item.key] ? 'Completed' : 'Reopened'} automatically: ${item.label}`, { system: true });
   }
 }

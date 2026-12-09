@@ -179,10 +179,6 @@ function readCountrySection(ctx: ChangeContext, app: CountryApplication, section
   if (section === 'transaction') value = { ...(raw ?? {}), ipnCallbackUrl: app.data.transaction.ipnCallbackUrl };
   const data = ctx.readData(app.country, { ...app.data, [section]: value });
   const issues = validateApplication(app.country, data, merchant).filter((i) => i.section === section);
-  if (section === 'transaction' && data.transaction.connectionType === 'direct' && app.data.transaction.connectionType !== 'direct') {
-    const subs = (ctx.db.entities ?? []).filter((e) => e.kind === 'sub' && e.gmid === app.merchantId && e.country === app.country && e.status !== 'rejected' && (!e.applicationId || e.applicationId === app.id));
-    if (subs.length) issues.push({ section: 'transaction', field: 'transaction.connectionType', message: `A Direct merchant can't have sub-merchants, and this business has ${subs.length}. Remove them first or choose another connection type.` });
-  }
   if (issues.length) fail(422, 'VALIDATION_FAILED', { errors: issues, message: `${issues.length} item${issues.length === 1 ? '' : 's'} must be fixed.` });
   if (section === 'documents') return stampUploads(knownDocs, data.documents, ctx.caller.name, ctx.role);
   return structuredClone(data[section as keyof ApplicationData]) as SectionValue;

@@ -226,15 +226,6 @@ to see *Changed after pre-fill*, then open **Preview** to see what Risk will see
 - **Transactions** → filter Failed → open one: the **Error** section shows the host code and message, the Mobi error, classification, retriable and outcome certainty, or Unclassified with a link to the register.
 - `MOBI-SECURITY` has no access.
 
-## Merchant onboarding — Malaysia Phase 1
-- Reset demo data first: `mobiDemo.resetMerchants()` in the browser console.
-- `MOBI-CS` → **Applications → APP-2026-0007** → Go-live verification: **Update** an item to **Blocked** (description, owner, next action) and see "1 blocked"; set another to **Complete** with evidence. *Not applicable* is offered only where allowed.
-- Change the IPN callback URL there: the previous test no longer counts and **Go live** waits for a new test (strict mode).
-- **APP-2026-0015** (Malaysia draft) → Transaction settings: receipts need Yes / No; Directors: choose NRIC or Passport (an NRIC must look like `850101-14-5678`).
-- Submit, have Risk return it, resubmit: Risk sees "You're reviewing submission 2, frozen on …".
-- **Applications → All**: search `RID-MY-100101`; filter by priority or legal company.
-- Details: [`merchant-onboarding-my-phase1.md`](merchant-onboarding-my-phase1.md).
-
 ## What isn't real
 
 No emails or SMS are sent: OTP codes, invitations and secure links appear in an on-screen **Email preview**, and Tech alert emails are
