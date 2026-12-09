@@ -5,6 +5,7 @@ import { TransactionsApi } from '../../core/transactions/transactions-api.servic
 import { Icon } from '../../shared/icon';
 import { downloadReceipt } from '../../shared/receipt-download';
 import { SideSheet } from '../../shared/side-sheet';
+import { TxnErrorPanel } from '../errors/txn-error-panel';
 import { PaymentPath, TxnIpn, TxnSections, TxnStatusBadge, TxnTimeline } from '../../shared/txn-ui';
 
 type Tab = 'details' | 'timeline' | 'ipn' | 'notes' | 'audit';
@@ -18,7 +19,7 @@ type Tab = 'details' | 'timeline' | 'ipn' | 'notes' | 'audit';
 @Component({
   selector: 'app-transaction-sheet',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, SideSheet, PaymentPath, TxnSections, TxnStatusBadge, TxnTimeline, TxnIpn],
+  imports: [Icon, SideSheet, TxnErrorPanel, PaymentPath, TxnSections, TxnStatusBadge, TxnTimeline, TxnIpn],
   template: `
     <app-side-sheet label="Transaction details" (dismiss)="closed.emit()">
       <header class="sheet-head">
@@ -77,6 +78,7 @@ type Tab = 'details' | 'timeline' | 'ipn' | 'notes' | 'audit';
                 </div>
               }
               <app-payment-path [steps]="t.path" [flow]="t.flow" />
+              @if (t.error; as err) {<app-txn-error [error]="err" />}
               <app-txn-sections [sections]="t.sections" [numbered]="true" [links]="true" [flow]="t.flow" />
             }
             @case ('timeline') {

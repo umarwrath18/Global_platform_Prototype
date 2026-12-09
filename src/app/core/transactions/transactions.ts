@@ -1,3 +1,4 @@
+import type { TxnErrorView } from '../errors/error-taxonomy';
 // Transaction Management, phase 1 (docs/transaction-management-phase-1.md).
 // Shared by the Global Platform, the Merchant Portal and the simulated backend.
 //
@@ -323,6 +324,8 @@ export interface TxnDetail {
   beneficiary: { name: string | null; account: string | null; bank: string | null } | null;
   /** Sales slip / payment advice staff can download for a merchant (Customer Support, CS; successful only). */
   document: 'sales_slip' | 'payment_advice' | null;
+  /** Failed or expired: the host error and the Mobi error it resolved to (error taxonomy). */
+  error?: TxnErrorView | null;
   sampleData: true;
 }
 

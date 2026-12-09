@@ -144,6 +144,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/routing/routing-page').then((m) => m.RoutingPage),
       },
       {
+        path: 'error-codes',
+        title: 'Error codes · Mobi Global Platform',
+        loadComponent: () => import('./features/errors/error-codes-page').then((m) => m.ErrorCodesPage),
+      },
+      {
         path: 'account/security',
         title: 'Account security · Mobi Global Platform',
         loadComponent: () => import('./features/security/account-security').then((m) => m.AccountSecurity),

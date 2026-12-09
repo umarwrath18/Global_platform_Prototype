@@ -71,6 +71,8 @@ export interface TxnRecord {
   paymentType: PaymentType;
   providerId: string;
   providerName: string;
+  /** The Partners host the payment went to (set when the tables are built; null if none is set up). */
+  hostId?: string | null;
   amount: number;
   /** Fee charged once Successful (null when no pricing applies). */
   fee: number | null;

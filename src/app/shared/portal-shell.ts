@@ -35,12 +35,14 @@ const NAV: NavItem[] = [
   { label: 'Merchant Pricing', icon: 'card', link: '/merchant-pricing' },
   { label: 'Partners', icon: 'route', link: '/partners' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
+  { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
 ];
 
 /** What Tech Ops sees: Partners and Routing (it manages both); no merchant or transaction permissions, so no Dashboard. */
 const TECHOPS_NAV: NavItem[] = [
   { label: 'Partners', icon: 'route', link: '/partners' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
+  { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
 ];
 
 /** What Mobi Support sees: no merchant permissions, but Transactions (view, notes and flags) to answer queries. */
@@ -50,6 +52,7 @@ const SUPPORT_NAV: NavItem[] = [
   { label: 'User security', icon: 'shield', link: '/security/users' },
   { label: 'Partners', icon: 'route', link: '/partners' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
+  { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
 ];
 
 /** What Security Admin sees: no merchant or transaction permissions, so no Dashboard. */
