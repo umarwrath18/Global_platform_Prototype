@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { AuthService } from '../../core/auth/auth.service';
 import { MerchantApi, toMerchantError } from '../../core/merchants/merchant-api.service';
-import { ApplicationStatus, ChecklistItem, CountryApplication, ReadinessAction, ReadinessStage } from '../../core/merchants/merchant-models';
+import { ApplicationStatus, ChecklistItem, CountryApplication, IpnMethodView, ReadinessAction, ReadinessStage } from '../../core/merchants/merchant-models';
 import { rulesFor } from '../../core/merchants/onboarding-config';
 import { gapCount, ProductGap } from '../../core/merchants/products';
 
@@ -63,6 +63,31 @@ export class ReadinessPanel {
   protected readonly ipnStage = computed(() => (this.application().status === 'go_live_verification' ? 'go_live' : 'integration'));
   /** Customer Support change the IPN callback URL directly (no Risk approval). */
   readonly canEditIpn = input(false);
+  /** Switched-on payment methods and their callback URLs (default or their own). */
+  readonly ipnMethods = input<IpnMethodView[]>([]);
+  protected readonly methodEditing = signal<string | null>(null);
+  protected readonly methodDraft = signal('');
+
+  protected editMethod(m: IpnMethodView) {
+    this.error.set(null);
+    this.methodDraft.set(m.url ?? '');
+    this.methodEditing.set(m.code);
+  }
+
+  /** A method's own callback URL; an empty URL means "same as the default". */
+  protected async saveMethod(m: IpnMethodView, url: string) {
+    this.busy.set(`ipn:${m.code}`);
+    this.error.set(null);
+    try {
+      const app = await this.api.setIpn(this.application().id, url.trim(), m.code);
+      this.methodEditing.set(null);
+      this.changed.emit({ application: app, message: url.trim() ? `Callback URL for ${m.name} saved` : `${m.name} now uses the default callback URL` });
+    } catch (e) {
+      this.error.set(toMerchantError(e).message ?? "We couldn't save the callback URL.");
+    } finally {
+      this.busy.set(null);
+    }
+  }
 
   protected async saveIpn() {
     const url = (this.ipnDraft() ?? '').trim();

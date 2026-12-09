@@ -228,7 +228,9 @@ the rules it was submitted under. In the prototype the rules are stored under `m
 
 **IPN callback URL.** A technical setting, not a Risk change: Customer Success or Sales / Operations
 set it during readiness and can change it directly after go-live (Go-live panel). Every change is
-recorded in the application history. Transaction change requests to Risk never change it.
+recorded in the application history. Transaction change requests to Risk never change it. One
+default URL serves every payment method; any enabled method can have its own URL instead (CS in
+the IPN box, the merchant in Merchant Portal → Webhooks), and setting it back removes the override.
 
 **Merchant identity and live MIDs.** A GMID (`GM-…`) is the merchant shared by a parent and its
 sub-merchants; the Global Account (`GA-…`) is the separate portal login; internal merchant entities

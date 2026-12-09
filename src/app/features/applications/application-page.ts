@@ -167,8 +167,9 @@ export class ApplicationPage implements HasUnsavedChanges {
 
   protected onReadiness(e: { application: CountryApplication; message?: string }) {
     this.replace(e.application);
-    // Go-live links a Global Account to the merchant, so refresh the merchant record too.
-    if (e.application.status === 'operational') void this.load();
+    // Go-live links a Global Account to the merchant, and callback URLs per payment method are part
+    // of the details: refresh them.
+    void this.load();
     if (e.message) this.flash(e.message);
   }
 

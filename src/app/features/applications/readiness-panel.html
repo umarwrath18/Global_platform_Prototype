@@ -85,6 +85,44 @@
               } @else if (a.data.transaction.ipnCallbackUrl) {
                 <p class="hint">The merchant hasn't sent a test notification yet.</p>
               }
+
+              @if (ipnMethods().length) {
+                <div class="ipn-methods">
+                  <p class="ipn-methods-head"><strong>Per payment method</strong> · Each method uses the URL above unless it has its own.</p>
+                  <ul>
+                    @for (m of ipnMethods(); track m.code) {
+                      <li>
+                        <div class="ipn-m-row">
+                          <span class="ipn-m-name">{{ m.name }}</span>
+                          @if (methodEditing() !== m.code) {
+                            @if (m.url) {<code class="ipn-m-url">{{ m.url }}</code>} @else {<span class="ipn-m-url muted">Same as default</span>}
+                            @if (canEditIpn()) {
+                              <button type="button" class="link-button" [disabled]="!!busy()" (click)="editMethod(m)">{{ m.url ? 'Change' : 'Use a different URL' }}</button>
+                              @if (m.url) {<button type="button" class="link-button" [disabled]="!!busy()" (click)="saveMethod(m, '')">Use default</button>}
+                            }
+                          }
+                        </div>
+                        @if (methodEditing() === m.code) {
+                          <div class="ipn-row">
+                            <input class="f-input" type="url" placeholder="https://" [attr.aria-label]="'Callback URL for ' + m.name" [value]="methodDraft()" (input)="methodDraft.set($any($event.target).value)" />
+                            <button type="button" class="btn sm" [disabled]="!!busy() || !methodDraft().trim()" (click)="saveMethod(m, methodDraft())">@if (busy() === 'ipn:' + m.code) {<span class="spinner" aria-hidden="true"></span>}Save</button>
+                            <button type="button" class="btn sm ghost" (click)="methodEditing.set(null)">Cancel</button>
+                          </div>
+                        }
+                        @if (m.url) {
+                          @if (m.lastTest; as mt) {
+                            <p class="hint wt" [class.bad]="!mt.ok"><app-icon [name]="mt.ok ? 'check-circle' : 'alert-circle'" [size]="14" />Test: {{ mt.ok ? 'delivered' : 'failed' }} · {{ dateTime(mt.at) }}</p>
+                          } @else {
+                            <p class="hint">Not tested yet by the merchant.</p>
+                          }
+                        }
+                      </li>
+                    }
+                  </ul>
+                </div>
+              } @else {
+                <p class="hint">Switch on payment methods in Product &amp; Payment Config to give any of them a different callback URL.</p>
+              }
             </div>
           }
 

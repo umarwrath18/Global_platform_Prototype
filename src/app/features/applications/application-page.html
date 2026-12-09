@@ -157,7 +157,7 @@
             }
           }
           @if (inReadiness()) {
-            <app-readiness-panel [application]="a" [canAct]="role() === 'cs'" [canEditIpn]="role() === 'cs'" [suspended]="suspended()" [productGaps]="d.productGaps" (changed)="onReadiness($event)" />
+            <app-readiness-panel [application]="a" [canAct]="role() === 'cs'" [canEditIpn]="role() === 'cs'" [suspended]="suspended()" [productGaps]="d.productGaps" [ipnMethods]="d.ipnMethods" (changed)="onReadiness($event)" />
           }
           @if (showProducts()) {
             <section class="ppc-section" id="product-config" aria-label="Product & Payment Config">

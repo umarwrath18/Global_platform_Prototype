@@ -199,6 +199,13 @@ emails an alert), then **Send test notification** (simulated; hosts ending in `.
 Customer Support sees the URL and the merchant's last test in the application's integration step,
 can still enter it there, and go-live still requires it. Try it as `NUSANTARA-MERCHANT`.
 
+**Per payment method.** The URL above is the default for every method. Under *Per payment method*,
+**Use a different URL** gives one enabled method its own URL (same code step-up and email for the
+merchant); **Test** sends a simulated notification to that URL, and **Use default** removes it.
+Customer Support can do the same in the application's IPN box (e.g. `APP-2026-0007` as
+`MOBI-CS`). Notifications for a method go to its own URL, otherwise to the default. Go-live needs
+only the default.
+
 ## Several businesses in one country (Regional ID)
 
 - **Staff:** as `MOBI-CS`, open **Merchants → Nusantara Home Retail**. *Businesses* groups them by
