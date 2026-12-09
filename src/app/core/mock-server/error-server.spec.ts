@@ -62,7 +62,7 @@ describe('Error taxonomy', () => {
     expect(t.can).toEqual({ manage: true, requestMapping: false });
     expect(t.sampleData).toBe(true);
     expect((await overview('MOBI-CS')).can).toEqual({ manage: false, requestMapping: true });
-    expect((await overview('MOBI-SUPPORT')).can).toEqual({ manage: false, requestMapping: true });
+    expect((await overview('MOBI-RISK')).can).toEqual({ manage: false, requestMapping: true });
     expect((await call('GET', '/api/errors', null, 'MOBI-SECURITY')).status).toBe(403);
     expect((await call('POST', '/api/errors/mappings', mapping({}), 'MOBI-CS')).status).toBe(403);
   });

@@ -770,7 +770,7 @@ const FIELD_LABEL: Record<string, string> = {
   notes: 'Notes',
 };
 
-const TEAM_LABEL: Record<string, string> = { techops: 'Tech Ops', sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', support: 'Mobi Support', security: 'Security Admin', admin: 'Prototype admin' };
+const TEAM_LABEL: Record<string, string> = { techops: 'Tech Ops', sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', security: 'Security Admin', admin: 'Prototype admin' };
 
 function ok(body: unknown, status = 200): Reply {
   return { status, body };

@@ -4,15 +4,18 @@ import {
   ApiErrorBody,
   ApiErrorCode,
   AuthenticatorEnrolment,
+  BlockReason,
   CountryAccess,
+  LoginState,
   LoginResponse,
   MfaStage,
   OtpRequestResponse,
   OtpVerifyResponse,
+  RecoveryCaseView,
   ReplaceAuthenticatorStart,
   SecurityAuditView,
+  SecurityNoticeView,
   SecurityOverview,
-  SecurityRole,
   SessionView,
   SignedInResponse,
   StepUpResponse,
@@ -20,35 +23,60 @@ import {
   WorkspaceContext,
 } from '../api/models';
 import { checkPassword } from '../api/password-policy';
-import type { PasskeyOptions, PasskeyView } from '../api/models';
+import type { PasskeyOptions, PasskeyView, SecurityAlertView } from '../api/models';
 import { AssertionJson, AttestationJson, b64urlDecode, b64urlEncode, checkAuthData, checkClientData, COSE_ES256, COSE_RS256, decodePasskeyCode, verifyAssertionSignature, WebAuthnError } from './webauthn';
 import { constantTimeEqual, DEFAULT_PBKDF2_ITERATIONS, hashPassword, randomOtp, randomToken, sha256Hex, verifyPassword } from './crypto';
 import { BASE_CURRENCY, COUNTRY_CATALOGUE, DEMO_PASSWORD, ROLES, SEED_ACCOUNTS, SEED_USERS, SeedAccount, SeedUser, StaffTeam } from './seed';
 import { generateTotpSecret, otpauthUri, SecretVault, secondsLeftInStep, TOTP, totpAt, verifyTotp } from './totp';
 
-/** FR-08 events shown in the security audit log. */
-const SECURITY_EVENT_TYPES = new Set([
-  'MFA_ROLLOUT_SESSIONS_REVOKED',
-  'MFA_REGISTRATION_STARTED',
-  'MFA_REGISTRATION_COMPLETED',
-  'MFA_SETUP_CODE_FAILED',
-  'MFA_VERIFIED',
-  'MFA_CODE_FAILED',
-  'MFA_CODE_REUSED',
-  'MFA_BLOCKED',
-  'TECH_ALERT_RAISED',
-  'MFA_BLOCK_WAIVED',
-  'LOGIN_BLOCKED_MFA',
-  'AUTHENTICATOR_REPLACEMENT_STARTED',
-  'AUTHENTICATOR_REPLACED',
-  'ADMIN_STEP_UP_VERIFIED',
-  'MFA_RESET_REQUESTED',
-  'IDENTITY_VERIFIED',
-  'MFA_RESET',
-  'NOTIFICATION_SENT',
-]);
+/**
+ * Events shown in the security audit log, by category. Recovery (resets, unblocks) is kept apart
+ * from routine sign-in and MFA activity (FR-08). Codes, secrets and passwords are never recorded.
+ */
+const SECURITY_EVENT_CATEGORY: Record<string, SecurityAuditView['category']> = {
+  MFA_ROLLOUT_SESSIONS_REVOKED: 'signin',
+  MFA_REGISTRATION_STARTED: 'signin',
+  MFA_REGISTRATION_COMPLETED: 'signin',
+  MFA_SETUP_CODE_FAILED: 'signin',
+  MFA_VERIFIED: 'signin',
+  MFA_CODE_FAILED: 'signin',
+  MFA_CODE_REUSED: 'signin',
+  LOGIN_FAILED: 'signin',
+  LOGIN_LOCKED_TEMPORARILY: 'block',
+  LOGIN_BLOCKED_LOCKED: 'block',
+  MFA_BLOCKED: 'block',
+  ACCOUNT_BLOCKED: 'block',
+  LOGIN_BLOCKED_MFA: 'block',
+  TECH_ALERT_RAISED: 'block',
+  SESSIONS_INVALIDATED: 'block',
+  AUTHENTICATOR_CHANGE_STARTED: 'device_change',
+  AUTHENTICATOR_CHANGE_CODE_FAILED: 'device_change',
+  AUTHENTICATOR_CHANGE_BLOCKED: 'device_change',
+  AUTHENTICATOR_CHANGE_EXPIRED: 'device_change',
+  AUTHENTICATOR_CHANGE_ABANDONED: 'device_change',
+  AUTHENTICATOR_REPLACED: 'device_change',
+  ADMIN_STEP_UP_VERIFIED: 'recovery',
+  RECOVERY_VERIFICATION_RECORDED: 'recovery',
+  RECOVERY_REJECTED: 'recovery',
+  MFA_RESET: 'recovery',
+  ACCOUNT_UNBLOCKED: 'recovery',
+  // Records from before this release.
+  MFA_BLOCK_WAIVED: 'recovery',
+  MFA_RESET_REQUESTED: 'recovery',
+  IDENTITY_VERIFIED: 'recovery',
+  AUTHENTICATOR_REPLACEMENT_STARTED: 'device_change',
+  PASSKEY_ADDED: 'passkey',
+  PASSKEY_REMOVED: 'passkey',
+  PASSKEY_FAILED: 'passkey',
+  PASSKEY_LOCKED: 'passkey',
+  PASSKEY_COUNTER_ANOMALY: 'passkey',
+  NOTIFICATION_SENT: 'notification',
+  NOTIFICATION_FAILED: 'notification',
+};
 
-const SECURITY_ROLE_LABEL: Record<SecurityRole, string> = { support: 'Mobi Support', security: 'Security Admin' };
+/** Who may recover and unblock: Customer Support and Tech Ops for merchant users, Security Admin for Mobi staff. */
+type AdminRole = 'cs' | 'techops' | 'security';
+const ADMIN_ROLE_LABEL: Record<AdminRole, string> = { cs: 'Customer Support', techops: 'Tech Ops', security: 'Security Admin' };
 
 // Simulated Mobi authentication backend. It runs in the browser for the prototype,
 // but is written as the server would be: every rule is enforced here, never only in the UI.
@@ -56,9 +84,19 @@ const SECURITY_ROLE_LABEL: Record<SecurityRole, string> = { support: 'Mobi Suppo
 export const AUTH_POLICY = {
   sessionIdleMs: 30 * 60_000,
   sessionAbsoluteMs: 12 * 60 * 60_000,
+  /** PD-05: 5 wrong passwords within 15 minutes → locked for 15 minutes. */
   loginFreeAttempts: 5,
-  /** Lock duration applied on the 5th, 6th, 7th and later consecutive failure. */
-  loginLockMinutes: [1, 5, 15, 30],
+  loginWindowMs: 15 * 60_000,
+  loginLockMs: 15 * 60_000,
+  /** PD-05: a Security alert when one login ID sees 10 failed attempts within 30 minutes. */
+  loginAlertAttempts: 10,
+  loginAlertWindowMs: 30 * 60_000,
+  /** PD-06: 5 failed passkey checks within 15 minutes → passkeys off for 15 minutes (password + code still work). */
+  passkeyMaxFailures: 5,
+  passkeyWindowMs: 15 * 60_000,
+  passkeyLockMs: 15 * 60_000,
+  /** PD-20: security audit records are kept at least 12 months. */
+  auditRetentionMs: 400 * 86_400_000,
   otpTtlMs: 10 * 60_000,
   otpMaxAttempts: 5,
   otpResendCooldownMs: 60_000,
@@ -68,8 +106,12 @@ export const AUTH_POLICY = {
 
 /** Two-factor authentication rules (PRD: Merchant Portal MFA, Phase 1). */
 export const MFA_POLICY = {
-  /** FR-03: block after MORE than this many consecutive failed codes, until Security Admin waives it. */
+  /** FR-10: the 3rd consecutive wrong code blocks sign-in until an authorised team unblocks it. */
   maxConsecutiveFailures: 3,
+  /** FR-09: authenticator change. 3 tries per code, a 15-minute wait after the 3rd failure, 5 minutes to verify the new one. */
+  deviceChangeAttempts: 3,
+  deviceChangeCooldownMs: 15 * 60_000,
+  deviceChangeSetupMs: 5 * 60_000,
   /** How long the password-verified, second-factor-pending step stays valid. */
   challengeTtlMs: 5 * 60_000,
   /** Wrong codes allowed while confirming a NEW authenticator (setup / replacement) before starting again. */
@@ -80,10 +122,13 @@ export const MFA_POLICY = {
 
 /** 9: fixed teams per login, team logins added, Thailand / Philippines removed from GA-1001. */
 /** First page after sign-in for teams whose work isn't on the Dashboard. */
-const TEAM_LANDING: Partial<Record<string, string>> = { techops: '/partners', security: '/security/users', support: '/security/users' };
+const TEAM_LANDING: Partial<Record<string, string>> = { techops: '/partners', security: '/security/users' };
 
-/** 11: Customer Support took over Sales / Operations (the Sales login moves to Customer Support). */
-const DB_VERSION = 11;
+/**
+ * 11: Customer Support took over Sales / Operations (the Sales login moves to Customer Support).
+ * 12: Mobi Support removed (CS and Tech Ops recover merchant users); recovery cases; sign-in blocks.
+ */
+const DB_VERSION = 12;
 
 
 interface AccountRec extends SeedAccount {
@@ -96,6 +141,8 @@ interface UserRec extends Omit<SeedUser, 'status'> {
   passwordChangedAt: number;
   /** Merchant Portal owner invitation: the user sets their own password with a one-time link. */
   invite?: InviteRec;
+  /** PD-22: when the passkey suggestion was dismissed (never shown automatically again). */
+  passkeyPromptDismissedAt?: number;
   /** The Merchant Portal login that owns the business's account (one login per business for now). */
   owner?: boolean;
 }
@@ -155,8 +202,16 @@ interface ResetRec {
   used: boolean;
 }
 interface ThrottleRec {
+  /** Old field (before PD-05), kept so stored data still reads. */
   failures: number;
   lockedUntil: number;
+  /** Wrong passwords inside the 15-minute window. */
+  failedAt?: number[];
+  /** A temporary lock was applied and no successful sign-in since: the next wrong password blocks (FR-10). */
+  lockedOnce?: boolean;
+  /** Every failed or refused attempt inside the 30-minute alert window. */
+  attemptsAt?: number[];
+  alertedAt?: number;
 }
 /**
  * A user's second factor. The secret is only ever stored encrypted. There are no recovery codes:
@@ -172,6 +227,12 @@ interface MfaRec {
   /** Consecutive failed second-factor checks. */
   failures: number;
   blockedAt: number | null;
+  blockReason?: BlockReason | null;
+  /** FR-09: failed checks of the current authenticator in this change attempt, and the wait after 3. */
+  deviceChange?: { currentFailures: number; cooldownUntil: number };
+  /** PD-06: recent failed passkey checks and the time passkeys are off until. */
+  passkeyFailures?: number[];
+  passkeyLockedUntil?: number;
 }
 /** Password verified, second factor pending. No session exists yet. */
 interface ChallengeRec {
@@ -208,8 +269,13 @@ interface ResetRequestRec {
 interface AlertRec {
   id: string;
   at: number;
-  userId: string;
+  /** Null when the login ID that was tried doesn't exist. */
+  userId: string | null;
   accountId: string;
+  type?: SecurityAlertView['type'];
+  /** Login ID tried (for unknown IDs). */
+  subject?: string;
+  summary?: string;
   failedAttempts: number;
   status: 'open' | 'resolved';
   resolvedBy: string | null;
@@ -219,7 +285,35 @@ interface AlertRec {
   email?: { to: string; subject: string; status: 'simulated' };
 }
 
-/** Tech team mailbox for security alerts. */
+/** One recovery or unblock action (FR-08 / FR-10), identified by its Recovery Request ID. */
+interface RecoveryCaseRec {
+  id: string;
+  kind: 'mfa_reset' | 'unblock';
+  userId: string;
+  userType: 'merchant' | 'staff';
+  ticket: string;
+  verification: 'VERIFIED' | 'NOT_VERIFIED';
+  verificationNote: string;
+  reason: string;
+  outcome: 'completed' | 'rejected';
+  blockReason: BlockReason | null;
+  by: string;
+  at: number;
+  notification: 'sent' | 'failed' | null;
+}
+/** A security email to a user, with its delivery outcome (FR-09.17 / FR-10.18). */
+interface NoticeRec {
+  id: string;
+  userId: string;
+  at: number;
+  to: string;
+  subject: string;
+  body: string;
+  delivery: 'sent' | 'failed';
+  failureReason: string | null;
+}
+
+/** Security / Tech monitoring mailbox for security alerts. */
 export const TECH_ALERT_MAILBOX = 'tech-alerts@mobi.xyz';
 
 export interface AuditEvent {
@@ -246,8 +340,11 @@ interface Db {
   mfa: Record<string, MfaRec>;
   challenges: ChallengeRec[];
   stepUps: StepUpRec[];
+  /** Before version 12: Mobi Support's reset requests (kept only for old data). */
   resetRequests: ResetRequestRec[];
   alerts: AlertRec[];
+  cases?: RecoveryCaseRec[];
+  notices?: NoticeRec[];
   /** Absent in data saved before passkeys. */
   passkeys?: PasskeyRec[];
   webauthnChallenges?: WebAuthnChallengeRec[];
@@ -360,12 +457,9 @@ export class AuthServer {
     try {
       const route = `${method.toUpperCase()} ${path.split('?')[0]}`;
       const query = new URLSearchParams(path.split('?')[1] ?? '');
-      const userAction = /^POST \/api\/security\/users\/([^/]+)\/(reset|waive)$/.exec(route);
+      const userAction = /^POST \/api\/security\/users\/([^/]+)\/(reset|unblock)$/.exec(route);
       if (userAction) {
-        const userId = decodeURIComponent(userAction[1]);
-        return userAction[2] === 'reset'
-          ? { status: 204, body: await this.adminReset(token, roleHeader, userId, body) }
-          : { status: 204, body: await this.adminWaive(token, roleHeader, userId, body) };
+        return { status: 200, body: await this.recover(token, roleHeader, decodeURIComponent(userAction[1]), userAction[2] === 'reset' ? 'mfa_reset' : 'unblock', body) };
       }
       switch (route) {
         case 'POST /api/auth/passkey/options':
@@ -374,6 +468,8 @@ export class AuthServer {
           return { status: 200, body: await this.passkeyLogin(body) };
         case 'POST /api/account/security/passkeys':
           return { status: 201, body: await this.addPasskey(token, body) };
+        case 'POST /api/account/security/passkey-prompt/dismiss':
+          return { status: 204, body: await this.dismissPasskeyPrompt(token) };
         case 'POST /api/account/security/passkeys/remove':
           return { status: 200, body: await this.removePasskey(token, body) };
         case 'POST /api/auth/login':
@@ -396,8 +492,6 @@ export class AuthServer {
           return { status: 200, body: await this.securityAudit(token, roleHeader) };
         case 'POST /api/security/step-up':
           return { status: 200, body: await this.adminStepUp(token, roleHeader, body) };
-        case 'POST /api/security/reset-requests':
-          return { status: 201, body: await this.createResetRequest(token, roleHeader, body) };
         case 'POST /api/auth/logout':
           return { status: 204, body: await this.logout(token) };
         case 'GET /api/auth/session':
@@ -436,12 +530,16 @@ export class AuthServer {
     const user = db.users.find((u) => u.loginId.toUpperCase() === loginId);
     if (user?.demo === 'service-outage') fail(503, 'SERVICE_UNAVAILABLE');
 
-    // Throttle is keyed on the submitted ID, whether or not it exists, so lockout
-    // behaviour does not reveal which IDs are registered.
-    const t = db.loginThrottle[loginId] ?? { failures: 0, lockedUntil: 0 };
+    // Throttle is keyed on the submitted ID, whether or not it exists, so lockout and blocking
+    // behave the same for unknown IDs and don't reveal which IDs are registered.
+    const t: ThrottleRec = db.loginThrottle[loginId] ?? { failures: 0, lockedUntil: 0 };
     const now = this.now();
+    t.attemptsAt = (t.attemptsAt ?? []).filter((x) => now - x < AUTH_POLICY.loginAlertWindowMs);
     if (t.lockedUntil > now) {
+      t.attemptsAt.push(now);
+      db.loginThrottle[loginId] = t;
       this.audit(db, 'LOGIN_BLOCKED_LOCKED', { userId: user?.id, accountId: user?.accountId });
+      this.passwordAlert(db, t, loginId, user);
       this.save(db);
       fail(429, 'LOGIN_LOCKED', { retryAfterSec: Math.ceil((t.lockedUntil - now) / 1000) });
     }
@@ -452,17 +550,29 @@ export class AuthServer {
       : (await verifyPassword(password, await this.getDummyHash()), false);
 
     if (!ok) {
-      t.failures += 1;
-      const overLimit = t.failures - AUTH_POLICY.loginFreeAttempts;
-      if (overLimit >= 0) {
-        const mins = AUTH_POLICY.loginLockMinutes[Math.min(overLimit, AUTH_POLICY.loginLockMinutes.length - 1)];
-        t.lockedUntil = now + mins * 60_000;
+      t.attemptsAt.push(now);
+      this.audit(db, 'LOGIN_FAILED', { userId: user?.id, accountId: user?.accountId, detail: user ? 'bad_password' : 'unknown_id' });
+      // FR-10: a wrong password after a temporary lock blocks sign-in (PASSWORD_FAILURE).
+      if (t.lockedOnce) {
+        db.loginThrottle[loginId] = { failures: 0, lockedUntil: 0, attemptsAt: t.attemptsAt, alertedAt: t.alertedAt };
+        if (user && !db.mfa[user.id].blockedAt) this.blockUser(db, user, 'PASSWORD_FAILURE', 'wrong password after a temporary lock');
+        this.passwordAlert(db, db.loginThrottle[loginId], loginId, user);
+        this.save(db);
+        fail(423, 'MFA_BLOCKED', { blockReason: 'PASSWORD_FAILURE' });
+      }
+      t.failedAt = [...(t.failedAt ?? []).filter((x) => now - x < AUTH_POLICY.loginWindowMs), now];
+      t.failures = t.failedAt.length;
+      if (t.failedAt.length >= AUTH_POLICY.loginFreeAttempts) {
+        t.lockedUntil = now + AUTH_POLICY.loginLockMs;
+        t.lockedOnce = true;
+        t.failedAt = [];
+        this.audit(db, 'LOGIN_LOCKED_TEMPORARILY', { userId: user?.id, accountId: user?.accountId, detail: `${AUTH_POLICY.loginFreeAttempts} wrong passwords in 15 minutes; locked 15 minutes` });
       }
       db.loginThrottle[loginId] = t;
-      this.audit(db, 'LOGIN_FAILED', { userId: user?.id, accountId: user?.accountId, detail: user ? 'bad_password' : 'unknown_id' });
+      this.passwordAlert(db, t, loginId, user);
       this.save(db);
       if (t.lockedUntil > now) fail(429, 'LOGIN_LOCKED', { retryAfterSec: Math.ceil((t.lockedUntil - now) / 1000) });
-      const remaining = AUTH_POLICY.loginFreeAttempts - t.failures;
+      const remaining = AUTH_POLICY.loginFreeAttempts - t.failedAt.length;
       fail(401, 'INVALID_CREDENTIALS', remaining <= 2 ? { attemptsRemaining: remaining } : {});
     }
 
@@ -488,9 +598,10 @@ export class AuthServer {
     // FR-01/FR-03: a correct password never creates a session on its own.
     const mfa = db.mfa[u.id];
     if (mfa.blockedAt) {
-      this.audit(db, 'LOGIN_BLOCKED_MFA', { userId: u.id, accountId: account.id });
+      // FR-10.4: blocked even with the correct password.
+      this.audit(db, 'LOGIN_BLOCKED_MFA', { userId: u.id, accountId: account.id, detail: mfa.blockReason ?? 'TOTP_FAILURE' });
       this.save(db);
-      fail(423, 'MFA_BLOCKED');
+      fail(423, 'MFA_BLOCKED', { blockReason: mfa.blockReason ?? 'TOTP_FAILURE' });
     }
     this.audit(db, 'LOGIN_PASSWORD_VERIFIED', { userId: u.id, accountId: account.id });
     return this.createChallenge(db, u, mfa.status === 'active' ? 'verify' : 'setup');
@@ -527,7 +638,7 @@ export class AuthServer {
       fail(403, denial);
     }
     const mfa = db.mfa[user.id];
-    if (mfa.blockedAt) fail(423, 'MFA_BLOCKED');
+    if (mfa.blockedAt) fail(423, 'MFA_BLOCKED', { blockReason: mfa.blockReason ?? 'TOTP_FAILURE' });
     return { rec: r, user, account, mfa };
   }
 
@@ -598,7 +709,7 @@ export class AuthServer {
   private async checkCurrentCode(db: Db, user: UserRec, code: string, context: 'sign_in' | 'step_up') {
     const mfa = db.mfa[user.id];
     if (mfa.status !== 'active' || !mfa.secretEnc) fail(409, 'MFA_REQUIRED');
-    if (mfa.blockedAt) fail(423, 'MFA_BLOCKED');
+    if (mfa.blockedAt) fail(423, 'MFA_BLOCKED', { blockReason: mfa.blockReason ?? 'TOTP_FAILURE' });
     const { step, replay } = await verifyTotp(await this.vault.decrypt(mfa.secretEnc!), code, this.now(), mfa.lastStep);
     if (step === null) {
       if (replay) {
@@ -614,37 +725,91 @@ export class AuthServer {
     this.audit(db, 'MFA_VERIFIED', { userId: user.id, accountId: user.accountId, detail: context });
   }
 
-  /** Counts a failed second-factor check; on the 4th consecutive failure blocks the user and alerts Tech. */
+  /** Counts a failed sign-in or step-up code. The 3rd consecutive failure blocks sign-in (FR-10.1). */
   private registerFailure(db: Db, user: UserRec, context: string): never {
     const mfa = db.mfa[user.id];
     mfa.failures += 1;
     this.audit(db, 'MFA_CODE_FAILED', { userId: user.id, accountId: user.accountId, detail: `${context}; consecutive=${mfa.failures}` });
-    if (mfa.failures > MFA_POLICY.maxConsecutiveFailures) {
-      mfa.blockedAt = this.now();
-      db.challenges = db.challenges.filter((c) => c.userId !== user.id);
-      db.stepUps = db.stepUps.filter((s) => s.userId !== user.id);
-      const revoked = this.revokeSessions(db, (s) => s.userId === user.id, 'MFA_BLOCKED');
-      // Tech is alerted in-app (User security → Tech alerts) and by email.
-      const alert: AlertRec = {
-        id: `ALR-${randomToken(4).toUpperCase()}`,
-        at: this.now(),
-        userId: user.id,
-        accountId: user.accountId,
-        failedAttempts: mfa.failures,
-        status: 'open',
-        resolvedBy: null,
-        resolvedAt: null,
-        resolution: null,
-        email: { to: TECH_ALERT_MAILBOX, subject: `[Mobi security] MFA blocked: ${user.loginId} (${mfa.failures} incorrect codes)`, status: 'simulated' },
-      };
-      db.alerts.unshift(alert);
-      this.audit(db, 'MFA_BLOCKED', { userId: user.id, accountId: user.accountId, detail: `failures=${mfa.failures}; sessions_revoked=${revoked}` });
-      this.audit(db, 'TECH_ALERT_RAISED', { userId: user.id, accountId: user.accountId, detail: alert.id });
+    if (mfa.failures >= MFA_POLICY.maxConsecutiveFailures) {
+      this.blockUser(db, user, 'TOTP_FAILURE', `${mfa.failures} consecutive incorrect authenticator codes`);
       this.save(db);
-      fail(423, 'MFA_BLOCKED');
+      fail(423, 'MFA_BLOCKED', { blockReason: 'TOTP_FAILURE' });
     }
     this.save(db);
-    return fail(400, 'MFA_CODE_INVALID', { attemptsRemaining: MFA_POLICY.maxConsecutiveFailures + 1 - mfa.failures });
+    return fail(400, 'MFA_CODE_INVALID', { attemptsRemaining: MFA_POLICY.maxConsecutiveFailures - mfa.failures });
+  }
+
+  /**
+   * FR-10: blocks sign-in until Customer Support / Tech Ops (merchants) or Security Admin (staff) unblock it.
+   * Every session ends, Security is alerted and the user is emailed. Password, authenticator and status are kept.
+   */
+  private blockUser(db: Db, user: UserRec, reason: BlockReason, why: string) {
+    const mfa = db.mfa[user.id];
+    mfa.blockedAt = this.now();
+    mfa.blockReason = reason;
+    db.challenges = db.challenges.filter((c) => c.userId !== user.id);
+    db.stepUps = db.stepUps.filter((s) => s.userId !== user.id);
+    const revoked = this.revokeSessions(db, (s) => s.userId === user.id, 'MFA_BLOCKED');
+    const alert = this.raiseAlert(db, {
+      userId: user.id,
+      accountId: user.accountId,
+      type: reason === 'TOTP_FAILURE' ? 'MFA_BLOCKED' : 'PASSWORD_BLOCKED',
+      failedAttempts: reason === 'TOTP_FAILURE' ? mfa.failures : AUTH_POLICY.loginFreeAttempts + 1,
+      subject: user.loginId,
+      summary: reason === 'TOTP_FAILURE' ? `Sign-in blocked: ${why}.` : `Sign-in blocked: ${why}.`,
+    });
+    this.audit(db, 'ACCOUNT_BLOCKED', { userId: user.id, accountId: user.accountId, detail: `${reason}; ${why}; alert=${alert.id}` });
+    if (revoked) this.audit(db, 'SESSIONS_INVALIDATED', { userId: user.id, accountId: user.accountId, detail: `${revoked} session(s) ended; account blocked` });
+    const team = user.portal === 'merchant' ? 'MOBI Support' : 'the Mobi Security Admin team';
+    this.notify(
+      db,
+      user,
+      'Your Mobi account has been blocked',
+      reason === 'TOTP_FAILURE'
+        ? `Sign-in to ${user.loginId} was blocked after ${MFA_POLICY.maxConsecutiveFailures} unsuccessful authenticator verification attempts. Any open sessions were signed out. Contact ${team} to have the block removed. If these attempts weren't you, tell them.`
+        : `Sign-in to ${user.loginId} was blocked after repeated incorrect passwords. Any open sessions were signed out. Contact ${team} to have the block removed. If these attempts weren't you, tell them.`,
+    );
+  }
+
+  /** Records an alert for Security (in-app, plus an email to the monitoring mailbox, simulated). */
+  private raiseAlert(db: Db, a: { userId: string | null; accountId: string; type: NonNullable<AlertRec['type']>; failedAttempts: number; subject: string; summary: string }): AlertRec {
+    const label: Record<NonNullable<AlertRec['type']>, string> = {
+      MFA_BLOCKED: 'Blocked after incorrect codes',
+      PASSWORD_BLOCKED: 'Blocked after incorrect passwords',
+      PASSWORD_FAILURES: 'Repeated incorrect passwords',
+      PASSKEY_FAILURES: 'Repeated passkey failures',
+      PASSKEY_COUNTER: 'Passkey counter went backwards',
+    };
+    const alert: AlertRec = {
+      id: `ALR-${randomToken(4).toUpperCase()}`,
+      at: this.now(),
+      ...a,
+      status: 'open',
+      resolvedBy: null,
+      resolvedAt: null,
+      resolution: null,
+      email: { to: TECH_ALERT_MAILBOX, subject: `[Mobi security] ${label[a.type]}: ${a.subject}`, status: 'simulated' },
+    };
+    db.alerts.unshift(alert);
+    db.alerts = db.alerts.slice(0, 500);
+    this.audit(db, 'TECH_ALERT_RAISED', { userId: a.userId ?? undefined, accountId: a.accountId || undefined, detail: `${alert.id}; ${a.type}` });
+    return alert;
+  }
+
+  /** PD-05 / PD-21: 10 failed attempts on one login ID within 30 minutes alerts Security (at most every 30 minutes). */
+  private passwordAlert(db: Db, t: ThrottleRec, loginId: string, user: UserRec | undefined) {
+    const now = this.now();
+    const n = (t.attemptsAt ?? []).length;
+    if (n < AUTH_POLICY.loginAlertAttempts || (t.alertedAt && now - t.alertedAt < AUTH_POLICY.loginAlertWindowMs)) return;
+    t.alertedAt = now;
+    this.raiseAlert(db, {
+      userId: user?.id ?? null,
+      accountId: user?.accountId ?? '',
+      type: 'PASSWORD_FAILURES',
+      failedAttempts: n,
+      subject: loginId,
+      summary: `${n} failed sign-in attempts for ${loginId} in 30 minutes${user ? '' : ' (no login with this ID exists)'}.`,
+    });
   }
 
   // ----------------------------------------------------------------- passkeys
@@ -726,20 +891,42 @@ export class AuthServer {
       this.save(db);
       fail(401, 'PASSKEY_UNKNOWN');
     }
+    const owner = db.users.find((u) => u.id === pk!.userId)!;
+    const mfa = db.mfa[owner.id];
+    const now = this.now();
+    // PD-06: passkeys are off for 15 minutes after 5 failures; password + code still work.
+    if ((mfa.passkeyLockedUntil ?? 0) > now) {
+      this.audit(db, 'PASSKEY_FAILED', { userId: owner.id, accountId: owner.accountId, detail: `${purpose}; passkeys temporarily off` });
+      this.save(db);
+      fail(429, 'PASSKEY_LOCKED', { retryAfterSec: Math.ceil((mfa.passkeyLockedUntil! - now) / 1000) });
+    }
     const { rpId, origin } = this.rp();
     try {
       checkClientData(a.clientDataJSON, 'webauthn.get', rec.challenge, origin);
       const { signCount, bytes } = await checkAuthData(a.authenticatorData, rpId);
       if (!(await verifyAssertionSignature(pk!.alg, pk!.publicKey, bytes, a.clientDataJSON, a.signature))) throw new WebAuthnError('signature');
-      // A counter that goes backwards suggests a cloned authenticator (synced passkeys report 0).
-      if (signCount !== 0 && pk!.signCount !== 0 && signCount <= pk!.signCount) throw new WebAuthnError('counter');
-      pk!.signCount = signCount;
+      // PD-25: a counter that goes backwards may mean a cloned authenticator (synced passkeys report 0).
+      // It's recorded as a risk signal for Security, not refused.
+      if (signCount !== 0 && pk!.signCount !== 0 && signCount <= pk!.signCount) {
+        this.audit(db, 'PASSKEY_COUNTER_ANOMALY', { userId: owner.id, accountId: owner.accountId, detail: `"${pk!.name}"; counter ${signCount} after ${pk!.signCount}` });
+        this.raiseAlert(db, { userId: owner.id, accountId: owner.accountId, type: 'PASSKEY_COUNTER', failedAttempts: 0, subject: owner.loginId, summary: `Passkey "${pk!.name}" reported a counter that went backwards (${signCount} after ${pk!.signCount}). It may have been copied.` });
+      } else {
+        pk!.signCount = signCount;
+      }
     } catch (e) {
-      this.audit(db, 'PASSKEY_FAILED', { userId: pk!.userId, detail: `${purpose}; ${(e as Error).message}` });
+      this.audit(db, 'PASSKEY_FAILED', { userId: owner.id, accountId: owner.accountId, detail: `${purpose}; ${(e as Error).message}` });
+      mfa.passkeyFailures = [...(mfa.passkeyFailures ?? []).filter((x) => now - x < AUTH_POLICY.passkeyWindowMs), now];
+      if (mfa.passkeyFailures.length >= AUTH_POLICY.passkeyMaxFailures) {
+        mfa.passkeyLockedUntil = now + AUTH_POLICY.passkeyLockMs;
+        mfa.passkeyFailures = [];
+        this.audit(db, 'PASSKEY_LOCKED', { userId: owner.id, accountId: owner.accountId, detail: `${AUTH_POLICY.passkeyMaxFailures} failed passkey checks in 15 minutes; passkeys off for 15 minutes` });
+        this.raiseAlert(db, { userId: owner.id, accountId: owner.accountId, type: 'PASSKEY_FAILURES', failedAttempts: AUTH_POLICY.passkeyMaxFailures, subject: owner.loginId, summary: `${AUTH_POLICY.passkeyMaxFailures} failed passkey checks in 15 minutes. Passkeys are off for 15 minutes; password and authenticator code still work.` });
+      }
       this.save(db);
       fail(401, 'PASSKEY_INVALID');
     }
-    pk!.lastUsedAt = this.now();
+    mfa.passkeyFailures = [];
+    pk!.lastUsedAt = now;
     return pk!;
   }
 
@@ -760,10 +947,11 @@ export class AuthServer {
       this.save(db);
       fail(403, 'WRONG_PORTAL');
     }
-    if (db.mfa[user.id]?.blockedAt) {
+    const blocked = db.mfa[user.id];
+    if (blocked?.blockedAt) {
       this.audit(db, 'LOGIN_BLOCKED_MFA', { userId: user.id, accountId: account.id, detail: 'passkey' });
       this.save(db);
-      fail(423, 'MFA_BLOCKED');
+      fail(423, 'MFA_BLOCKED', { blockReason: blocked.blockReason ?? 'TOTP_FAILURE' });
     }
     delete db.loginThrottle[user.loginId.toUpperCase()];
     this.audit(db, 'LOGIN_SUCCESS', { userId: user.id, accountId: account.id, detail: `passkey "${pk.name}"` });
@@ -824,10 +1012,25 @@ export class AuthServer {
     return { secret, otpauthUri: otpauthUri(secret, user.loginId), issuer: TOTP.issuer, accountLabel: user.loginId };
   }
 
-  /** Sends a security notification through the (simulated) approved channel: email. */
-  private notify(db: Db, user: UserRec, subject: string, body: string) {
-    this.audit(db, 'NOTIFICATION_SENT', { userId: user.id, accountId: user.accountId, actor: 'System (email)', detail: subject });
-    this.opts.sendEmail({ to: user.email, subject, body });
+  /**
+   * Sends a security email through the (simulated) email service and records the outcome
+   * (FR-09.17, FR-10.18). A failed email is recorded, never retried automatically, and never
+   * reverses the action that triggered it.
+   */
+  private notify(db: Db, user: UserRec, subject: string, body: string): 'sent' | 'failed' {
+    let failure: string | null = null;
+    if (user.demo === 'otp-delivery-failure') failure = 'Mail server rejected the message (simulated)';
+    else {
+      try {
+        this.opts.sendEmail({ to: user.email, subject, body });
+      } catch (e) {
+        failure = (e as Error)?.message || 'Email service error';
+      }
+    }
+    (db.notices ??= []).unshift({ id: `NTF-${randomToken(4).toUpperCase()}`, userId: user.id, at: this.now(), to: user.email, subject, body, delivery: failure ? 'failed' : 'sent', failureReason: failure });
+    db.notices = db.notices.slice(0, 1000);
+    this.audit(db, failure ? 'NOTIFICATION_FAILED' : 'NOTIFICATION_SENT', { userId: user.id, accountId: user.accountId, actor: 'System (email)', detail: failure ? `${subject}; ${failure}` : subject });
+    return failure ? 'failed' : 'sent';
   }
 
   // ------------------------------------------------- account security (signed in)
@@ -836,56 +1039,120 @@ export class AuthServer {
     const db = this.load();
     const { user } = await this.requireSession(db, token, true);
     const m = db.mfa[user.id];
+    const cooldown = m.deviceChange?.cooldownUntil ?? 0;
     return {
       status: m.blockedAt ? 'blocked' : m.status,
       enrolledAt: m.enrolledAt,
       lastUsedAt: m.lastUsedAt,
       passkeys: (db.passkeys ?? []).filter((p) => p.userId === user.id).map((p) => ({ id: p.id, name: p.name, createdAt: p.createdAt, lastUsedAt: p.lastUsedAt })),
+      deviceChangeBlockedUntil: cooldown > this.now() ? cooldown : null,
+      notices: (db.notices ?? [])
+        .filter((n) => n.userId === user.id)
+        .slice(0, 10)
+        .map((n) => ({ id: n.id, at: n.at, subject: n.subject, body: n.body, to: n.to, delivery: n.delivery, failureReason: n.failureReason })),
     };
   }
 
-  /** FR-06 step 1: verify the current authenticator, then show a new one to register. */
+  /**
+   * FR-09 step 1: verify the current authenticator (3 tries), then show a new one to register (valid 5 minutes).
+   * These failures are separate from the sign-in block; the 3rd starts a 15-minute wait.
+   */
   private async replaceStart(token: string | null, body: any): Promise<ReplaceAuthenticatorStart> {
     const code = typeof body?.code === 'string' ? body.code.trim() : '';
     if (!/^\d{6}$/.test(code)) fail(400, 'VALIDATION_FAILED');
     const db = this.load();
     const { user } = await this.requireSession(db, token, true);
-    await this.checkCurrentCode(db, user, code, 'step_up');
+    const mfa = db.mfa[user.id];
+    if (mfa.status !== 'active' || !mfa.secretEnc) fail(409, 'MFA_REQUIRED');
+    if (mfa.blockedAt) fail(423, 'MFA_BLOCKED', { blockReason: mfa.blockReason ?? 'TOTP_FAILURE' });
+    const now = this.now();
+    const dc = (mfa.deviceChange ??= { currentFailures: 0, cooldownUntil: 0 });
+    if (dc.cooldownUntil > now) fail(429, 'DEVICE_CHANGE_COOLDOWN', { retryAfterSec: Math.ceil((dc.cooldownUntil - now) / 1000) });
+    const previous = db.stepUps.find((s) => s.userId === user.id && s.purpose === 'replace');
+    if (previous) {
+      this.audit(db, previous.expiresAt <= now ? 'AUTHENTICATOR_CHANGE_EXPIRED' : 'AUTHENTICATOR_CHANGE_ABANDONED', { userId: user.id, accountId: user.accountId, detail: 'new authenticator was not verified' });
+      db.stepUps = db.stepUps.filter((s) => s !== previous);
+    }
+    const { step, replay } = await verifyTotp(await this.vault.decrypt(mfa.secretEnc!), code, now, mfa.lastStep);
+    if (step === null) {
+      if (replay) {
+        this.audit(db, 'MFA_CODE_REUSED', { userId: user.id, accountId: user.accountId, detail: 'authenticator change' });
+        this.save(db);
+        fail(400, 'MFA_CODE_REUSED');
+      }
+      dc.currentFailures += 1;
+      this.deviceChangeFailure(db, user, 'current', dc.currentFailures);
+    }
+    mfa.lastStep = step!;
+    mfa.lastUsedAt = now;
+    mfa.failures = 0;
+    dc.currentFailures = 0;
     const secret = generateTotpSecret();
     const replaceToken = randomToken();
-    db.stepUps = db.stepUps.filter((s) => !(s.userId === user.id && s.purpose === 'replace'));
-    db.stepUps.push({ tokenHash: await sha256Hex(replaceToken), userId: user.id, purpose: 'replace', expiresAt: this.now() + MFA_POLICY.stepUpTtlMs, pendingSecretEnc: await this.vault.encrypt(secret), attempts: 0 });
-    this.audit(db, 'AUTHENTICATOR_REPLACEMENT_STARTED', { userId: user.id, accountId: user.accountId });
+    db.stepUps.push({ tokenHash: await sha256Hex(replaceToken), userId: user.id, purpose: 'replace', expiresAt: now + MFA_POLICY.deviceChangeSetupMs, pendingSecretEnc: await this.vault.encrypt(secret), attempts: 0 });
+    this.audit(db, 'AUTHENTICATOR_CHANGE_STARTED', { userId: user.id, accountId: user.accountId, detail: 'current authenticator verified; new one valid 5 minutes' });
     this.save(db);
-    return { replaceToken, ...this.enrolment(secret, user) };
+    return { replaceToken, expiresInSec: MFA_POLICY.deviceChangeSetupMs / 1000, ...this.enrolment(secret, user) };
   }
 
-  /** FR-06 step 2: the new authenticator must be verified before it replaces (and revokes) the old one. */
+  /** FR-09: a wrong code at either stage. The 3rd ends the change and starts a 15-minute wait. Emails on each. */
+  private deviceChangeFailure(db: Db, user: UserRec, stage: 'current' | 'new', failures: number): never {
+    const mfa = db.mfa[user.id];
+    const dc = (mfa.deviceChange ??= { currentFailures: 0, cooldownUntil: 0 });
+    const label = stage === 'current' ? 'current' : 'new';
+    this.audit(db, 'AUTHENTICATOR_CHANGE_CODE_FAILED', { userId: user.id, accountId: user.accountId, detail: `${label} authenticator; attempt ${failures} of ${MFA_POLICY.deviceChangeAttempts}` });
+    if (failures >= MFA_POLICY.deviceChangeAttempts) {
+      dc.cooldownUntil = this.now() + MFA_POLICY.deviceChangeCooldownMs;
+      dc.currentFailures = 0;
+      db.stepUps = db.stepUps.filter((s) => !(s.userId === user.id && s.purpose === 'replace'));
+      this.audit(db, 'AUTHENTICATOR_CHANGE_BLOCKED', { userId: user.id, accountId: user.accountId, detail: `${label} authenticator; ${failures} incorrect codes; retry in 15 minutes` });
+      this.notify(db, user, 'Authenticator change stopped on your Mobi account', `An authenticator change for ${user.loginId} was stopped after ${failures} incorrect codes from the ${label} authenticator. Your existing authenticator still works. You can try again in 15 minutes. If this wasn't you, contact Mobi Support.`);
+      this.save(db);
+      fail(429, 'DEVICE_CHANGE_COOLDOWN', { retryAfterSec: MFA_POLICY.deviceChangeCooldownMs / 1000, stage });
+    }
+    this.notify(db, user, 'Incorrect code during authenticator change', `An incorrect code from the ${label} authenticator was entered while changing the authenticator for ${user.loginId} (attempt ${failures} of ${MFA_POLICY.deviceChangeAttempts}). If this wasn't you, contact Mobi Support.`);
+    this.save(db);
+    return fail(400, 'MFA_CODE_INVALID', { attemptsRemaining: MFA_POLICY.deviceChangeAttempts - failures, stage });
+  }
+
+  /**
+   * FR-09 step 2: the new authenticator must be verified before it replaces the old one.
+   * Then every session (this one too) ends and the user signs in again with the new authenticator.
+   */
   private async replaceConfirm(token: string | null, body: any): Promise<null> {
     const code = typeof body?.code === 'string' ? body.code.trim() : '';
     if (!/^\d{6}$/.test(code)) fail(400, 'VALIDATION_FAILED');
     const db = this.load();
     const { user } = await this.requireSession(db, token, true);
-    const rec = await this.findStepUp(db, user.id, 'replace', body?.replaceToken);
-    const { step } = await verifyTotp(await this.vault.decrypt(rec.pendingSecretEnc!), code, this.now(), -1);
-    if (step === null) {
-      rec.attempts += 1;
-      this.audit(db, 'MFA_SETUP_CODE_FAILED', { userId: user.id, accountId: user.accountId, detail: 'replacement' });
-      if (rec.attempts >= MFA_POLICY.setupMaxAttempts) {
-        db.stepUps = db.stepUps.filter((s) => s !== rec);
-        this.save(db);
-        fail(429, 'MFA_SETUP_ATTEMPTS_EXCEEDED');
-      }
+    const hash = typeof body?.replaceToken === 'string' && body.replaceToken ? await sha256Hex(body.replaceToken) : '';
+    const rec = db.stepUps.find((s) => s.tokenHash === hash && s.userId === user.id && s.purpose === 'replace');
+    if (!rec) fail(403, 'STEP_UP_REQUIRED');
+    const r = rec!;
+    if (r.expiresAt <= this.now()) {
+      // FR-09.8: expired setup. No email for an expiry.
+      db.stepUps = db.stepUps.filter((s) => s !== r);
+      this.audit(db, 'AUTHENTICATOR_CHANGE_EXPIRED', { userId: user.id, accountId: user.accountId, detail: 'new authenticator not verified within 5 minutes' });
       this.save(db);
-      fail(400, 'MFA_CODE_INVALID', { attemptsRemaining: MFA_POLICY.setupMaxAttempts - rec.attempts });
+      fail(410, 'DEVICE_CHANGE_EXPIRED');
+    }
+    const { step } = await verifyTotp(await this.vault.decrypt(r.pendingSecretEnc!), code, this.now(), -1);
+    if (step === null) {
+      r.attempts += 1;
+      this.deviceChangeFailure(db, user, 'new', r.attempts);
     }
     const mfa = db.mfa[user.id];
-    mfa.secretEnc = rec.pendingSecretEnc;
+    mfa.secretEnc = r.pendingSecretEnc;
     mfa.enrolledAt = this.now();
+    mfa.lastUsedAt = this.now();
     mfa.lastStep = step!;
-    db.stepUps = db.stepUps.filter((s) => s !== rec);
-    this.audit(db, 'AUTHENTICATOR_REPLACED', { userId: user.id, accountId: user.accountId, detail: 'previous authenticator revoked' });
-    this.notify(db, user, 'Your Mobi authenticator was replaced', `A new authenticator app was registered for ${user.loginId}, and the previous one no longer works. If this wasn't you, contact Mobi Support immediately.`);
+    mfa.failures = 0;
+    mfa.deviceChange = { currentFailures: 0, cooldownUntil: 0 };
+    db.stepUps = db.stepUps.filter((s) => s.userId !== user.id);
+    db.challenges = db.challenges.filter((c) => c.userId !== user.id);
+    this.audit(db, 'AUTHENTICATOR_REPLACED', { userId: user.id, accountId: user.accountId, detail: 'new authenticator verified; previous one revoked' });
+    const revoked = this.revokeSessions(db, (s) => s.userId === user.id, 'AUTHENTICATOR_CHANGED');
+    this.audit(db, 'SESSIONS_INVALIDATED', { userId: user.id, accountId: user.accountId, detail: `${revoked} session(s) ended; authenticator changed` });
+    this.notify(db, user, 'Your Mobi authenticator was changed', `A new authenticator app was registered for ${user.loginId}, and the previous one no longer works. All sessions were signed out. If this wasn't you, contact Mobi Support immediately.`);
     this.save(db);
     return null;
   }
@@ -899,34 +1166,64 @@ export class AuthServer {
 
   // ------------------------------------------- security administration (staff)
 
-  private async requireStaff(db: Db, token: string | null, roleHeader: string | null, allowed: SecurityRole[]) {
+  /**
+   * PD-17: who may administer MFA. Customer Support and Tech Ops act on merchant users; Security Admin
+   * acts on Mobi staff (and can view everything). With fixed teams a login acts only as its own team;
+   * only the prototype admin chooses with "View as". Otherwise the screen's choice applies (tests).
+   */
+  private async requireStaff(db: Db, token: string | null, roleHeader: string | null, allowed: AdminRole[] = ['cs', 'techops', 'security']) {
     const { user } = await this.requireSession(db, token, true);
     // Merchant users never reach internal administration, whatever role header they send.
     if (user.portal === 'merchant') fail(403, 'ROLE_NOT_PERMITTED');
-    const requested = roleHeader === 'support' || roleHeader === 'security' ? roleHeader : null;
-    // With fixed teams, Mobi Support and Security Admin logins act only as their team; only the
-    // prototype admin may choose with "View as". Otherwise the screen's choice applies (tests).
     const team = user.team ?? 'cs';
-    const role = !this.opts.fixedTeams || team === 'admin' ? requested : team === 'support' || team === 'security' ? team : null;
+    const own: AdminRole | null = team === 'security' ? 'security' : team === 'techops' ? 'techops' : team === 'cs' || team === 'sales' ? 'cs' : null;
+    const requested: AdminRole | null = roleHeader === 'cs' || roleHeader === 'techops' || roleHeader === 'security' ? roleHeader : null;
+    const role = !this.opts.fixedTeams || team === 'admin' ? requested : own;
     if (!role || !allowed.includes(role)) fail(403, 'ROLE_NOT_PERMITTED');
-    return { user, role: role!, actor: `${user.name} (${SECURITY_ROLE_LABEL[role!]})` };
+    return { user, role: role!, actor: `${user.name} (${ADMIN_ROLE_LABEL[role!]})` };
   }
 
-  private targetUser(db: Db, staff: UserRec, userId: string): UserRec {
+  /** Merchant users for Customer Support / Tech Ops; Mobi staff for Security Admin. */
+  private canActOn(role: AdminRole, target: UserRec) {
+    return role === 'security' ? target.portal !== 'merchant' : target.portal === 'merchant';
+  }
+
+  private targetUser(db: Db, staff: UserRec, role: AdminRole, userId: string): UserRec {
     const target = db.users.find((u) => u.id === userId);
     if (!target) fail(404, 'NOT_FOUND');
-    // Nobody can reset or unblock their own second factor.
+    // Nobody can reset or unblock their own sign-in.
     if (target!.id === staff.id) fail(403, 'ROLE_NOT_PERMITTED');
+    if (!this.canActOn(role, target!)) fail(403, 'ROLE_NOT_PERMITTED');
     return target!;
+  }
+
+  private loginState(db: Db, u: UserRec): LoginState {
+    const account = db.accounts.find((a) => a.id === u.accountId)!;
+    if (this.statusDenial(account.status, u.status)) return 'SUSPENDED';
+    if (db.mfa[u.id]?.blockedAt) return 'BLOCKED';
+    if (u.invite && !u.invite.acceptedAt) return 'PENDING_ACTIVATION';
+    return 'ACTIVE';
+  }
+
+  /** Users this role can see: Security Admin sees everyone; Customer Support and Tech Ops see merchant users. */
+  private visibleUsers(db: Db, role: AdminRole) {
+    return db.users.filter((u) => role === 'security' || u.portal === 'merchant');
+  }
+
+  private caseView(db: Db, c: RecoveryCaseRec): RecoveryCaseView {
+    const u = db.users.find((x) => x.id === c.userId);
+    return { ...c, userName: u?.name ?? c.userId, loginId: u?.loginId ?? '', email: u?.email ?? '' };
   }
 
   private async securityOverview(token: string | null, roleHeader: string | null): Promise<SecurityOverview> {
     const db = this.load();
-    await this.requireStaff(db, token, roleHeader, ['support', 'security']);
+    const { role } = await this.requireStaff(db, token, roleHeader);
+    const visible = this.visibleUsers(db, role);
+    const ids = new Set(visible.map((u) => u.id));
     const users = new Map(db.users.map((u) => [u.id, u]));
     return {
       // Admins see status only, never authenticator secrets (FR-07).
-      users: db.users.map((u) => {
+      users: visible.map((u) => {
         const m = db.mfa[u.id];
         const account = db.accounts.find((a) => a.id === u.accountId)!;
         return {
@@ -944,23 +1241,34 @@ export class AuthServer {
           lastUsedAt: m.lastUsedAt,
           failedAttempts: m.failures,
           blockedAt: m.blockedAt,
-          openRequestId: db.resetRequests.find((r) => r.userId === u.id && r.status === 'open')?.id ?? null,
+          blockReason: m.blockedAt ? (m.blockReason ?? 'TOTP_FAILURE') : null,
+          loginState: this.loginState(db, u),
+          passkeys: (db.passkeys ?? []).filter((p) => p.userId === u.id).length,
+          canAct: this.canActOn(role, u),
         };
       }),
-      requests: db.resetRequests.map((r) => ({ ...r, userName: users.get(r.userId)?.name ?? r.userId, loginId: users.get(r.userId)?.loginId ?? '' })),
-      alerts: db.alerts.map((a) => ({ ...a, type: 'MFA_BLOCKED' as const, userName: users.get(a.userId)?.name ?? a.userId, loginId: users.get(a.userId)?.loginId ?? '' })),
+      cases: (db.cases ?? []).filter((c) => ids.has(c.userId)).map((c) => this.caseView(db, c)),
+      // Alerts on unknown login IDs go to Security Admin only.
+      alerts: db.alerts
+        .filter((a) => (a.userId ? ids.has(a.userId) : role === 'security'))
+        .map((a) => {
+          const u = a.userId ? users.get(a.userId) : undefined;
+          return { ...a, type: a.type ?? 'MFA_BLOCKED', userName: u?.name ?? 'Unknown login ID', loginId: u?.loginId ?? a.subject ?? '', accountId: a.accountId ?? '' };
+        }),
     };
   }
 
   private async securityAudit(token: string | null, roleHeader: string | null): Promise<SecurityAuditView[]> {
     const db = this.load();
-    await this.requireStaff(db, token, roleHeader, ['support', 'security']);
+    const { role } = await this.requireStaff(db, token, roleHeader);
+    const ids = new Set(this.visibleUsers(db, role).map((u) => u.id));
     const users = new Map(db.users.map((u) => [u.id, u]));
     return db.audit
-      .filter((e) => SECURITY_EVENT_TYPES.has(e.type))
+      .filter((e) => SECURITY_EVENT_CATEGORY[e.type] && (e.userId ? ids.has(e.userId) : role === 'security'))
       .reverse()
       .map((e) => ({
         at: e.at,
+        category: SECURITY_EVENT_CATEGORY[e.type],
         type: e.type,
         actor: e.actor ?? null,
         userName: e.userId ? (users.get(e.userId)?.name ?? null) : null,
@@ -976,7 +1284,7 @@ export class AuthServer {
     const code = typeof body?.code === 'string' ? body.code.trim() : '';
     if (!code) fail(400, 'VALIDATION_FAILED');
     const db = this.load();
-    const { user, actor } = await this.requireStaff(db, token, roleHeader, ['support', 'security']);
+    const { user, actor } = await this.requireStaff(db, token, roleHeader);
     await this.checkSecondFactor(db, user, code, 'step_up');
     const stepUpToken = randomToken();
     db.stepUps = db.stepUps.filter((s) => !(s.userId === user.id && s.purpose === 'admin'));
@@ -986,80 +1294,92 @@ export class AuthServer {
     return { stepUpToken, expiresInSec: MFA_POLICY.stepUpTtlMs / 1000 };
   }
 
-  /** FR-05: Mobi Support opens the lost-device request. */
-  private async createResetRequest(token: string | null, roleHeader: string | null, body: any) {
+  /**
+   * FR-08 authenticator reset and FR-10 unblock. One person, end to end: they record whether the
+   * user's registered email was verified and why. Each request gets a Recovery Request ID; when
+   * the email is NOT verified the case is recorded as rejected and nothing changes.
+   */
+  private async recover(token: string | null, roleHeader: string | null, userId: string, kind: 'mfa_reset' | 'unblock', body: any): Promise<RecoveryCaseView> {
     const db = this.load();
-    const { user: staff, actor } = await this.requireStaff(db, token, roleHeader, ['support']);
+    const { user: staff, role, actor } = await this.requireStaff(db, token, roleHeader);
     await this.findStepUp(db, staff.id, 'admin', body?.stepUpToken);
-    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
-    const reference = typeof body?.reference === 'string' ? body.reference.trim() : '';
-    if (!reason || reason.length > 500 || !reference || reference.length > 64) fail(400, 'VALIDATION_FAILED');
-    const target = this.targetUser(db, staff, body?.userId);
-    if (db.resetRequests.some((r) => r.userId === target.id && r.status === 'open')) fail(409, 'RESET_REQUEST_EXISTS');
-    const rec: ResetRequestRec = {
-      id: `RST-${String(db.resetRequests.length + 1).padStart(4, '0')}`,
-      userId: target.id,
-      status: 'open',
-      reason,
-      reference,
-      requestedBy: actor,
-      requestedAt: this.now(),
-      completedBy: null,
-      completedAt: null,
-      verificationMethod: null,
-    };
-    db.resetRequests.unshift(rec);
-    this.audit(db, 'MFA_RESET_REQUESTED', { userId: target.id, accountId: target.accountId, actor, reason, detail: `${rec.id}; ref=${reference}` });
-    this.save(db);
-    return { id: rec.id };
-  }
-
-  /** FR-05/FR-07: Security Admin completes identity verification and resets the authenticator. */
-  private async adminReset(token: string | null, roleHeader: string | null, userId: string, body: any): Promise<null> {
-    const db = this.load();
-    const { user: staff, actor } = await this.requireStaff(db, token, roleHeader, ['security']);
-    await this.findStepUp(db, staff.id, 'admin', body?.stepUpToken);
-    const target = this.targetUser(db, staff, userId);
-    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
-    const method = typeof body?.verificationMethod === 'string' ? body.verificationMethod.trim() : '';
-    if (body?.identityVerified !== true || !method || method.length > 200 || !reason || reason.length > 500) fail(400, 'VALIDATION_FAILED');
-    const request = db.resetRequests.find((r) => r.userId === target.id && r.status === 'open' && r.id === body?.requestId);
-    if (!request) fail(409, 'RESET_REQUEST_REQUIRED');
-
-    // The old secret is deleted; the user must register a new authenticator.
-    db.mfa[target.id] = emptyMfa();
-    const passkeysRemoved = (db.passkeys ?? []).filter((p) => p.userId === target.id).length;
-    db.passkeys = (db.passkeys ?? []).filter((p) => p.userId !== target.id);
-    if (passkeysRemoved) this.audit(db, 'PASSKEY_REMOVED', { userId: target.id, accountId: target.accountId, detail: `admin reset; ${passkeysRemoved} passkey(s)` });
-    db.challenges = db.challenges.filter((c) => c.userId !== target.id);
-    db.stepUps = db.stepUps.filter((s) => s.userId !== target.id);
-    const revoked = this.revokeSessions(db, (s) => s.userId === target.id, 'MFA_RESET');
-    request!.status = 'completed';
-    request!.completedBy = actor;
-    request!.completedAt = this.now();
-    request!.verificationMethod = method;
-    this.resolveAlerts(db, target.id, actor, 'Authenticator reset');
-    this.audit(db, 'IDENTITY_VERIFIED', { userId: target.id, accountId: target.accountId, actor, detail: `${request!.id}; method=${method}` });
-    this.audit(db, 'MFA_RESET', { userId: target.id, accountId: target.accountId, actor, reason, detail: `${request!.id}; sessions_revoked=${revoked}` });
-    this.notify(db, target, 'Your Mobi MFA was reset', `Mobi reset MFA for ${target.loginId} (request ${request!.id}). The next time you sign in you must register a new authenticator app. If you didn't ask for this, contact Mobi Support immediately.`);
-    this.save(db);
-    return null;
-  }
-
-  /** FR-03/FR-07: authorised manual waive-off of a security block, with a recorded reason. */
-  private async adminWaive(token: string | null, roleHeader: string | null, userId: string, body: any): Promise<null> {
-    const db = this.load();
-    const { user: staff, actor } = await this.requireStaff(db, token, roleHeader, ['security']);
-    await this.findStepUp(db, staff.id, 'admin', body?.stepUpToken);
-    const target = this.targetUser(db, staff, userId);
-    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
-    if (!reason || reason.length > 500) fail(400, 'VALIDATION_FAILED');
+    const target = this.targetUser(db, staff, role, userId);
+    const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+    const ticket = str(body?.ticket);
+    const note = str(body?.verificationNote);
+    const reason = str(body?.reason);
+    const verification = body?.verification === 'VERIFIED' || body?.verification === 'NOT_VERIFIED' ? (body.verification as 'VERIFIED' | 'NOT_VERIFIED') : null;
+    if (!ticket || ticket.length > 64 || !verification || note.length > 300 || !reason || reason.length > 500) fail(400, 'VALIDATION_FAILED');
+    const account = db.accounts.find((a) => a.id === target.accountId)!;
     const mfa = db.mfa[target.id];
-    if (!mfa.blockedAt) fail(409, 'NOT_BLOCKED');
-    mfa.blockedAt = null;
-    mfa.failures = 0;
-    this.resolveAlerts(db, target.id, actor, 'Block waived');
-    this.audit(db, 'MFA_BLOCK_WAIVED', { userId: target.id, accountId: target.accountId, actor, reason });
+    if (kind === 'unblock') {
+      // A suspended or disabled account can't be activated by unblocking (FR-10.17).
+      if (this.statusDenial(account.status, target.status)) fail(409, 'ACCOUNT_SUSPENDED');
+      if (!mfa.blockedAt) fail(409, 'NOT_BLOCKED');
+    } else if (mfa.status !== 'active') {
+      fail(409, 'NOT_ENROLLED');
+    }
+
+    db.cases ??= [];
+    const rec: RecoveryCaseRec = {
+      id: `REC-${String(db.cases.length + 1).padStart(4, '0')}`,
+      kind,
+      userId: target.id,
+      userType: target.portal === 'merchant' ? 'merchant' : 'staff',
+      ticket,
+      verification: verification!,
+      verificationNote: note,
+      reason,
+      outcome: verification === 'VERIFIED' ? 'completed' : 'rejected',
+      blockReason: mfa.blockedAt ? (mfa.blockReason ?? 'TOTP_FAILURE') : null,
+      by: actor,
+      at: this.now(),
+      notification: null,
+    };
+    db.cases.unshift(rec);
+    const ids = { userId: target.id, accountId: target.accountId, actor };
+    this.audit(db, 'RECOVERY_VERIFICATION_RECORDED', { ...ids, detail: `${rec.id}; ${kind === 'mfa_reset' ? 'authenticator reset' : 'unblock'}; email ${verification}; ticket ${ticket}${note ? `; ${note}` : ''}` });
+    if (verification === 'NOT_VERIFIED') {
+      this.audit(db, 'RECOVERY_REJECTED', { ...ids, reason, detail: `${rec.id}; registered email not verified; no change made` });
+      this.save(db);
+      return this.caseView(db, rec);
+    }
+
+    if (kind === 'mfa_reset') {
+      // FR-08: the secret is revoked and MFA is not enrolled; password and account status are unchanged.
+      // A block from incorrect codes ends with the reset (the user can't have codes now); a password block stays.
+      const keepBlock = mfa.blockedAt && mfa.blockReason === 'PASSWORD_FAILURE';
+      db.mfa[target.id] = { ...emptyMfa(), ...(keepBlock ? { blockedAt: mfa.blockedAt, blockReason: mfa.blockReason } : {}) };
+      const passkeysRemoved = (db.passkeys ?? []).filter((p) => p.userId === target.id).length;
+      db.passkeys = (db.passkeys ?? []).filter((p) => p.userId !== target.id);
+      if (passkeysRemoved) this.audit(db, 'PASSKEY_REMOVED', { ...ids, detail: `authenticator reset; ${passkeysRemoved} passkey(s)` });
+      db.challenges = db.challenges.filter((c) => c.userId !== target.id);
+      db.stepUps = db.stepUps.filter((s) => s.userId !== target.id);
+      const revoked = this.revokeSessions(db, (s) => s.userId === target.id, 'MFA_RESET');
+      if (revoked) this.audit(db, 'SESSIONS_INVALIDATED', { ...ids, detail: `${revoked} session(s) ended; authenticator reset` });
+      if (!keepBlock) this.resolveAlerts(db, target.id, actor, `Authenticator reset (${rec.id})`);
+      this.audit(db, 'MFA_RESET', { ...ids, reason, detail: `${rec.id}; secret revoked; new authenticator required at next sign-in${keepBlock ? '; password block still in place' : ''}` });
+      rec.notification = this.notify(db, target, 'Your Mobi authenticator was reset', `Mobi reset the authenticator for ${target.loginId} (request ${rec.id}). Your password hasn't changed. The next time you sign in you'll be asked to set up a new authenticator app. If you didn't ask for this, contact MOBI Support immediately.`);
+    } else {
+      // FR-10: BLOCKED → ACTIVE. Counters reset; password, authenticator and MFA settings unchanged. No session is created.
+      mfa.blockedAt = null;
+      mfa.blockReason = null;
+      mfa.failures = 0;
+      delete db.loginThrottle[target.loginId.toUpperCase()];
+      this.resolveAlerts(db, target.id, actor, `Unblocked (${rec.id})`);
+      this.audit(db, 'ACCOUNT_UNBLOCKED', { ...ids, reason, detail: `${rec.id}; was ${rec.blockReason}; counters reset` });
+      rec.notification = this.notify(db, target, 'Your Mobi account has been unblocked', `Sign-in to ${target.loginId} has been unblocked (request ${rec.id}). You can sign in again with your password and authenticator. If you didn't ask for this, contact MOBI Support immediately.`);
+    }
+    this.save(db);
+    return this.caseView(db, rec);
+  }
+
+  /** PD-22: the passkey suggestion is shown once; after it's dismissed it never appears on its own again. */
+  private async dismissPasskeyPrompt(token: string | null): Promise<null> {
+    const db = this.load();
+    const { user } = await this.requireSession(db, token, false);
+    const u = db.users.find((x) => x.id === user.id)!;
+    u.passkeyPromptDismissedAt ??= this.now();
     this.save(db);
     return null;
   }
@@ -1146,11 +1466,12 @@ export class AuthServer {
       countries: this.countriesFor(account),
       baseCurrency: BASE_CURRENCY,
       // Each app has its own /dashboard (Global Platform or Merchant Portal). Teams without merchant or
-      // transaction work start where their work is: Tech Ops on Partners, Security Admin and Mobi Support on User security.
+      // transaction work start where their work is: Tech Ops on Partners, Security Admin on User security.
       landingPath: user.portal === 'merchant' ? '/dashboard' : (TEAM_LANDING[user.team ?? 'cs'] ?? '/dashboard'),
       portal: user.portal === 'merchant' ? 'merchant' : 'internal',
       merchant: user.portal === 'merchant' && user.merchantId ? { id: user.merchantId, name: this.opts.merchantName?.(user.merchantId) ?? account.name } : null,
       passkeys: (db.passkeys ?? []).filter((p) => p.userId === user.id).length,
+      passkeyPrompt: !(db.passkeys ?? []).some((p) => p.userId === user.id) && !user.passkeyPromptDismissedAt,
       idleExpiresAt: session.lastSeenAt + AUTH_POLICY.sessionIdleMs,
       absoluteExpiresAt: session.absoluteExpiresAt,
     };
@@ -1696,33 +2017,42 @@ export class AuthServer {
         const raw = this.opts.storage.getItem(this.storageKey);
         const existing = raw ? JSON.parse(raw) : null;
         if (existing?.version === DB_VERSION) return;
+        if (existing?.version === 11) {
+          this.upgradeTo12();
+          return;
+        }
         if (existing?.version === 4) {
           await this.migrateToMfa(existing);
           await this.addMissingSeedUsers();
           this.removeRecoveryCodes();
           this.applyTeamsAndCountries();
+          this.upgradeTo12();
           return;
         }
         if (existing?.version === 5 || existing?.version === 6 || existing?.version === 7) {
           await this.addMissingSeedUsers();
           this.removeRecoveryCodes();
           this.applyTeamsAndCountries();
+          this.upgradeTo12();
           return;
         }
         if (existing?.version === 10) {
           await this.addMissingSeedUsers();
           this.applyTeamsAndCountries();
+          this.upgradeTo12();
           return;
         }
         if (existing?.version === 9) {
           // Batch 5A: the Tech Ops login (Host Management).
           await this.addMissingSeedUsers();
           this.applyTeamsAndCountries();
+          this.upgradeTo12();
           return;
         }
         if (existing?.version === 8) {
           await this.addMissingSeedUsers();
           this.applyTeamsAndCountries();
+          this.upgradeTo12();
           return;
         }
         const users: UserRec[] = [];
@@ -1749,6 +2079,47 @@ export class AuthServer {
       })();
     }
     return this.seeded;
+  }
+
+  /**
+   * 12: Mobi Support is removed (Customer Support and Tech Ops recover merchant users), completed
+   * reset requests become recovery cases, and existing blocks are marked as code failures.
+   */
+  private upgradeTo12() {
+    const db = this.load();
+    const gone = new Set(db.users.filter((u) => (u.team as string) === 'support').map((u) => u.id));
+    db.users = db.users.filter((u) => !gone.has(u.id));
+    for (const id of gone) delete db.mfa[id];
+    db.sessions = db.sessions.filter((s) => !gone.has(s.userId));
+    db.passkeys = (db.passkeys ?? []).filter((p) => !gone.has(p.userId));
+    db.challenges = db.challenges.filter((c) => !gone.has(c.userId));
+    db.stepUps = db.stepUps.filter((s) => !gone.has(s.userId));
+    db.cases ??= [];
+    const done = (db.resetRequests ?? []).filter((r) => r.status === 'completed' && !gone.has(r.userId));
+    done.reverse().forEach((r, i) => {
+      const u = db.users.find((x) => x.id === r.userId);
+      db.cases!.unshift({
+        id: `REC-${String(db.cases!.length + 1).padStart(4, '0')}`,
+        kind: 'mfa_reset',
+        userId: r.userId,
+        userType: u?.portal === 'merchant' ? 'merchant' : 'staff',
+        ticket: r.reference,
+        verification: 'VERIFIED',
+        verificationNote: r.verificationMethod ?? '',
+        reason: r.reason,
+        outcome: 'completed',
+        blockReason: null,
+        by: r.completedBy ?? r.requestedBy,
+        at: r.completedAt ?? r.requestedAt,
+        notification: 'sent',
+      });
+      void i;
+    });
+    db.resetRequests = [];
+    for (const m of Object.values(db.mfa)) if (m.blockedAt && !m.blockReason) m.blockReason = 'TOTP_FAILURE';
+    db.version = DB_VERSION;
+    this.audit(db, 'SEED_USERS_ADDED', { detail: `Mobi Support removed (${gone.size} login(s)); ${done.length} reset request(s) moved to recovery cases` });
+    this.save(db);
   }
 
   /** Demo users marked `mfaEnrolled` start with an authenticator; everyone else must set one up. */
@@ -1839,8 +2210,13 @@ export class AuthServer {
     return JSON.parse(this.opts.storage.getItem(this.storageKey)!);
   }
 
+  /**
+   * PD-20: audit records are kept for 12 months. The prototype stores them in the browser, so it
+   * also caps the count to stay within storage limits; a real backend keeps every record.
+   */
   private save(db: Db) {
-    db.audit = db.audit.slice(-500);
+    const cutoff = this.now() - AUTH_POLICY.auditRetentionMs;
+    db.audit = db.audit.filter((e) => e.at >= cutoff).slice(-5000);
     this.opts.storage.setItem(this.storageKey, JSON.stringify(db));
   }
 

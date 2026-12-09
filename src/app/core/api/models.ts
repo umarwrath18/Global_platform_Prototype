@@ -16,7 +16,7 @@ export interface CountryAccess {
 export interface SessionView {
   user: { id: string; loginId: string; name: string; email: string };
   /** Internal users: the team this login works as (`admin` may switch). Null for merchant users. */
-  team: 'sales' | 'risk' | 'cs' | 'finops' | 'support' | 'security' | 'techops' | 'admin' | null;
+  team: 'sales' | 'risk' | 'cs' | 'finops' | 'security' | 'techops' | 'admin' | null;
   account: { id: string; name: string };
   role: { id: string; name: string };
   permissions: string[];
@@ -29,6 +29,8 @@ export interface SessionView {
   merchant: { id: string; name: string } | null;
   /** Passkeys registered by this user (0: none). */
   passkeys?: number;
+  /** PD-22: suggest adding a passkey (once, after sign-in with MFA; never again once dismissed). */
+  passkeyPrompt?: boolean;
   idleExpiresAt: number;
   absoluteExpiresAt: number;
 }
@@ -44,7 +46,7 @@ export interface LoginRequest {
  * A password-only sign-in never creates a session. It returns a short-lived 2FA challenge:
  * - `verify`: the user has an authenticator and must enter a code.
  * - `setup`: the user has no authenticator yet and must register one (mandatory).
- * There are no recovery codes: a user who loses their authenticator contacts Mobi Support.
+ * There are no recovery codes: a user who loses their authenticator contacts Mobi (Customer Support or Tech Ops for merchants, Security Admin for staff).
  */
 export type MfaStage = 'verify' | 'setup';
 
@@ -79,6 +81,21 @@ export interface AccountSecurityView {
   enrolledAt: number | null;
   lastUsedAt: number | null;
   passkeys?: PasskeyView[];
+  /** Set while a new authenticator change can't be started (15 minutes after 3 failed codes). */
+  deviceChangeBlockedUntil?: number | null;
+  /** Security emails sent to this user, newest first (also shown in the portal). */
+  notices?: SecurityNoticeView[];
+}
+
+/** A security notification: sent by email to the user's own registered address and listed in the portal. */
+export interface SecurityNoticeView {
+  id: string;
+  at: number;
+  subject: string;
+  body: string;
+  to: string;
+  delivery: 'sent' | 'failed';
+  failureReason: string | null;
 }
 
 /** A passkey as the user sees it (the public key is never sent back). */
@@ -101,11 +118,20 @@ export interface PasskeyOptions {
 
 export interface ReplaceAuthenticatorStart extends AuthenticatorEnrolment {
   replaceToken: string;
+  /** The new setup must be verified within this time (5 minutes). */
+  expiresInSec: number;
 }
 
-// ---- Security administration (Mobi Support and Security Admin) ----
+// ---- Security administration ----
 
-export type SecurityRole = 'support' | 'security';
+/** Security Admin (Mobi staff recovery and unblocking). Customer Support and Tech Ops handle merchant users. */
+export type SecurityRole = 'security';
+
+/** Why sign-in is blocked: 3 wrong authenticator codes, or a wrong password after a temporary lock. */
+export type BlockReason = 'TOTP_FAILURE' | 'PASSWORD_FAILURE';
+
+/** Sign-in state of a login, as support teams see it. */
+export type LoginState = 'PENDING_ACTIVATION' | 'ACTIVE' | 'BLOCKED' | 'SUSPENDED';
 
 export interface SecurityUserRow {
   userId: string;
@@ -123,35 +149,47 @@ export interface SecurityUserRow {
   lastUsedAt: number | null;
   failedAttempts: number;
   blockedAt: number | null;
-  openRequestId: string | null;
+  blockReason: BlockReason | null;
+  loginState: LoginState;
+  passkeys: number;
+  /** Whether the viewer's team may recover or unblock this login (merchants: CS and Tech Ops; staff: Security Admin). */
+  canAct: boolean;
 }
 
-export interface ResetRequestView {
+/** One recovery (authenticator reset) or unblock case, with its unique Recovery Request ID. */
+export interface RecoveryCaseView {
   id: string;
+  kind: 'mfa_reset' | 'unblock';
   userId: string;
   userName: string;
   loginId: string;
-  status: 'open' | 'completed';
+  email: string;
+  userType: 'merchant' | 'staff';
+  ticket: string;
+  verification: 'VERIFIED' | 'NOT_VERIFIED';
+  verificationNote: string;
   reason: string;
-  reference: string;
-  requestedBy: string;
-  requestedAt: number;
-  completedBy: string | null;
-  completedAt: number | null;
-  verificationMethod: string | null;
+  /** completed: the reset or unblock was done · rejected: not verified, nothing changed. */
+  outcome: 'completed' | 'rejected';
+  blockReason: BlockReason | null;
+  by: string;
+  at: number;
+  notification: 'sent' | 'failed' | null;
 }
 
 export interface SecurityAlertView {
   id: string;
   at: number;
-  userId: string;
+  userId: string | null;
   userName: string;
   loginId: string;
   accountId: string;
-  type: 'MFA_BLOCKED';
+  type: 'MFA_BLOCKED' | 'PASSWORD_BLOCKED' | 'PASSWORD_FAILURES' | 'PASSKEY_FAILURES' | 'PASSKEY_COUNTER';
   failedAttempts: number;
-  /** Email sent to the Tech team (simulated in the prototype). */
+  /** Email sent to the Security / Tech monitoring mailbox (simulated in the prototype). */
   email?: { to: string; subject: string; status: 'simulated' };
+  /** Plain-language summary of what happened. */
+  summary?: string;
   status: 'open' | 'resolved';
   resolvedBy: string | null;
   resolvedAt: number | null;
@@ -160,6 +198,8 @@ export interface SecurityAlertView {
 
 export interface SecurityAuditView {
   at: number;
+  /** recovery: resets and unblocks (kept apart from routine sign-in and MFA events). */
+  category: 'recovery' | 'block' | 'device_change' | 'signin' | 'passkey' | 'notification';
   type: string;
   actor: string | null;
   userName: string | null;
@@ -171,7 +211,7 @@ export interface SecurityAuditView {
 
 export interface SecurityOverview {
   users: SecurityUserRow[];
-  requests: ResetRequestView[];
+  cases: RecoveryCaseView[];
   alerts: SecurityAlertView[];
 }
 
@@ -237,9 +277,12 @@ export type ApiErrorCode =
   | 'MFA_SETUP_ATTEMPTS_EXCEEDED'
   | 'STEP_UP_REQUIRED'
   | 'ROLE_NOT_PERMITTED'
-  | 'RESET_REQUEST_REQUIRED'
-  | 'RESET_REQUEST_EXISTS'
   | 'NOT_BLOCKED'
+  | 'NOT_ENROLLED'
+  | 'PASSKEY_LOCKED'
+  | 'DEVICE_CHANGE_COOLDOWN'
+  | 'DEVICE_CHANGE_EXPIRED'
+  | 'AUTHENTICATOR_CHANGED'
   | 'WRONG_PORTAL';
 
 export interface ApiErrorBody {
@@ -248,4 +291,7 @@ export interface ApiErrorBody {
   attemptsRemaining?: number;
   violations?: string[];
   countryStatus?: CountryStatus;
+  blockReason?: BlockReason;
+  /** Device change: which code failed (current authenticator or the new one). */
+  stage?: 'current' | 'new';
 }

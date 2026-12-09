@@ -52,8 +52,8 @@ export interface SeedUser {
   team?: StaffTeam;
 }
 
-/** Internal teams a login can belong to (merchant teams, Mobi Support, Security Admin) or the prototype admin. */
-export type StaffTeam = 'sales' | 'risk' | 'cs' | 'finops' | 'support' | 'security' | 'techops' | 'admin';
+/** Internal teams a login can belong to (merchant teams, Tech Ops, Security Admin) or the prototype admin. */
+export type StaffTeam = 'sales' | 'risk' | 'cs' | 'finops' | 'security' | 'techops' | 'admin';
 
 export const STAFF_TEAM_LABEL: Record<StaffTeam, string> = {
   sales: 'Customer Support',
@@ -61,7 +61,6 @@ export const STAFF_TEAM_LABEL: Record<StaffTeam, string> = {
   cs: 'Customer Support',
   finops: 'FinOps',
   techops: 'Tech Ops',
-  support: 'Mobi Support',
   security: 'Security Admin (Tech)',
   admin: 'Prototype admin (any team)',
 };
@@ -125,7 +124,6 @@ export const SEED_USERS: SeedUser[] = [
   // One login per internal team (MFA already on), plus a prototype admin who can switch teams.
   { id: 'U-13', accountId: 'GA-1001', loginId: 'MOBI-RISK', name: 'Daniel Tan', email: 'daniel.tan@mobi.example', roleId: 'role-admin', status: 'active', mfaEnrolled: true, team: 'risk' },
   { id: 'U-14', accountId: 'GA-1001', loginId: 'MOBI-CS', name: 'Mei Ling Wong', email: 'meiling.wong@mobi.example', roleId: 'role-admin', status: 'active', mfaEnrolled: true, team: 'cs' },
-  { id: 'U-15', accountId: 'GA-1001', loginId: 'MOBI-SUPPORT', name: 'Priya Nair', email: 'priya.nair@mobi.example', roleId: 'role-admin', status: 'active', mfaEnrolled: true, team: 'support' },
   { id: 'U-16', accountId: 'GA-1001', loginId: 'MOBI-SECURITY', name: 'Wei Jie Chen', email: 'weijie.chen@mobi.example', roleId: 'role-admin', status: 'active', mfaEnrolled: true, team: 'security' },
   { id: 'U-18', accountId: 'GA-1001', loginId: 'MOBI-TECHOPS', name: 'Wei Ling Tan', email: 'weiling.tan@mobi.example', roleId: 'role-admin', status: 'active', mfaEnrolled: true, team: 'techops' },
   { id: 'U-17', accountId: 'GA-1001', loginId: 'MOBI-ADMIN', name: 'Prototype Admin', email: 'prototype.admin@mobi.example', roleId: 'role-admin', status: 'active', mfaEnrolled: true, team: 'admin' },
@@ -138,11 +136,10 @@ export const DEMO_ACCOUNT_GUIDE: { loginId: string; scenario: string; portal?: '
   { loginId: 'LUMI-MERCHANT', scenario: 'Lumi Home Living · no live countries yet · MFA on', portal: 'merchant' },
   { loginId: '123', scenario: 'Customer Support (Sarah Lim) · shows first-time authenticator setup' },
   { loginId: 'MOBI-RISK', scenario: 'Risk · MFA on' },
-  { loginId: 'MOBI-CS', scenario: 'Customer Support (Mei Ling Wong) · register merchants, setup and go-live · MFA on' },
+  { loginId: 'MOBI-CS', scenario: 'Customer Support (Mei Ling Wong) · register merchants, setup and go-live, unblock merchant users · MFA on' },
   { loginId: 'TANJUNG-ADMIN', scenario: 'FinOps · MFA on' },
-  { loginId: 'MOBI-SUPPORT', scenario: 'Mobi Support · MFA on' },
-  { loginId: 'MOBI-SECURITY', scenario: 'Security Admin (Tech) · MFA on' },
-  { loginId: 'MOBI-TECHOPS', scenario: 'Tech Ops · Partners and Routing · MFA on' },
+  { loginId: 'MOBI-SECURITY', scenario: 'Security Admin (Tech) · unblock and reset Mobi staff · MFA on' },
+  { loginId: 'MOBI-TECHOPS', scenario: 'Tech Ops · Partners, Routing, unblock merchant users · MFA on' },
   { loginId: 'MOBI-ADMIN', scenario: 'Prototype admin · can switch teams with "View as" · MFA on' },
   { loginId: 'TANJUNG-VIEWER', scenario: 'Viewer (Customer Support) · MFA on' },
   { loginId: 'LUMI-ADMIN', scenario: 'Account with no active countries · MFA not set up yet' },

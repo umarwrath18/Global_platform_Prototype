@@ -59,22 +59,36 @@ describe('AuthServer', () => {
       expect(b).toEqual(a);
     });
 
-    it('locks progressively after repeated failures, then recovers', async () => {
+    it('PD-05: 5 wrong passwords in 15 minutes lock for 15 minutes; a correct password then clears it', async () => {
       for (let i = 0; i < 3; i++) await login('123', 'wrong');
       expect((await login('123', 'wrong')).body).toEqual({ code: 'INVALID_CREDENTIALS', attemptsRemaining: 1 });
-      expect((await login('123', 'wrong')).body).toEqual({ code: 'LOGIN_LOCKED', retryAfterSec: 60 });
+      expect((await login('123', 'wrong')).body).toEqual({ code: 'LOGIN_LOCKED', retryAfterSec: 900 });
       // Correct password is still refused while locked.
       expect((await login('123')).status).toBe(429);
-      advance(61_000);
-      expect((await login('123', 'wrong')).body).toEqual({ code: 'LOGIN_LOCKED', retryAfterSec: 300 });
-      advance(301_000);
+      advance(901_000);
       expect((await login('123')).status).toBe(200);
       expect((await login('123', 'wrong')).body).toEqual({ code: 'INVALID_CREDENTIALS' });
     });
 
-    it('locks unknown IDs the same way, so lockout does not reveal registration', async () => {
+    it('only counts failures inside the 15-minute window', async () => {
+      for (let i = 0; i < 4; i++) await login('123', 'wrong');
+      advance(16 * 60_000);
+      expect((await login('123', 'wrong')).body).toEqual({ code: 'INVALID_CREDENTIALS' });
+    });
+
+    it('FR-10: a wrong password after a temporary lock blocks sign-in (PASSWORD_FAILURE)', async () => {
+      for (let i = 0; i < 5; i++) await login('123', 'wrong');
+      advance(901_000);
+      expect(await login('123', 'wrong')).toEqual({ status: 423, body: { code: 'MFA_BLOCKED', blockReason: 'PASSWORD_FAILURE' } });
+      // Blocked even with the right password, after the lock would have ended.
+      expect(await login('123')).toEqual({ status: 423, body: { code: 'MFA_BLOCKED', blockReason: 'PASSWORD_FAILURE' } });
+    });
+
+    it('locks and blocks unknown IDs the same way, so the response does not reveal registration', async () => {
       for (let i = 0; i < 4; i++) await login('GHOST', 'x');
-      expect((await login('GHOST', 'x')).body).toEqual({ code: 'LOGIN_LOCKED', retryAfterSec: 60 });
+      expect((await login('GHOST', 'x')).body).toEqual({ code: 'LOGIN_LOCKED', retryAfterSec: 900 });
+      advance(901_000);
+      expect(await login('GHOST', 'x')).toEqual({ status: 423, body: { code: 'MFA_BLOCKED', blockReason: 'PASSWORD_FAILURE' } });
     });
 
     it.each([

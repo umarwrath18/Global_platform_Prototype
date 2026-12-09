@@ -6,24 +6,26 @@ import { StaffRole } from './merchant-models';
 const ROLE_KEY = 'mobi.gp.demoActingRole';
 const SECURITY_ROLE_KEY = 'mobi.gp.demoSecurityRole';
 
-/** Tech Ops manages hosts (Host Management); like Support and Security, it has no merchant permissions. */
+/** Tech Ops manages hosts (Host Management); like Security Admin, it has no merchant permissions. */
 export type TechRole = 'techops';
 export type ActingRole = StaffRole | SecurityRole | TechRole;
 
 export const TECH_ROLE_LABEL: Record<TechRole, string> = { techops: 'Tech Ops' };
 
 export const SECURITY_ROLE_LABEL: Record<SecurityRole, string> = {
-  support: 'Mobi Support',
   security: 'Security Admin (Tech)',
 };
+
+/** Who acts on the User security page: Customer Support and Tech Ops for merchant users, Security Admin for Mobi staff. */
+export type UserSecurityRole = 'cs' | 'techops' | 'security';
 
 /**
  * The team the signed-in user acts as. Each login has a fixed team (from the server) that the
  * backend enforces; only the prototype admin login may switch with "View as" (PROTOTYPE ONLY –
  * in production the team comes from the user's permissions and the switcher is removed).
  *
- * Merchant pages read `role()` (a merchant team). Support and Security Admin are kept apart in
- * `securityRole()` and only unlock the User security page; they grant no merchant permissions.
+ * Merchant pages read `role()` (a merchant team). Security Admin is kept apart in `securityRole()`;
+ * it grants no merchant permissions. `userSecurityRole()` says who may use the User security page.
  */
 @Injectable({ providedIn: 'root' })
 export class StaffRoleService {
@@ -42,21 +44,28 @@ export class StaffRoleService {
   });
   readonly securityRole = computed<SecurityRole | null>(() => {
     const t = this.team();
-    if (t === 'support' || t === 'security') return t;
+    if (t === 'security') return t;
     const s = t === 'admin' || t === null ? this.securityState() : null;
-    return s === 'support' || s === 'security' ? s : null;
+    return s === 'security' ? s : null;
   });
   /** True when acting as Tech Ops (the Tech Ops login, or the prototype admin viewing as it). */
   readonly techOps = computed(() => {
     const t = this.team();
     return t === 'techops' || ((t === 'admin' || t === null) && this.securityState() === 'techops');
   });
+  /** User security: Customer Support and Tech Ops recover and unblock merchant users; Security Admin, Mobi staff. Others: no access. */
+  readonly userSecurityRole = computed<UserSecurityRole | null>(() => {
+    if (this.securityRole()) return 'security';
+    if (this.techOps()) return 'techops';
+    const t = this.team();
+    return (t === 'cs' || t === 'sales' || t === 'admin' || t === null) && this.role() === 'cs' ? 'cs' : null;
+  });
   /** What the "View as" switcher (or the fixed team label) shows. */
   readonly acting = computed<ActingRole>(() => this.securityRole() ?? (this.techOps() ? 'techops' : this.role()));
 
   set(role: ActingRole) {
     if (!this.canSwitch()) return;
-    if (role === 'support' || role === 'security' || role === 'techops') {
+    if (role === 'security' || role === 'techops') {
       this.securityState.set(role);
     } else {
       this.securityState.set(null);
@@ -84,7 +93,7 @@ export class StaffRoleService {
   private readSecurity(): SecurityRole | TechRole | null {
     try {
       const v = localStorage.getItem(SECURITY_ROLE_KEY);
-      return v === 'support' || v === 'security' || v === 'techops' ? v : null;
+      return v === 'security' || v === 'techops' ? v : null;
     } catch {
       return null;
     }

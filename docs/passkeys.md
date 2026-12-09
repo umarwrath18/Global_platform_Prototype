@@ -10,7 +10,7 @@ modern browsers and phones: no vendor, no licence, no per-use cost.
 | Role at sign-in | **Full sign-in**: a passkey counts as both factors (the device you have + biometric / PIN). Password + authenticator code stays as the fallback. |
 | Who | **Everyone, optional**: merchant and staff logins. Can be made mandatory for staff later. |
 | Sensitive actions | **Passkey or code**: every "Confirm it's you" prompt offers **Use passkey instead**. |
-| Recovery | Unchanged: lost device → authenticator app, or Mobi Support → Security Admin reset (the reset also removes all the user's passkeys). |
+| Recovery | Lost device → Customer Support / Tech Ops (merchants) or Security Admin (staff) reset the authenticator, which also removes all the user's passkeys. See [sign-in-recovery-and-blocks.md](sign-in-recovery-and-blocks.md) for passkey limits (PD-06), counter signals (PD-25) and the one-time suggestion (PD-22). |
 
 ## Screens
 - **Login** (both apps): **Sign in with a passkey** below the password form.

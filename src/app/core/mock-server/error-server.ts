@@ -123,8 +123,8 @@ interface Who {
   label: string;
 }
 
-const VIEW_TEAMS = ['cs', 'sales', 'risk', 'finops', 'support', 'techops', 'admin'];
-const TEAM_LABEL: Record<string, string> = { sales: 'Customer Support', cs: 'Customer Support', risk: 'Risk', finops: 'FinOps', support: 'Mobi Support', techops: 'Tech Ops', admin: 'Prototype admin' };
+const VIEW_TEAMS = ['cs', 'sales', 'risk', 'finops', 'techops', 'admin'];
+const TEAM_LABEL: Record<string, string> = { sales: 'Customer Support', cs: 'Customer Support', risk: 'Risk', finops: 'FinOps', techops: 'Tech Ops', admin: 'Prototype admin' };
 
 export class ErrorServer {
   private readonly now: () => number;

@@ -34,22 +34,37 @@
 
     <app-passkeys-panel [items]="v.passkeys ?? []" (changed)="onPasskeys($event)" />
 
-    <!-- ---------------------------------------------- Replace authenticator (FR-06) -->
+    <!-- ---------------------------------------------- Change authenticator (FR-09) -->
     <section class="panel-card">
       <div class="panel-head">
         <div>
           <h2>Authenticator app</h2>
-          <p>Moving to a new phone? Replace your authenticator.</p>
+          <p>Moving to a new phone? Change your authenticator. Your current one keeps working until the new one is verified.</p>
         </div>
-        @if (replaceStep() === 'idle' || replaceStep() === 'done') {
-          <button type="button" class="btn" (click)="startReplace()"><app-icon name="smartphone" [size]="16" />Replace authenticator</button>
+        @if (replaceStep() === 'idle') {
+          <button type="button" class="btn" (click)="startReplace()" [disabled]="cooldownLeft() > 0"><app-icon name="smartphone" [size]="16" />Change authenticator</button>
         }
       </div>
+
+      @if (replaceStep() === 'idle' && (cooldownLeft() > 0 || errorText())) {
+        <div class="panel-body">
+          <div class="alert warning compact" role="status">
+            <app-icon name="clock" />
+            <div>
+              @if (cooldownLeft() > 0) {
+                <strong>Authenticator change paused.</strong> There were 3 incorrect codes. Your current authenticator still works. You can try again in {{ cooldownLeft() }} minute{{ cooldownLeft() === 1 ? '' : 's' }}.
+              } @else {
+                {{ errorText() }}
+              }
+            </div>
+          </div>
+        </div>
+      }
 
       @switch (replaceStep()) {
         @case ('current') {
           <div class="panel-body flow">
-            <p class="lead">Enter the code from your current authenticator.</p>
+            <p class="lead"><strong>Step 1 of 2.</strong> Enter the code from your <strong>current</strong> authenticator.</p>
             @if (errorText(); as msg) {
               <div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ msg }}</div></div>
             }
@@ -60,6 +75,7 @@
                 <button type="submit" class="btn primary" [disabled]="code().length !== 6 || busy()">@if (busy()) {<span class="spinner" aria-hidden="true"></span>}Continue</button>
               </div>
             </form>
+            <p class="f-hint">You have 3 tries. After 3 incorrect codes the change stops for 15 minutes.</p>
             <div class="flow-foot">
               <button type="button" class="link-button" (click)="replaceStep.set('unavailable')">I don’t have my current authenticator</button>
               <button type="button" class="btn sm" (click)="cancelReplace()">Cancel</button>
@@ -70,17 +86,20 @@
           <div class="panel-body flow">
             <div class="alert compact" role="note">
               <app-icon name="info" />
-              <div>Contact Mobi Support to regain access.</div>
+              <div>Contact MOBI Support. They’ll verify you through your registered email ({{ session()?.user?.email }}) and reset your authenticator. You’ll set up a new one the next time you sign in.</div>
             </div>
             <div class="flow-foot">
-              <a class="link-button" href="mailto:support@mobi.xyz?subject=MFA%20reset">Contact Mobi Support</a>
+              <a class="link-button" href="mailto:support@mobi.xyz?subject=Authenticator%20reset">Contact MOBI Support</a>
               <button type="button" class="btn sm" (click)="cancelReplace()">Close</button>
             </div>
           </div>
         }
         @case ('new') {
           <div class="panel-body flow">
-            <p class="lead">Scan with your new authenticator app, or enter the key.</p>
+            <div class="step-head">
+              <p class="lead"><strong>Step 2 of 2.</strong> Scan with your <strong>new</strong> authenticator app, or enter the key.</p>
+              <span class="status" [class]="secondsLeft() <= 60 ? 'warning' : 'info'" role="timer" aria-live="off">{{ mmss(secondsLeft()) }} left</span>
+            </div>
             @if (replacement(); as r) {
               <app-authenticator-qr [enrolment]="r" />
             }
@@ -91,23 +110,54 @@
               <label class="f-label" for="replace-new">Code from the new authenticator</label>
               <div class="code-row">
                 <input id="replace-new" class="input code-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" (input)="onCode($any($event.target).value, $any($event.target))" />
-                <button type="submit" class="btn primary" [disabled]="code().length !== 6 || busy()">@if (busy()) {<span class="spinner" aria-hidden="true"></span>}Verify and replace</button>
+                <button type="submit" class="btn primary" [disabled]="code().length !== 6 || busy()">@if (busy()) {<span class="spinner" aria-hidden="true"></span>}Verify and change</button>
               </div>
             </form>
+            <p class="f-hint">When it’s verified, you’ll be signed out everywhere (here too) and sign in again with the new authenticator.</p>
             <div class="flow-foot">
               <span></span>
               <button type="button" class="btn sm" (click)="cancelReplace()">Cancel</button>
             </div>
           </div>
         }
-        @case ('done') {
-          <div class="panel-body">
-            <div class="alert success compact" role="status">
-              <app-icon name="check-circle" />
-              <div>Authenticator replaced.</div>
+        @case ('expired') {
+          <div class="panel-body flow">
+            <div class="alert warning compact" role="status">
+              <app-icon name="clock" />
+              <div>The new authenticator wasn’t verified within 5 minutes, so nothing changed. Your current authenticator still works.</div>
+            </div>
+            <div class="flow-foot">
+              <button type="button" class="btn sm primary" (click)="startReplace()">Start again</button>
+              <button type="button" class="btn sm" (click)="cancelReplace()">Close</button>
             </div>
           </div>
         }
+      }
+    </section>
+
+    <!-- ---------------------------------------------- Security emails (PD-13) -->
+    <section class="panel-card">
+      <div class="panel-head">
+        <div>
+          <h2>Security notifications</h2>
+          <p>Emails we sent about your account’s security, newest first.</p>
+        </div>
+      </div>
+      @if (v.notices?.length) {
+        <ul class="notice-list">
+          @for (n of v.notices; track n.id) {
+            <li>
+              <div class="notice-top">
+                <strong>{{ n.subject }}</strong>
+                @if (n.delivery === 'failed') {<span class="status danger" [title]="n.failureReason ?? ''">Email not delivered</span>}
+              </div>
+              <p>{{ n.body }}</p>
+              <span class="dd-note">{{ dateTime(n.at) }} · to {{ n.to }}</span>
+            </li>
+          }
+        </ul>
+      } @else {
+        <div class="panel-body"><p class="muted">No security notifications yet.</p></div>
       }
     </section>
 

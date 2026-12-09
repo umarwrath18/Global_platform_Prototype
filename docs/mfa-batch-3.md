@@ -1,5 +1,12 @@
 # Global Platform — Two-factor authentication (Batch 3)
 
+> **Update (sign-in recovery release):** Mobi Support was removed. Customer Support and Tech Ops now
+> unblock and reset merchant users, and Security Admin does Mobi staff, one person end to end with an
+> email verification record. Blocks start at the **3rd** wrong code. "Waive block" and reset requests
+> are replaced by **Unblock** and **Reset authenticator**. Replacement is now the FR-09 authenticator
+> change. See [sign-in-recovery-and-blocks.md](sign-in-recovery-and-blocks.md); parts of this
+> document that say otherwise no longer apply.
+
 Status: **Prototype built, awaiting Product, Engineering and Security review.**
 Source: *Merchant Portal — Multi-Factor Authentication (MFA), Phase 1: 2FA* PRD (final version).
 Scope: mandatory authenticator-app (TOTP) second factor for merchant users, recovery codes,

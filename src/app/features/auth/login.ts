@@ -18,17 +18,26 @@ interface Notice {
 
 // Short on purpose: say what to do next, never why an account is restricted or how the rules work.
 const BLOCKED: Notice = { tone: 'danger', text: 'This account can’t sign in. Contact Mobi Support.' };
+/** BLK-ERR-02. */
+const SUSPENDED: Notice = { tone: 'danger', text: 'Your account is currently suspended. Please contact MOBI Support for assistance.' };
+/** FR-10.5 / BLK-ERR-01: blocked after authenticator failures. */
+export const MFA_BLOCKED_TEXT = 'Your account has been blocked due to multiple unsuccessful authenticator verification attempts. Please contact MOBI Support for assistance.';
+const MFA_BLOCKED_NOTICE: Notice = { tone: 'danger', text: MFA_BLOCKED_TEXT };
+const PASSWORD_BLOCKED_NOTICE: Notice = { tone: 'danger', text: 'Your account has been blocked due to multiple unsuccessful sign-in attempts. Please contact MOBI Support for assistance.' };
+/** BLK-ERR-03. */
+const UNEXPECTED: Notice = { tone: 'danger', text: 'We couldn’t process your login request at this time. Please try again later.' };
 
 const REASON_NOTICES: Record<SignedOutReason | 'password-reset', Notice> = {
   'signed-out': { tone: 'info', text: 'You’ve been signed out.' },
   'session-expired': { tone: 'warning', text: 'Session expired. Sign in again.' },
   'signin-required': { tone: 'info', text: 'Sign in to continue.' },
-  'account-suspended': BLOCKED,
+  'account-suspended': SUSPENDED,
   'account-inactive': BLOCKED,
   'user-disabled': BLOCKED,
   'password-reset': { tone: 'success', text: 'Password updated. Sign in with your new password.' },
   'mfa-required': { tone: 'info', text: 'MFA is now required. Sign in to set it up.' },
-  'mfa-blocked': { tone: 'danger', text: 'Sign-in blocked. Contact Mobi Support.' },
+  'mfa-blocked': MFA_BLOCKED_NOTICE,
+  'authenticator-changed': { tone: 'success', text: 'Authenticator changed. Sign in with a code from your new authenticator app.' },
   // Replaced with the app-specific "use the other portal" message in the constructor.
   'wrong-portal': { tone: 'warning', text: '' },
   'mfa-reset': { tone: 'warning', text: 'MFA was reset. Sign in to set it up again.' },
@@ -87,19 +96,19 @@ export class Login {
         // The lock time is not shown; the Sign in button stays disabled until it ends.
         return this.isLocked() ? { tone: 'danger', text: 'Too many attempts. Try again later.' } : null;
       case 'ACCOUNT_SUSPENDED':
+        return SUSPENDED;
       case 'ACCOUNT_INACTIVE':
       case 'USER_DISABLED':
         return BLOCKED;
       case 'WRONG_PORTAL':
         return { tone: 'warning', text: this.wrongPortalText() };
       case 'MFA_BLOCKED':
-        return { tone: 'danger', text: 'Sign-in blocked. Contact Mobi Support.' };
+        return 'blockReason' in e && e.blockReason === 'PASSWORD_FAILURE' ? PASSWORD_BLOCKED_NOTICE : MFA_BLOCKED_NOTICE;
       case 'NETWORK_ERROR':
         return { tone: 'warning', text: 'You’re offline. Check your connection and try again.' };
       case 'SERVICE_UNAVAILABLE':
-        return { tone: 'warning', text: 'Service unavailable. Try again shortly.' };
       default:
-        return { tone: 'danger', text: 'Something went wrong. Please try again.' };
+        return UNEXPECTED;
     }
   });
 
@@ -144,6 +153,7 @@ export class Login {
         const err = toClientError(e);
         if (err.code === 'PASSKEY_UNKNOWN') this.passkeyError.set('This passkey isn’t registered with Mobi (it may have been removed). Sign in with your password and code.');
         else if (err.code === 'PASSKEY_INVALID' || err.code === 'PASSKEY_CHALLENGE_EXPIRED') this.passkeyError.set('The passkey couldn’t be verified. Try again.');
+        else if (err.code === 'PASSKEY_LOCKED') this.passkeyError.set('Passkey sign-in is paused for 15 minutes after several failed attempts. Sign in with your password and authenticator code.');
         else this.error.set(err);
       }
     } finally {

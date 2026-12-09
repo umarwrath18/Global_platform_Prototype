@@ -106,11 +106,11 @@
       <button type="button" class="btn-primary" (click)="continue()">Continue</button>
     }
 
-    <!-- ------------------------------------------------ Too many attempts (FR-03) -->
+    <!-- ------------------------------------------------ Blocked after 3 incorrect codes (FR-10) -->
     @case ('blocked') {
       <div class="icon-tile danger"><app-icon name="shield" [size]="22" /></div>
-      <h1 class="screen-title" #heading tabindex="-1">Sign-in blocked.</h1>
-      <p class="screen-lead">Contact Mobi Support.</p>
+      <h1 class="screen-title" #heading tabindex="-1">Account blocked</h1>
+      <p class="screen-lead">{{ blockedText }}</p>
       <a class="btn-secondary wide" href="mailto:support@mobi.xyz?subject=Sign-in%20blocked">Contact Mobi Support</a>
       <p class="foot"><button type="button" class="link-button muted" (click)="backToLogin()">Back to sign in</button></p>
     }

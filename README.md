@@ -69,8 +69,8 @@ fixed label. Only `MOBI-ADMIN` has the **View as** switcher, to review every tea
 | `MOBI-RISK`           | **Risk** · MFA on                                     |
 | `MOBI-CS`             | **Customer Success** · MFA on                         |
 | `TANJUNG-ADMIN`       | **FinOps** (second administrator on GA-1001) · MFA on |
-| `MOBI-SUPPORT`        | **Mobi Support** (User security only) · MFA on        |
-| `MOBI-SECURITY`       | **Security Admin (Tech)** (User security only) · MFA on |
+| `MOBI-SECURITY`       | **Security Admin (Tech)**: unblock and reset Mobi staff · MFA on |
+| `MOBI-TECHOPS`        | **Tech Ops**: Partners, Routing; unblock and reset merchant users · MFA on |
 | `MOBI-ADMIN`          | **Prototype admin**: can switch teams with "View as" · MFA on |
 | `TANJUNG-VIEWER`      | Viewer on GA-1001 · **2FA on**                        |
 | `LUMI-ADMIN`          | Active account with no active countries (GA-4004) · **2FA not set up yet** |
@@ -133,19 +133,18 @@ password alone never creates a session.
   standard (RFC 6238) app. Or use the on-screen **Demo authenticator** card (dashed pink,
   labelled *Prototype*), which shows the live code for whatever the screen is waiting for. Each
   code works once, so after using one, wait for the next.
-- **Lost phone:** there are **no recovery codes**. "Lost your device?" tells the user to contact
-  Mobi Support: Support opens a reset request, a Security Admin verifies identity and resets 2FA,
-  and the user sets up a new authenticator at their next sign-in.
-- **Blocked:** more than 3 consecutive wrong codes block that user (only that user) and raise a
-  Tech alert, shown in User security and emailed to `tech-alerts@mobi.xyz` (simulated in this
-  prototype). The block stays until a Security Admin waives it.
-- **Account security** (sidebar user menu → Account security): replace your authenticator
-  (verify the current one, then the new one). This sends a confirmation email to the Email preview.
-- **User security** (sign in as `MOBI-SUPPORT` or `MOBI-SECURITY`): users' 2FA status, reset
-  requests, Tech alerts and the audit log. Support opens a reset request for a lost device. Security
-  Admin verifies identity and resets, or waives a block. Every admin action needs a reason, and
-  admins first confirm it's them with their own authenticator code. Admins never see authenticator
-  secrets. Support and Security Admin have no merchant pages.
+- **Lost phone:** there are **no recovery codes**. The user contacts MOBI Support. Customer Support
+  or Tech Ops (merchant users), or Security Admin (Mobi staff), verify them through their registered
+  email and reset the authenticator. The user sets up a new one at their next sign-in.
+- **Blocked:** the 3rd consecutive wrong code, or a wrong password after a 15-minute lock, blocks
+  that user (only that user), ends their sessions, emails them and raises a security alert. The block
+  stays until it's unblocked in User security.
+- **Account security** (sidebar user menu → Account security): change your authenticator (3 tries per
+  step, 5 minutes for the new one, then you sign in again) and see your security notifications.
+- **User security** (`MOBI-CS`, `MOBI-TECHOPS` or `MOBI-SECURITY`): sign-in state, **Unblock** and
+  **Reset authenticator** (each gets a REC-… Recovery Request ID and records the email verification),
+  security alerts and the audit log. Admins first confirm it's them with their own authenticator code
+  and never see authenticator secrets. Details: [`docs/sign-in-recovery-and-blocks.md`](docs/sign-in-recovery-and-blocks.md).
 - **Rollout:** the first load of this build keeps all existing data but ends every session, so
   everyone signs in again with 2FA (FR-09).
 
@@ -320,7 +319,7 @@ Not built: settlement cycles per sub-merchant (MID only, by decision), Slack ale
 management.
 
 **Transactions (Transaction Management phase 1).** Sidebar → **Transactions** (under Dashboard) for
-Sales / Ops, Risk, CS, FinOps and Mobi Support; Security Admin has no access. Built from
+Sales / Ops, Risk, CS and FinOps; Security Admin has no access. Built from
 [`docs/transaction-management-phase-1.md`](docs/transaction-management-phase-1.md):
 - **PayIn | Payout** tabs (separate APIs and tables) and **Payment type** chips (Online Banking,
   E-Wallets, QR, Cards, Virtual Account, Over the Counter, Bank Transfer; payouts: Bank Transfer,
