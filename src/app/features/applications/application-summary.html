@@ -98,7 +98,7 @@
     <div><dt>Merchant category</dt><dd [class.missing]="miss('transaction.merchantCategory')">{{ miss('transaction.merchantCategory') ?? categoryLabel(t.merchantCategory) }}</dd></div>
     <div><dt>Merchant connection type</dt><dd [class.missing]="miss('transaction.connectionType')">{{ miss('transaction.connectionType') ?? connectionLabel(t.connectionType) }}</dd></div>
     @if (t.ipnCallbackUrl) {<div class="wide"><dt>IPN callback URL</dt><dd>{{ t.ipnCallbackUrl }}</dd></div>}
-    <div><dt>Send payment receipts to customers</dt><dd>{{ t.sendReceipts ? 'On' : 'Off' }}</dd></div>
+    <div><dt>Send payment receipts to customers</dt><dd [class.missing]="t.sendReceipts === null">{{ t.sendReceipts === null ? 'Not chosen' : t.sendReceipts ? 'Yes' : 'No' }}</dd></div>
   </dl>
 </section>
 
@@ -121,7 +121,7 @@
               <td [class.missing]="miss('directors.' + i + '.name')">{{ p.name || 'Missing' }}</td>
               <td [class.missing]="miss('directors.' + i + '.contactNumber')">{{ p.contactNumber || 'Missing' }}</td>
               <td [class.missing]="miss('directors.' + i + '.nationality')">{{ p.nationality || 'Missing' }}</td>
-              <td [class.missing]="miss('directors.' + i + '.idNumber')">{{ p.idNumber || 'Missing' }}</td>
+              <td [class.missing]="miss('directors.' + i + '.idNumber')">{{ p.idType === 'passport' ? 'Passport ' : p.idType === 'national' ? (idName() + ' ') : '' }}{{ p.idNumber || 'Missing' }}</td>
               <td>{{ p.profileUrl || '—' }}</td>
             </tr>
           }

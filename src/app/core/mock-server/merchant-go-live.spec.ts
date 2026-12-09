@@ -37,6 +37,7 @@ describe('go-live and live MIDs', () => {
     await tick(id, 'integration', ['docs_shared', 'sandbox_tests', 'webhook_verified']);
     await ready(id, { action: 'request_go_live' });
     await tick(id, 'go_live', ['live_transaction', 'settlement_test', 'merchant_signoff']);
+    await ready(id, { action: 'test_callback' });
     return id;
   };
   /** APP-2026-0007 (GM-100106, Vietnam, no Global Account yet) is in go-live verification with one check done. */

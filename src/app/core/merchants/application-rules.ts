@@ -129,6 +129,7 @@ function validateTransaction(cfg: CountryOnboardingConfig, data: ApplicationData
   }
   if (!merchantCategoryLabel(t.merchantCategory)) out.push({ section: 'transaction', field: 'transaction.merchantCategory', message: 'Select the merchant category.' });
   if (!connectionTypeLabel(t.connectionType)) out.push({ section: 'transaction', field: 'transaction.connectionType', message: 'Select the merchant connection type.' });
+  if (t.sendReceipts !== true && t.sendReceipts !== false) out.push({ section: 'transaction', field: 'transaction.sendReceipts', message: 'Choose whether customers get payment receipts.' });
   // The IPN callback URL isn't part of onboarding: the merchant sets it in the Merchant Portal during
   // integration (or Customer Support does), and go-live requires it.
 }
@@ -154,7 +155,13 @@ function validateDirectors(cfg: CountryOnboardingConfig, data: ApplicationData, 
     else if (!isPhone(d.contactNumber)) out.push({ section: 'directors', field: `${p}.contactNumber`, message: `Director ${i + 1}: enter a valid contact number.` });
     if (!d.nationality.trim()) out.push({ section: 'directors', field: `${p}.nationality`, message: `Director ${i + 1}: enter the nationality.` });
     if (d.profileUrl.trim() && !URL_RE.test(d.profileUrl.trim())) out.push({ section: 'directors', field: `${p}.profileUrl`, message: `Director ${i + 1}: enter a full address starting with https://` });
-    if (!d.idNumber.trim()) out.push({ section: 'directors', field: `${p}.idNumber`, message: `Director ${i + 1}: enter the ${idLabel}.` });
+    const nat = cfg.directors.nationalId;
+    const natName = nat?.name ?? idLabel.split(' / ')[0];
+    const id = d.idNumber.trim();
+    if (d.idType !== 'national' && d.idType !== 'passport') out.push({ section: 'directors', field: `${p}.idType`, message: `Director ${i + 1}: choose ${natName} or passport.` });
+    if (!id) out.push({ section: 'directors', field: `${p}.idNumber`, message: `Director ${i + 1}: enter the ${d.idType === 'passport' ? 'passport number' : d.idType === 'national' ? natName : idLabel}.` });
+    else if (d.idType === 'national' && nat && !new RegExp(nat.pattern).test(id)) out.push({ section: 'directors', field: `${p}.idNumber`, message: `Director ${i + 1}: enter a valid ${nat.name}, e.g. ${nat.example}.` });
+    else if (d.idType === 'passport' && !/^[A-Z0-9]{6,20}$/i.test(id)) out.push({ section: 'directors', field: `${p}.idNumber`, message: `Director ${i + 1}: enter a valid passport number (6–20 letters and digits).` });
   });
 }
 
@@ -164,7 +171,7 @@ export function emptyApplicationData(country: string): ApplicationData {
     business: { approvalPriority: 'medium', tradingName: '', localRegistrationNumber: '', incorporationDate: '', businessType: '', taxId: '', secondaryTaxId: '', website: '', industry: '', address: '' },
     contact: { phone: '', email: '', currentAddress: '', sameAsRegistered: false, settlementEmails: [''] },
     bank: Object.fromEntries(cfg.bankFields.map((f) => [f.key, ''])),
-    transaction: { dailyLimit: null, minTransactionValue: null, merchantCategory: '', connectionType: '', ipnCallbackUrl: '', sendReceipts: false },
+    transaction: { dailyLimit: null, minTransactionValue: null, merchantCategory: '', connectionType: '', ipnCallbackUrl: '', sendReceipts: null },
     directors: [],
     documents: [],
   };

@@ -117,8 +117,8 @@ export function completeApplicationData(country: string, legalName: string): App
   };
   d.contact = { phone: `${cfg.dialCode} 12 345 6789`, email: 'test@example.test', currentAddress: '', sameAsRegistered: true, settlementEmails: ['finance@example.test'] };
   d.bank = Object.fromEntries(cfg.bankFields.map((f) => [f.key, f.key === 'accountNumber' ? '1234567890' : f.key === 'accountName' ? legalName : f.required ? 'Demo' : '']));
-  d.transaction = { dailyLimit: 50000, minTransactionValue: null, merchantCategory: 'sme', connectionType: 'direct', ipnCallbackUrl: 'https://example.test/ipn', sendReceipts: false };
-  d.directors = [{ id: 'x', name: 'Test Person', contactNumber: `${cfg.dialCode} 12 345 6789`, nationality: 'Malaysian', profileUrl: '', idNumber: 'A1' }];
+  d.transaction = { dailyLimit: 50000, minTransactionValue: null, merchantCategory: 'sme', connectionType: 'payfac', ipnCallbackUrl: 'https://example.test/ipn', sendReceipts: false };
+  d.directors = [{ id: 'x', name: 'Test Person', contactNumber: `${cfg.dialCode} 12 345 6789`, nationality: 'Malaysian', profileUrl: '', idType: 'passport', idNumber: 'A1234567' }];
   d.documents = cfg.documents.filter((x) => x.required).map((x, i) => ({ id: `d${i}`, type: x.type, fileName: 'a.pdf', sizeKb: 10, uploadedAt: 0, sample: true }));
   return d;
 }

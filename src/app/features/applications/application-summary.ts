@@ -32,6 +32,8 @@ export class ApplicationSummaryView {
   });
   private readonly mccService = inject(MccService);
   readonly application = input.required<CountryApplication>();
+  /** The national ID's name for this country (NRIC in Malaysia). */
+  protected readonly idName = computed(() => { const d = rulesFor(this.application()).directors; return d.nationalId?.name ?? d.idLabel.split(' / ')[0]; });
   readonly merchant = input.required<GlobalMerchant>();
   /** Working copy to show instead of the saved data (used on the Review & submit step). */
   readonly data = input<ApplicationData | null>(null);

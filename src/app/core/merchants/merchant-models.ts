@@ -141,6 +141,8 @@ export const APPROVAL_PRIORITIES = Object.keys(APPROVAL_PRIORITY_LABEL) as Appro
 /** Sort rank: Urgent first. Unknown values sort as Medium. */
 export const priorityRank = (p: string | null | undefined) => ({ urgent: 0, high: 1, medium: 2, low: 3 })[p as ApprovalPriority] ?? 2;
 
+export type DirectorIdType = 'national' | 'passport';
+
 export interface Director {
   id: string;
   name: string;
@@ -149,6 +151,8 @@ export interface Director {
   nationality: string;
   /** Optional website or LinkedIn profile. */
   profileUrl: string;
+  /** Which ID the director gives: the national ID (NRIC in Malaysia) or a passport. One, not both. */
+  idType?: DirectorIdType;
   /** ID or passport number. The label depends on the country (NRIC, KTP, CCCD). */
   idNumber: string;
 }
@@ -236,7 +240,8 @@ export interface ApplicationData {
     /** https only. Required before go-live, not at submission. */
     ipnCallbackUrl: string;
     /** Send payment receipts to customers. */
-    sendReceipts: boolean;
+    /** Send payment receipts to customers: Yes or No must be chosen (null = not chosen yet). */
+    sendReceipts: boolean | null;
   };
   directors: Director[];
   documents: DocumentRecord[];
@@ -268,12 +273,60 @@ export interface VerificationEvidence {
   checks: VerificationCheck[];
 }
 
+export interface SubmissionSnapshot {
+  number: number;
+  at: number;
+  by: string;
+  data: ApplicationData;
+  /** A short fingerprint of the data, so a reviewer can see the snapshot was not changed. */
+  fingerprint: string;
+}
+
 export interface ChecklistItem {
   key: string;
   label: string;
+  /** True when the item no longer blocks the stage: Complete or Not applicable. */
   done: boolean;
   doneAt: number | null;
   doneBy: string | null;
+  /** Readiness item status (RD-01). Older records have none: read it with itemState(). */
+  state?: ReadinessItemState;
+  /** Complete: what proves it (reference, ticket, test ID). */
+  evidence?: string | null;
+  /** Blocked: what is wrong, who owns the fix and what happens next. */
+  blocker?: ReadinessBlocker | null;
+  /** Not applicable: why. Only on items configured to allow it. */
+  naReason?: string | null;
+  /** Configured per item: whether "Not applicable" may be chosen. */
+  naAllowed?: boolean;
+  /** Set when guided mode completed the item without a person confirming it (prototype only). */
+  autoCompleted?: boolean;
+}
+
+export type ReadinessItemState = 'not_started' | 'in_progress' | 'blocked' | 'complete' | 'not_applicable';
+export const READINESS_ITEM_STATE_LABEL: Record<ReadinessItemState, string> = {
+  not_started: 'Not started',
+  in_progress: 'In progress',
+  blocked: 'Blocked',
+  complete: 'Complete',
+  not_applicable: 'Not applicable',
+};
+export const itemState = (i: Pick<ChecklistItem, 'state' | 'done'>): ReadinessItemState => i.state ?? (i.done ? 'complete' : 'not_started');
+
+export interface ReadinessBlocker {
+  description: string;
+  owner: string;
+  nextAction: string;
+}
+/** Who can own a blocker. */
+export const BLOCKER_OWNERS = ['Merchant', 'Customer Support', 'Tech Ops', 'Risk', 'FinOps', 'Host / partner'] as const;
+
+/** Readiness at a glance (RD-12): counts per status for one stage. */
+export function readinessSummary(items: ChecklistItem[]) {
+  const by = (s: ReadinessItemState) => items.filter((i) => itemState(i) === s).length;
+  const complete = by('complete');
+  const na = by('not_applicable');
+  return { total: items.length, complete, notApplicable: na, blocked: by('blocked'), inProgress: by('in_progress'), notStarted: by('not_started'), ready: complete + na === items.length };
 }
 
 export type ReadinessStage = 'configuration' | 'integration' | 'go_live';
@@ -372,6 +425,11 @@ export interface CountryApplication {
   readiness: Readiness;
   /** Country rules in force at the last submission. Drafts and returned applications follow the live configuration. */
   rulesSnapshot?: CountryOnboardingConfig;
+  /**
+   * Immutable copy of every submission (BR: submission locks the application). Risk decides on the
+   * latest one; later corrections or approved changes never alter an earlier snapshot.
+   */
+  submissions?: SubmissionSnapshot[];
   previousApplicationId: string | null;
   submissionCount: number;
   createdAt: number;
@@ -389,6 +447,10 @@ export interface ApplicationSummary {
   merchantName: string;
   /** Business name (its trading name unless it was given one). */
   accountName?: string;
+  /** The legal company behind the business: its own for a different company, else the merchant's. */
+  legalCompany?: string;
+  /** RID-<country>-<GMID number>. */
+  regionalId?: string;
   country: string;
   currency: string;
   status: ApplicationStatus;
@@ -474,11 +536,13 @@ export interface ReviewRequest {
 
 export type ReadinessAction =
   | { action: 'start_configuration' }
-  | { action: 'set_item'; stage: ReadinessStage; key: string; done: boolean }
+  | { action: 'set_item'; stage: ReadinessStage; key: string; done: boolean; evidence?: string }
+  | { action: 'update_item'; stage: ReadinessStage; key: string; state: ReadinessItemState; evidence?: string; blocker?: ReadinessBlocker; naReason?: string }
   | { action: 'generate_keys' }
   | { action: 'confirm_onboarding' }
   | { action: 'start_integration' }
   | { action: 'set_ipn'; url: string }
+  | { action: 'test_callback' }
   | { action: 'request_go_live' }
   | { action: 'confirm_go_live' };
 
@@ -529,6 +593,9 @@ export interface PortalNotification {
 }
 
 export type MerchantApiErrorCode =
+  | 'NOT_APPLICABLE_NOT_ALLOWED'
+  | 'DIRECT_NO_SUB_MERCHANTS'
+  | 'CALLBACK_TEST_REQUIRED'
   | 'SAME_PERSON'
   | 'ACCOUNT_EXISTS'
   | 'KEY_ALREADY_COLLECTED'

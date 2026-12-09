@@ -250,14 +250,16 @@
                 }
               </select>
               @if (err('transaction.connectionType'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
+              @else {<p class="f-hint">Direct: the business takes payments only for itself, so it can't have sub-merchants. PSP, Payment Facilitator, Marketplace and Platform can.</p>}
             </div>
             <div class="f-field full">
-              <label class="toggle">
-                <input type="checkbox" role="switch" [checked]="d.transaction.sendReceipts" (change)="setReceipts($any($event.target).checked)" />
-                <span class="track" aria-hidden="true"></span>
-                Send payment receipts to customers
-              </label>
-              <p class="f-hint">Customers get an email receipt after each successful payment.</p>
+              <fieldset class="f-radios" [class.invalid]="err('transaction.sendReceipts')">
+                <legend>Send payment receipts to customers <span class="req">*</span></legend>
+                <label><input type="radio" name="sendReceipts" [checked]="d.transaction.sendReceipts === true" (change)="setReceipts(true); touch('transaction.sendReceipts')" /> Yes</label>
+                <label><input type="radio" name="sendReceipts" [checked]="d.transaction.sendReceipts === false" (change)="setReceipts(false); touch('transaction.sendReceipts')" /> No</label>
+              </fieldset>
+              @if (err('transaction.sendReceipts'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
+              @else {<p class="f-hint">Yes: customers get an email receipt after each successful payment. Choose one; there is no default.</p>}
             </div>
           </div>
         }
@@ -295,8 +297,14 @@
                     @if (err('directors.' + i + '.nationality'); as m) {<p class="f-error">{{ m }}</p>}
                   </div>
                   <div class="f-field">
-                    <label [for]="'pid' + i">{{ c.directors.idLabel }} <span class="req">*</span>@if (prefilled().get('directors.' + i + '.idNumber'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
-                    <input [id]="'pid' + i" class="f-input" [class.invalid]="err('directors.' + i + '.idNumber')" [value]="p.idNumber" (input)="setPerson(p.id, 'idNumber', $any($event.target).value)" (blur)="touch('directors.' + i + '.idNumber')" />
+                    <fieldset class="f-radios" [class.invalid]="err('directors.' + i + '.idType')">
+                      <legend>ID type <span class="req">*</span></legend>
+                      <label><input type="radio" [name]="'pidt' + i" [checked]="p.idType === 'national'" (change)="setPerson(p.id, 'idType', 'national')" /> {{ c.directors.nationalId?.name ?? c.directors.idLabel.split(' / ')[0] }}</label>
+                      <label><input type="radio" [name]="'pidt' + i" [checked]="p.idType === 'passport'" (change)="setPerson(p.id, 'idType', 'passport')" /> Passport</label>
+                    </fieldset>
+                    @if (err('directors.' + i + '.idType'); as m) {<p class="f-error">{{ m }}</p>}
+                    <label [for]="'pid' + i">{{ p.idType === 'passport' ? 'Passport No.' : p.idType === 'national' ? (c.directors.nationalId?.name ?? c.directors.idLabel.split(' / ')[0]) + ' No.' : c.directors.idLabel }} <span class="req">*</span>@if (prefilled().get('directors.' + i + '.idNumber'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
+                    <input [id]="'pid' + i" class="f-input" [class.invalid]="err('directors.' + i + '.idNumber')" [value]="p.idNumber" (input)="setPerson(p.id, 'idNumber', $any($event.target).value)" (blur)="touch('directors.' + i + '.idNumber')" [placeholder]="p.idType === 'national' && c.directors.nationalId ? 'e.g. ' + c.directors.nationalId.example : ''" />
                     @if (err('directors.' + i + '.idNumber'); as m) {<p class="f-error">{{ m }}</p>}
                   </div>
                   <div class="f-field full">

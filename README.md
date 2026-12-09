@@ -147,6 +147,11 @@ password alone never creates a session.
   and never see authenticator secrets. Details: [`docs/sign-in-recovery-and-blocks.md`](docs/sign-in-recovery-and-blocks.md).
 - **Rollout:** the first load of this build keeps all existing data but ends every session, so
   everyone signs in again with 2FA (FR-09).
+- **Merchant onboarding — Malaysia Phase 1:** CS readiness items are Not started / In progress /
+  Blocked (owner, next action) / Complete (evidence) / Not applicable (reason, where allowed); Direct
+  merchants can't have sub-merchants; receipts and director ID type (NRIC or passport) are explicit;
+  each submission is frozen as a snapshot; go-live needs a successful test to the current callback URL.
+  Details: [`docs/merchant-onboarding-my-phase1.md`](docs/merchant-onboarding-my-phase1.md).
 
 `mobiDemo.clearAuthenticator('TANJUNG-ADMIN')` forgets a user's authenticator so setup can be
 tested again. See [`docs/mfa-batch-3.md`](docs/mfa-batch-3.md) for the full review document.

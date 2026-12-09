@@ -110,6 +110,7 @@ describe('Merchant accounts (several per country)', () => {
     for (const key of ['docs_shared', 'sandbox_tests', 'webhook_verified']) await cs({ action: 'set_item', stage: 'integration', key, done: true });
     await cs({ action: 'request_go_live' });
     for (const key of ['live_transaction', 'settlement_test', 'merchant_signoff']) await cs({ action: 'set_item', stage: 'go_live', key, done: true });
+    await cs({ action: 'test_callback' });
     const live = await cs({ action: 'confirm_go_live' });
     expect(live.body.status, JSON.stringify(live.body)).toBe('operational');
 

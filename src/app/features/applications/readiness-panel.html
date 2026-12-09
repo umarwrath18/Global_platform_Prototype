@@ -50,16 +50,65 @@
 
           @if (s.checklist; as stage) {
             @if (s.state !== 'upcoming') {
-              <ul class="checklist">
+              @let sum = summary(stage);
+              <p class="rd-summary" role="status">
+                {{ sum.complete + sum.notApplicable }} of {{ sum.total }} ready
+                @if (sum.blocked) {<span class="status danger">{{ sum.blocked }} blocked</span>}
+                @if (sum.inProgress) {<span class="status progress">{{ sum.inProgress }} in progress</span>}
+                @if (sum.notStarted) {<span class="status">{{ sum.notStarted }} not started</span>}
+              </p>
+              <ul class="checklist rd">
                 @for (item of items(stage); track item.key) {
-                  <li>
-                    <label [class.done]="item.done">
-                      <input type="checkbox" [checked]="item.done" [disabled]="!checklistOpen(stage) || !!busy() || (stage === 'configuration' && derived.has(item.key))" (change)="toggle(stage, item, $any($event.target).checked)" />
-                      <span>{{ item.label }}
+                  @let st = state(item);
+                  <li class="rd-item" [class.is-done]="item.done">
+                    <div class="rd-row">
+                      <span class="rd-label">{{ item.label }}
                         @if (stage === 'configuration' && derived.has(item.key)) {<span class="who">Set automatically from Product &amp; Payment Config</span>}
+                        @if (st === 'complete' && item.evidence) {<span class="who">Evidence: {{ item.evidence }}</span>}
+                        @if (st === 'not_applicable' && item.naReason) {<span class="who">Not applicable: {{ item.naReason }}</span>}
+                        @if (st === 'blocked' && item.blocker; as bl) {<span class="who rd-blocker"><strong>Blocked:</strong> {{ bl.description }} · Owner: {{ bl.owner }} · Next: {{ bl.nextAction }}</span>}
+                        @if (item.autoCompleted) {<span class="who rd-proto">Prototype only: completed automatically in guided mode, not by a person.</span>}
                         @if (item.done && item.doneBy) {<span class="who">{{ item.doneBy }} · {{ dateTime(item.doneAt!) }}</span>}
                       </span>
-                    </label>
+                      <span [class]="'status ' + stateTone[st]">{{ stateLabel[st] }}</span>
+                      @if (checklistOpen(stage) && !(stage === 'configuration' && derived.has(item.key))) {
+                        <button type="button" class="btn sm ghost" [disabled]="!!busy()" (click)="openEditor(stage, item)" [attr.aria-expanded]="editing()?.key === item.key">Update</button>
+                      }
+                    </div>
+                    @if (editing(); as ed) {
+                      @if (ed.key === item.key && ed.stage === stage) {
+                        <form class="rd-editor" (submit)="$event.preventDefault(); saveItem(item)">
+                          <label class="fld">Status
+                            <select class="f-input" (change)="patch({ state: $any($event.target).value })">
+                              @for (k of stateKeys; track k) {
+                                @if (k !== 'not_applicable' || naAllowed(stage, item)) {<option [value]="k" [selected]="k === ed.state">{{ stateLabel[k] }}</option>}
+                              }
+                            </select>
+                          </label>
+                          @if (ed.state === 'complete') {
+                            <label class="fld">Evidence<input class="f-input" [value]="ed.evidence" (input)="patch({ evidence: $any($event.target).value })" placeholder="Reference, ticket or test ID" /></label>
+                          }
+                          @if (ed.state === 'blocked') {
+                            <label class="fld">What is blocking it<input class="f-input" [value]="ed.description" (input)="patch({ description: $any($event.target).value })" /></label>
+                            <label class="fld">Owner
+                              <select class="f-input" (change)="patch({ owner: $any($event.target).value })">
+                                <option value="">Choose…</option>
+                                @for (o of owners; track o) {<option [value]="o" [selected]="o === ed.owner">{{ o }}</option>}
+                              </select>
+                            </label>
+                            <label class="fld">Next action<input class="f-input" [value]="ed.nextAction" (input)="patch({ nextAction: $any($event.target).value })" /></label>
+                          }
+                          @if (ed.state === 'not_applicable') {
+                            <label class="fld">Why it doesn't apply<input class="f-input" [value]="ed.naReason" (input)="patch({ naReason: $any($event.target).value })" /></label>
+                          }
+                          @if (itemError(); as ie) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ ie }}</div></div>}
+                          <div class="rd-actions">
+                            <button type="submit" class="btn primary sm" [disabled]="!!busy()">@if (busy() === stage + ':' + item.key) {<span class="spinner" aria-hidden="true"></span>}Save</button>
+                            <button type="button" class="btn sm" (click)="editing.set(null)">Cancel</button>
+                          </div>
+                        </form>
+                      }
+                    }
                   </li>
                 }
               </ul>
@@ -110,7 +159,7 @@
                   <div class="gap-list" role="status">
                     <ul>@for (g of productGaps(); track $index) {<li>{{ g.message }}</li>}</ul>
                   </div>
-                } @else if (!allDone('configuration')) {<span class="hint">{{ strict ? 'Complete every item first.' : 'Open items will be marked complete.' }}</span>}
+                } @else if (!allDone('configuration')) {<span class="hint">{{ strict ? 'Every item must be Complete or Not applicable first.' : 'Prototype only: open items will be auto-completed.' }}</span>}
                 @if (errorAt() === 'confirm_onboarding') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
               </div>
             }
@@ -127,18 +176,19 @@
                 <button type="button" class="btn primary" [disabled]="!canAdvance('integration') || !!busy()" (click)="run({ action: 'request_go_live' }, 'request_go_live', 'Go-live checks started')">
                   @if (busy() === 'request_go_live') {<span class="spinner" aria-hidden="true"></span>}Integration done. Start go-live checks
                 </button>
-                @if (!allDone('integration')) {<span class="hint">{{ strict ? 'Complete every item first.' : 'Open items will be marked complete.' }}</span>}
+                @if (!allDone('integration')) {<span class="hint">{{ strict ? 'Every item must be Complete or Not applicable first.' : 'Prototype only: open items will be auto-completed.' }}</span>}
                 @if (errorAt() === 'request_go_live') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
               </div>
             }
             @if (s.key === 'go_live' && a.status === 'go_live_verification') {
               <div class="stage-actions">
-                <button type="button" class="btn primary" [disabled]="suspended() || !a.data.transaction.ipnCallbackUrl || !canAdvance('go_live') || !!busy()" (click)="run({ action: 'confirm_go_live' }, 'confirm_go_live', cfg().name + ' is live')">
+                <button type="button" class="btn primary" [disabled]="suspended() || !a.data.transaction.ipnCallbackUrl || (strict && !callbackTested()) || !canAdvance('go_live') || !!busy()" (click)="run({ action: 'confirm_go_live' }, 'confirm_go_live', cfg().name + ' is live')">
                   @if (busy() === 'confirm_go_live') {<span class="spinner" aria-hidden="true"></span>}Go live
                 </button>
                 @if (suspended()) {<span class="hint">Go-live is on hold while the merchant is suspended.</span>}
                 @else if (!a.data.transaction.ipnCallbackUrl) {<span class="hint">Set the IPN callback URL above before go-live.</span>}
-                @else if (!allDone('go_live')) {<span class="hint">{{ strict ? 'Every check must pass first.' : 'Open checks will be marked complete.' }}</span>}
+                @else if (!callbackTested()) {<span class="hint">{{ strict ? 'The merchant must send a successful test notification to the current callback URL first.' : 'Prototype only: no successful test to the current callback URL yet.' }}</span>}
+                @else if (!allDone('go_live')) {<span class="hint">{{ strict ? 'Every check must be Complete or Not applicable first.' : 'Prototype only: open checks will be auto-completed.' }}</span>}
                 @if (errorAt() === 'confirm_go_live') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
               </div>
             }

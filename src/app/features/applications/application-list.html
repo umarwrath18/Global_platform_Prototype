@@ -20,7 +20,15 @@
       }
     </div>
     <div class="toolbar">
-      <input class="f-input grow" type="search" placeholder="Search by application ID, merchant ID or name" aria-label="Search applications" [value]="q()" (input)="q.set($any($event.target).value)" />
+      <input class="f-input grow" type="search" placeholder="Search GMID, RID, application ID, business or company" aria-label="Search applications" [value]="q()" (input)="q.set($any($event.target).value)" />
+      <select class="f-input" aria-label="Priority" (change)="prio.set($any($event.target).value)">
+        <option value="">All priorities</option>
+        @for (p of priorityKeys; track p) {<option [value]="p" [selected]="p === prio()">{{ priorityLabel[p] }}</option>}
+      </select>
+      <select class="f-input" aria-label="Legal company" (change)="company.set($any($event.target).value)">
+        <option value="">All legal companies</option>
+        @for (c of companies(); track c) {<option [value]="c" [selected]="c === company()">{{ c }}</option>}
+      </select>
     </div>
 
     @if (loading()) {
@@ -35,7 +43,7 @@
     } @else if (!rows().length) {
       <div class="empty-state">
         <div class="icon-tile"><app-icon name="check-circle" /></div>
-        <h3>{{ q() || filters.active() ? 'No applications match' : current().empty }}</h3>
+        <h3>{{ q() || prio() || company() || filters.active() ? 'No applications match' : current().empty }}</h3>
         @if (filters.active()) {<button type="button" class="btn" (click)="filters.clear()">Reset filters</button>}
       </div>
     } @else {
@@ -58,7 +66,8 @@
               <tr>
                 <td>
                   <a class="row-link" [routerLink]="['/applications', a.id]">{{ a.merchantName }}</a>
-                  <div class="meta">{{ a.merchantId }}</div>
+                  <div class="meta">{{ a.merchantId }}@if (a.regionalId) { · {{ a.regionalId }}}</div>
+                  @if (a.legalCompany && a.legalCompany !== a.merchantName) {<div class="meta">Company: {{ a.legalCompany }}</div>}
                 </td>
                 <td>{{ countryName(a.country) }}<span class="cur">{{ a.currency }}</span>@if (a.accountName) {<div class="muted">{{ a.accountName }}</div>}</td>
                 <td class="mono muted">{{ a.id }}</td>

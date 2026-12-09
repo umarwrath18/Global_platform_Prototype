@@ -146,7 +146,7 @@ export class ChangeRequestForm implements OnInit {
   }
 
   protected setDirector(i: number, key: Exclude<keyof Director, 'id'>, value: string) {
-    this.edit((d) => (d.directors[i][key] = value));
+    this.edit((d) => ((d.directors[i] as unknown as Record<string, string>)[key] = value));
   }
 
   protected addDirector() {

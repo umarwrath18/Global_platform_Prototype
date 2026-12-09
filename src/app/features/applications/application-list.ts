@@ -40,6 +40,7 @@ const queueFor = (role: StaffRole): QueueKey => (role === 'finops' ? 'all' : rol
     .mine { width: 6px; height: 6px; border-radius: 50%; background: var(--mobi-blue); }
     .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-bottom: 1px solid var(--border-soft); }
     .toolbar .grow { flex: 1 1 260px; height: 36px; font-size: 13px; }
+    .toolbar select.f-input { flex: 0 1 220px; width: auto; height: 36px; font-size: 13px; }
     .meta { margin-top: 2px; font-size: 12px; color: var(--text-muted); }
     .cur { margin-left: 4px; font-size: 12px; color: var(--text-muted); }
     .prio { padding: 1px 8px; border-radius: 999px; background: var(--surface-muted); font-size: 12px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
@@ -59,6 +60,10 @@ export class ApplicationList {
   protected readonly error = signal<MerchantClientError | null>(null);
   protected readonly queue = signal<QueueKey>((this.route.snapshot.queryParamMap.get('queue') as QueueKey) || queueFor(this.roles.role()));
   protected readonly q = signal('');
+  protected readonly prio = signal('');
+  protected readonly company = signal('');
+  protected readonly priorityKeys = Object.keys(APPROVAL_PRIORITY_LABEL) as (keyof typeof APPROVAL_PRIORITY_LABEL)[];
+  protected readonly companies = computed(() => [...new Set(this.scoped().map((a) => a.legalCompany ?? a.merchantName))].sort());
 
   protected readonly queues = QUEUES;
   protected readonly countryName = countryName;
@@ -75,7 +80,9 @@ export class ApplicationList {
     const rows = this.scoped().filter(
       (a) =>
         (!qd.statuses || qd.statuses.includes(a.status)) &&
-        (!q || [a.id, a.merchantId, a.merchantName].join(' ').toLowerCase().includes(q)),
+        (!this.prio() || a.priority === this.prio()) &&
+        (!this.company() || (a.legalCompany ?? a.merchantName) === this.company()) &&
+        (!q || [a.id, a.merchantId, a.merchantName, a.accountName ?? '', a.legalCompany ?? '', a.regionalId ?? ''].join(' ').toLowerCase().includes(q)),
     );
     // The Risk queue is ordered by approval priority, then the longest waiting.
     return qd.key === 'risk' ? [...rows].sort((x, y) => priorityRank(x.priority) - priorityRank(y.priority) || x.updatedAt - y.updatedAt) : rows;

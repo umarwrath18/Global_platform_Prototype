@@ -89,7 +89,7 @@ describe('Fixed teams, IPN after go-live and the Merchant Portal settings', () =
     const res = await call('MOBI-CS', 'PUT', '/api/applications/APP-2026-9001/ipn', { url: 'https://nusantarahome.example/ipn/v2' });
     expect(res.status).toBe(200);
     expect(app('APP-2026-9001')).toMatchObject({ status: 'operational', data: { transaction: { ipnCallbackUrl: 'https://nusantarahome.example/ipn/v2' } } });
-    expect(app('APP-2026-9001').history.at(-1)).toMatchObject({ action: 'IPN callback URL changed', by: 'Mei Ling Wong', role: 'cs', comment: `${before} → https://nusantarahome.example/ipn/v2` });
+    expect(app('APP-2026-9001').history.at(-1)).toMatchObject({ action: 'IPN callback URL changed', by: 'Mei Ling Wong', role: 'cs', comment: `${before} → https://nusantarahome.example/ipn/v2 · previous test no longer counts` });
     expect((await call('123', 'PUT', '/api/applications/APP-2026-9001/ipn', { url: 'https://nusantarahome.example/ipn/v3' })).status).toBe(200);
     expect((await call('MOBI-RISK', 'PUT', '/api/applications/APP-2026-9001/ipn', { url: 'https://nusantarahome.example/ipn/v4' })).status).toBe(403);
     expect((await call('MOBI-CS', 'PUT', '/api/applications/APP-2026-9001/ipn', { url: 'http://insecure.example/ipn' })).status).toBe(422);

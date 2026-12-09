@@ -2,7 +2,11 @@
 
 One standard set of **Mobi errors**, and a mapping from each host's own error codes or messages to
 them, so every team reads a failure the same way. Sidebar **Error codes**, tabs
-**Mobi errors · Host mappings · Unmapped · Activity log**. Transaction details show the result.
+**Mobi errors · Host mappings · Unmapped**. Transaction details show the result. No summary cards
+and no page-level activity log: each record's change history is in its own side sheet (**History**).
+Mobi errors table: Code, Message, Classification, Retriable, Status, Last updated. Host mappings
+filters in order **Country → Host → Classification → Status** (no payment-method filter, no Scope
+column; the scope is shown in the mapping's sheet).
 
 ## Rules
 | Topic | Decision |

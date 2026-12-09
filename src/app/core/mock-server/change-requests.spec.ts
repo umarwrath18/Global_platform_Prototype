@@ -133,7 +133,7 @@ describe('Changes after Risk approval', () => {
 
     it('applies approved director, business and document changes', async () => {
       const directors = app('APP-2026-0009').data.directors;
-      const d = await requestCountry('APP-2026-0009', 'directors', [directors[0], { id: 'new', name: 'Putu Ayu', contactNumber: '+62 812 1111 2222', nationality: 'Indonesian', profileUrl: '', idNumber: '5171010101900002' }]);
+      const d = await requestCountry('APP-2026-0009', 'directors', [directors[0], { id: 'new', name: 'Putu Ayu', contactNumber: '+62 812 1111 2222', nationality: 'Indonesian', profileUrl: '', idType: 'national', idNumber: '5171010101900002' }]);
       expect(d.body.changes[0].to).toBe('Made Wirawan (5171010101800001); Putu Ayu (5171010101900002)');
       await decide(d.body.id, 'approve');
       expect(app('APP-2026-0009').data.directors.map((p) => [p.name, p.contactNumber])).toEqual([['Made Wirawan', '+62 813 3777 2211'], ['Putu Ayu', '+62 812 1111 2222']]);
