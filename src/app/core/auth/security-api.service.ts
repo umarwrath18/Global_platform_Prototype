@@ -3,6 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import {
   AccountSecurityView,
+  RecoveryCaseView,
   ReplaceAuthenticatorStart,
   SecurityAuditView,
   SecurityOverview,
@@ -10,7 +11,7 @@ import {
 } from '../api/models';
 import { StaffRoleService } from '../merchants/staff-role.service';
 
-/** Account security (any signed-in user) and security administration (Support / Security Admin). */
+/** Account security (any signed-in user) and MFA administration (Customer Support / Tech Ops for merchants, Security Admin for staff). */
 @Injectable({ providedIn: 'root' })
 export class SecurityApi {
   private readonly http = inject(HttpClient);
@@ -34,7 +35,7 @@ export class SecurityApi {
 
   /** Prototype-only acting role; see StaffRoleService. */
   private headers() {
-    return new HttpHeaders({ 'X-Demo-Role': this.roles.securityRole() ?? 'none' });
+    return new HttpHeaders({ 'X-Demo-Role': this.roles.userSecurityRole() ?? 'none' });
   }
 
   overview() {
@@ -49,15 +50,26 @@ export class SecurityApi {
     return firstValueFrom(this.http.post<StepUpResponse>('/api/security/step-up', { code }, { headers: this.headers() }));
   }
 
-  createResetRequest(userId: string, reason: string, reference: string, stepUpToken: string) {
-    return firstValueFrom(this.http.post<{ id: string }>('/api/security/reset-requests', { userId, reason, reference, stepUpToken }, { headers: this.headers() }));
+  /** FR-08: reset a user's authenticator (records the email verification; nothing changes if NOT_VERIFIED). */
+  resetAuthenticator(userId: string, body: RecoveryInput) {
+    return firstValueFrom(this.http.post<RecoveryCaseView>(`/api/security/users/${encodeURIComponent(userId)}/reset`, body, { headers: this.headers() }));
   }
 
-  resetAuthenticator(userId: string, body: { requestId: string; identityVerified: boolean; verificationMethod: string; reason: string; stepUpToken: string }) {
-    return firstValueFrom(this.http.post<void>(`/api/security/users/${encodeURIComponent(userId)}/reset`, body, { headers: this.headers() }));
+  /** FR-10: unblock sign-in (records the email verification; nothing changes if NOT_VERIFIED). */
+  unblock(userId: string, body: RecoveryInput) {
+    return firstValueFrom(this.http.post<RecoveryCaseView>(`/api/security/users/${encodeURIComponent(userId)}/unblock`, body, { headers: this.headers() }));
   }
 
-  waiveBlock(userId: string, reason: string, stepUpToken: string) {
-    return firstValueFrom(this.http.post<void>(`/api/security/users/${encodeURIComponent(userId)}/waive`, { reason, stepUpToken }, { headers: this.headers() }));
+  /** PD-22: the passkey suggestion is never shown again automatically. */
+  dismissPasskeyPrompt() {
+    return firstValueFrom(this.http.post<void>('/api/account/security/passkey-prompt/dismiss', {}));
   }
+}
+
+export interface RecoveryInput {
+  ticket: string;
+  verification: 'VERIFIED' | 'NOT_VERIFIED';
+  verificationNote: string;
+  reason: string;
+  stepUpToken: string;
 }

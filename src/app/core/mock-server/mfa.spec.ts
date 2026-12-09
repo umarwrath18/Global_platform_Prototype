@@ -116,7 +116,7 @@ describe('Two-factor authentication', () => {
   describe('FR-03 sign-in verification', () => {
     it('requires a valid code after the password; password alone gives no session', async () => {
       const token = await challenge('TANJUNG-ADMIN');
-      expect(await call('POST', '/api/auth/mfa/verify', { challengeToken: token, code: wrong(await demoCode('challenge', token)) })).toEqual({ status: 400, body: { code: 'MFA_CODE_INVALID', attemptsRemaining: 3 } });
+      expect(await call('POST', '/api/auth/mfa/verify', { challengeToken: token, code: wrong(await demoCode('challenge', token)) })).toEqual({ status: 400, body: { code: 'MFA_CODE_INVALID', attemptsRemaining: 2 } });
       const ok = await call('POST', '/api/auth/mfa/verify', { challengeToken: token, code: await demoCode('challenge', token) });
       expect(ok.status).toBe(200);
       expect((ok.body as any).session.user.loginId).toBe('TANJUNG-ADMIN');
@@ -153,15 +153,16 @@ describe('Two-factor authentication', () => {
       expect((await call('POST', '/api/auth/mfa/verify', { challengeToken: token, code })).body).toEqual({ code: 'MFA_CHALLENGE_EXPIRED' });
     });
 
-    it('blocks after more than 3 consecutive failures, alerts Tech, and stays blocked until waived', async () => {
+    it('FR-10: the 3rd consecutive wrong code blocks sign-in, alerts Security, emails the user and stays blocked until unblocked', async () => {
       let token = await challenge('TANJUNG-ADMIN');
-      for (let i = 3; i >= 1; i--) {
+      for (let i = 2; i >= 1; i--) {
         expect((await call('POST', '/api/auth/mfa/verify', { challengeToken: token, code: '000000' })).body).toEqual({ code: 'MFA_CODE_INVALID', attemptsRemaining: i });
       }
-      expect((await call('POST', '/api/auth/mfa/verify', { challengeToken: token, code: '000000' })).body).toEqual({ code: 'MFA_BLOCKED' });
+      expect((await call('POST', '/api/auth/mfa/verify', { challengeToken: token, code: '000000' })).body).toEqual({ code: 'MFA_BLOCKED', blockReason: 'TOTP_FAILURE' });
+      expect(emails.at(-1)).toMatchObject({ to: 'aisyah@tanjungtrading.example', subject: 'Your Mobi account has been blocked' });
       // Correct password still can't continue, even much later.
       advance(24 * 60 * 60_000);
-      expect((await login('TANJUNG-ADMIN')).body).toEqual({ code: 'MFA_BLOCKED' });
+      expect((await login('TANJUNG-ADMIN')).body).toEqual({ code: 'MFA_BLOCKED', blockReason: 'TOTP_FAILURE' });
       // Other users on the same Global Account are unaffected.
       expect(((await login('TANJUNG-VIEWER')).body as any).stage).toBe('verify');
 
@@ -170,14 +171,21 @@ describe('Two-factor authentication', () => {
       const step = ((await call('POST', '/api/security/step-up', { code: await demoCode('session', admin) }, admin, 'security')).body as any).stepUpToken;
       const overview = (await call('GET', '/api/security/overview', null, admin, 'security')).body as any;
       expect(overview.alerts).toHaveLength(1);
-      expect(overview.alerts[0]).toMatchObject({ status: 'open', loginId: 'TANJUNG-ADMIN', failedAttempts: 4, email: { to: 'tech-alerts@mobi.xyz', subject: '[Mobi security] MFA blocked: TANJUNG-ADMIN (4 incorrect codes)', status: 'simulated' } });
-      expect((await call('POST', '/api/security/users/U-2/waive', { stepUpToken: step }, admin, 'security')).body).toEqual({ code: 'VALIDATION_FAILED' });
-      expect((await call('POST', '/api/security/users/U-2/waive', { stepUpToken: step, reason: 'User confirmed typo on new phone' }, admin, 'security')).status).toBe(204);
+      expect(overview.alerts[0]).toMatchObject({ type: 'MFA_BLOCKED', status: 'open', loginId: 'TANJUNG-ADMIN', failedAttempts: 3, email: { to: 'tech-alerts@mobi.xyz', status: 'simulated' } });
+      expect(overview.users.find((u: any) => u.loginId === 'TANJUNG-ADMIN')).toMatchObject({ loginState: 'BLOCKED', blockReason: 'TOTP_FAILURE' });
+      const body = { stepUpToken: step, ticket: 'SEC-12', verification: 'VERIFIED', verificationNote: 'Replied from registered email', reason: 'User confirmed typo on new phone' };
+      expect((await call('POST', '/api/security/users/U-2/unblock', { ...body, reason: '' }, admin, 'security')).body).toEqual({ code: 'VALIDATION_FAILED' });
+      expect((await call('POST', '/api/security/users/U-2/unblock', { ...body, verification: 'maybe' }, admin, 'security')).body).toEqual({ code: 'VALIDATION_FAILED' });
+      const res = await call('POST', '/api/security/users/U-2/unblock', body, admin, 'security');
+      expect(res).toMatchObject({ status: 200, body: { id: 'REC-0001', kind: 'unblock', outcome: 'completed', blockReason: 'TOTP_FAILURE', notification: 'sent', by: 'Budi Santoso (Security Admin)' } });
+      expect(emails.at(-1)).toMatchObject({ to: 'aisyah@tanjungtrading.example', subject: 'Your Mobi account has been unblocked' });
+      // No session is created by unblocking: the user signs in themselves.
+      expect((await call('POST', '/api/security/users/U-2/unblock', body, admin, 'security')).body).toEqual({ code: 'NOT_BLOCKED' });
 
       token = await challenge('TANJUNG-ADMIN');
       expect((await call('POST', '/api/auth/mfa/verify', { challengeToken: token, code: await demoCode('challenge', token) })).status).toBe(200);
       const after = (await call('GET', '/api/security/overview', null, admin, 'security')).body as any;
-      expect(after.alerts[0]).toMatchObject({ status: 'resolved', resolution: 'Block waived' });
+      expect(after.alerts[0]).toMatchObject({ status: 'resolved', resolution: 'Unblocked (REC-0001)' });
     });
 
     it('a successful code resets the consecutive-failure count', async () => {
@@ -185,7 +193,7 @@ describe('Two-factor authentication', () => {
       for (let round = 0; round < 2; round++) {
         nextStep();
         const t = await challenge('123');
-        for (let i = 0; i < 3; i++) await call('POST', '/api/auth/mfa/verify', { challengeToken: t, code: '000000' });
+        for (let i = 0; i < 2; i++) await call('POST', '/api/auth/mfa/verify', { challengeToken: t, code: '000000' });
         expect((await call('POST', '/api/auth/mfa/verify', { challengeToken: t, code: await demoCode('challenge', t) })).status).toBe(200);
       }
     });
@@ -213,29 +221,77 @@ describe('Two-factor authentication', () => {
       const upgraded = new AuthServer({ storage, now: () => now, pbkdf2Iterations: 1000, sendEmail: () => undefined });
       expect(((await upgraded.handle('POST', '/api/auth/login', { loginId: 'TANJUNG-ADMIN', password: DEMO_PASSWORD }, null)).body as any).stage).toBe('verify');
       const after = JSON.parse(storage.getItem(key)!);
-      expect(after.version).toBe(11);
+      expect(after.version).toBe(12);
       expect(after.mfa['U-2']).not.toHaveProperty('recovery');
       expect(after.mfa['U-2'].status).toBe('active');
       expect(after.challenges.some((c: any) => c.stage === 'rebind')).toBe(false);
     });
   });
 
-  describe('FR-06 authenticator replacement', () => {
-    it('verifies the current authenticator, then the new one, before revoking the old one', async () => {
+  describe('FR-09 authenticator change', () => {
+    it('verifies the current authenticator, then the new one, then ends every session', async () => {
       const { secret: oldSecret, session } = await enrol('123');
       nextStep();
-      expect((await call('POST', '/api/account/security/authenticator/replace', { code: '000000' }, session)).status).toBe(400);
+      expect((await call('POST', '/api/account/security/authenticator/replace', { code: '000000' }, session)).body).toEqual({ code: 'MFA_CODE_INVALID', attemptsRemaining: 2, stage: 'current' });
+      expect(emails.at(-1)).toMatchObject({ subject: 'Incorrect code during authenticator change' });
       const start = (await call('POST', '/api/account/security/authenticator/replace', { code: await totpAt(oldSecret, now) }, session)).body as any;
       expect(start.secret).not.toBe(oldSecret);
+      expect(start.expiresInSec).toBe(300);
       // A wrong code for the new authenticator leaves the old one active.
-      expect((await call('POST', '/api/account/security/authenticator/replace/confirm', { replaceToken: start.replaceToken, code: wrong(await totpAt(start.secret, now)) }, session)).status).toBe(400);
+      expect((await call('POST', '/api/account/security/authenticator/replace/confirm', { replaceToken: start.replaceToken, code: wrong(await totpAt(start.secret, now)) }, session)).body).toEqual({ code: 'MFA_CODE_INVALID', attemptsRemaining: 2, stage: 'new' });
       expect((await call('POST', '/api/account/security/authenticator/replace/confirm', { replaceToken: start.replaceToken, code: await totpAt(start.secret, now) }, session)).status).toBe(204);
-      expect(emails.at(-1)).toMatchObject({ to: 'sarah.lim@tanjungtrading.example', subject: 'Your Mobi authenticator was replaced' });
+      expect(emails.at(-1)).toMatchObject({ to: 'sarah.lim@tanjungtrading.example', subject: 'Your Mobi authenticator was changed' });
+      // FR-09.12: this session ends too.
+      expect((await call('GET', '/api/auth/session', null, session)).body).toEqual({ code: 'AUTHENTICATOR_CHANGED' });
 
       nextStep();
       const t = await challenge('123');
       expect(((await call('POST', '/api/auth/mfa/verify', { challengeToken: t, code: await totpAt(oldSecret, now) })).body as any).code).toBe('MFA_CODE_INVALID');
       expect((await call('POST', '/api/auth/mfa/verify', { challengeToken: t, code: await totpAt(start.secret, now) })).status).toBe(200);
+    });
+
+    it('3 wrong current codes stop the change for 15 minutes, without blocking sign-in', async () => {
+      const { secret, session } = await enrol('123');
+      for (let i = 0; i < 2; i++) await call('POST', '/api/account/security/authenticator/replace', { code: '000000' }, session);
+      expect(await call('POST', '/api/account/security/authenticator/replace', { code: '000000' }, session)).toEqual({ status: 429, body: { code: 'DEVICE_CHANGE_COOLDOWN', retryAfterSec: 900, stage: 'current' } });
+      expect(emails.at(-1)).toMatchObject({ subject: 'Authenticator change stopped on your Mobi account' });
+      nextStep();
+      expect((await call('POST', '/api/account/security/authenticator/replace', { code: await totpAt(secret, now) }, session)).body).toMatchObject({ code: 'DEVICE_CHANGE_COOLDOWN' });
+      expect(((await call('GET', '/api/account/security', null, session)).body as any).deviceChangeBlockedUntil).toBeGreaterThan(now);
+      // Sign-in is separate and still works.
+      expect((await call('GET', '/api/auth/session', null, session)).status).toBe(200);
+      const t = await challenge('123');
+      expect((await call('POST', '/api/auth/mfa/verify', { challengeToken: t, code: await totpAt(secret, now) })).status).toBe(200);
+      advance(MFA_POLICY.deviceChangeCooldownMs);
+      nextStep();
+      expect((await call('POST', '/api/account/security/authenticator/replace', { code: await totpAt(secret, now) }, session)).status).toBe(200);
+    });
+
+    it('3 wrong new codes also stop the change; the new authenticator expires after 5 minutes with no email', async () => {
+      const { secret, session } = await enrol('123');
+      nextStep();
+      let start = (await call('POST', '/api/account/security/authenticator/replace', { code: await totpAt(secret, now) }, session)).body as any;
+      for (let i = 0; i < 2; i++) await call('POST', '/api/account/security/authenticator/replace/confirm', { replaceToken: start.replaceToken, code: '000000' }, session);
+      expect((await call('POST', '/api/account/security/authenticator/replace/confirm', { replaceToken: start.replaceToken, code: '000000' }, session)).body).toEqual({ code: 'DEVICE_CHANGE_COOLDOWN', retryAfterSec: 900, stage: 'new' });
+      advance(MFA_POLICY.deviceChangeCooldownMs);
+      nextStep();
+      start = (await call('POST', '/api/account/security/authenticator/replace', { code: await totpAt(secret, now) }, session)).body as any;
+      const sent = emails.length;
+      advance(MFA_POLICY.deviceChangeSetupMs + 1);
+      expect((await call('POST', '/api/account/security/authenticator/replace/confirm', { replaceToken: start.replaceToken, code: await totpAt(start.secret, now) }, session)).body).toEqual({ code: 'DEVICE_CHANGE_EXPIRED' });
+      expect(emails.length).toBe(sent);
+    });
+
+    it('records a failed email without undoing the change', async () => {
+      const { secret, session } = await enrol('123');
+      server = new AuthServer({ storage, now: () => now, pbkdf2Iterations: 1000, sendEmail: () => { throw new Error('SMTP 554 rejected'); } });
+      nextStep();
+      const start = (await call('POST', '/api/account/security/authenticator/replace', { code: await totpAt(secret, now) }, session)).body as any;
+      expect((await call('POST', '/api/account/security/authenticator/replace/confirm', { replaceToken: start.replaceToken, code: await totpAt(start.secret, now) }, session)).status).toBe(204);
+      const db = JSON.parse(storage.getItem('mobi.gp.mockdb')!);
+      expect(db.notices[0]).toMatchObject({ subject: 'Your Mobi authenticator was changed', delivery: 'failed', failureReason: 'SMTP 554 rejected' });
+      expect(db.audit.some((e: any) => e.type === 'NOTIFICATION_FAILED')).toBe(true);
+      expect(db.audit.some((e: any) => e.type === 'AUTHENTICATOR_REPLACED')).toBe(true);
     });
   });
 
@@ -250,25 +306,29 @@ describe('Two-factor authentication', () => {
       return ((await call('POST', '/api/security/step-up', { code: await demoCode('session', token) }, token, role)).body as any).stepUpToken as string;
     }
 
-    it('enforces roles: no role, Support, Security Admin', async () => {
+    it('PD-17: CS and Tech Ops act on merchant users; Security Admin on staff', async () => {
       const t = await staff();
       expect((await call('GET', '/api/security/overview', null, t, null)).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
       expect((await call('GET', '/api/security/overview', null, t, 'sales')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
-      expect((await call('GET', '/api/security/overview', null, t, 'support')).status).toBe(200);
+      expect((await call('GET', '/api/security/overview', null, t, 'support')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
       expect((await call('GET', '/api/security/overview', null, null, 'security')).status).toBe(401);
-      const step = await stepUp(t, 'support');
-      // Support can't reset or waive; Security Admin can't open requests.
-      expect((await call('POST', '/api/security/users/U-2/reset', { stepUpToken: step }, t, 'support')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
-      expect((await call('POST', '/api/security/users/U-2/waive', { stepUpToken: step }, t, 'support')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
-      expect((await call('POST', '/api/security/reset-requests', { userId: 'U-2', reason: 'x', reference: 'y', stepUpToken: step }, t, 'security')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
+      const cs = (await call('GET', '/api/security/overview', null, t, 'cs')).body as any;
+      expect(cs.users.every((u: any) => u.staffTeam === null)).toBe(true);
+      const step = await stepUp(t, 'cs');
+      const body = { stepUpToken: step, ticket: 'CS-1', verification: 'VERIFIED', verificationNote: '', reason: 'Lost phone' };
+      // CS can't act on staff; Security Admin can't act on merchants.
+      expect((await call('POST', '/api/security/users/U-2/reset', body, t, 'cs')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
+      const sStep = await stepUp(t, 'security');
+      expect((await call('POST', '/api/security/users/U-12/reset', { ...body, stepUpToken: sStep }, t, 'security')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
     });
 
     it('requires the admin to confirm their own identity first', async () => {
       const t = await staff();
-      expect((await call('POST', '/api/security/reset-requests', { userId: 'U-2', reason: 'Lost phone', reference: 'CS-1' }, t, 'support')).body).toEqual({ code: 'STEP_UP_REQUIRED' });
-      const step = await stepUp(t, 'support');
+      const body = { ticket: 'CS-1', verification: 'VERIFIED', verificationNote: '', reason: 'Lost phone' };
+      expect((await call('POST', '/api/security/users/U-12/reset', body, t, 'techops')).body).toEqual({ code: 'STEP_UP_REQUIRED' });
+      const step = await stepUp(t, 'techops');
       advance(MFA_POLICY.stepUpTtlMs + 1);
-      expect((await call('POST', '/api/security/reset-requests', { userId: 'U-2', reason: 'Lost phone', reference: 'CS-1', stepUpToken: step }, t, 'support')).body).toEqual({ code: 'STEP_UP_REQUIRED' });
+      expect((await call('POST', '/api/security/users/U-12/reset', { ...body, stepUpToken: step }, t, 'techops')).body).toEqual({ code: 'STEP_UP_REQUIRED' });
     });
 
     it('never shows authenticator secrets to admins', async () => {
@@ -279,49 +339,53 @@ describe('Two-factor authentication', () => {
       expect(raw).not.toMatch(/secret/i);
     });
 
-    it('Support opens a request, Security Admin verifies identity and resets; user must register again', async () => {
-      const user = await signIn(server, 'TANJUNG-ADMIN');
-      const support = await staff('TANJUNG-VIEWER');
-      nextStep();
-      const sStep = await stepUp(support, 'support');
-      const created = await call('POST', '/api/security/reset-requests', { userId: 'U-2', reason: 'User lost phone and codes', reference: 'CS-48213', stepUpToken: sStep }, support, 'support');
-      expect(created).toEqual({ status: 201, body: { id: 'RST-0001' } });
-      expect((await call('POST', '/api/security/reset-requests', { userId: 'U-2', reason: 'again', reference: 'CS-2', stepUpToken: sStep }, support, 'support')).body).toEqual({ code: 'RESET_REQUEST_EXISTS' });
+    it('FR-08: Tech Ops resets a merchant user end to end; NOT_VERIFIED changes nothing', async () => {
+      const user = await signIn(server, 'NUSANTARA-MERCHANT');
+      const ops = await staff('TANJUNG-VIEWER');
+      const step = await stepUp(ops, 'techops');
+      const body = { stepUpToken: step, ticket: 'CS-48213', verification: 'NOT_VERIFIED', verificationNote: 'No reply to verification email', reason: 'User says they lost their phone' };
+      const rejected = await call('POST', '/api/security/users/U-12/reset', body, ops, 'techops');
+      expect(rejected).toMatchObject({ status: 200, body: { id: 'REC-0001', outcome: 'rejected', verification: 'NOT_VERIFIED', notification: null } });
+      expect((await call('GET', '/api/auth/session', null, user)).status).toBe(200);
 
-      // A different person acts as Security Admin.
-      await enrol('123');
-      const sec = (await login('123')).body as any;
-      nextStep();
-      const secToken = ((await call('POST', '/api/auth/mfa/verify', { challengeToken: sec.challengeToken, code: await demoCode('challenge', sec.challengeToken) })).body as any).token;
-      nextStep();
-      const aStep = await stepUp(secToken, 'security');
-      const body = { requestId: 'RST-0001', identityVerified: true, verificationMethod: 'Video call, photo ID matched', reason: 'Lost device, verified', stepUpToken: aStep };
-      expect((await call('POST', '/api/security/users/U-2/reset', { ...body, identityVerified: false }, secToken, 'security')).body).toEqual({ code: 'VALIDATION_FAILED' });
-      expect((await call('POST', '/api/security/users/U-2/reset', { ...body, requestId: 'RST-9999' }, secToken, 'security')).body).toEqual({ code: 'RESET_REQUEST_REQUIRED' });
-      expect((await call('POST', '/api/security/users/U-2/reset', body, secToken, 'security')).status).toBe(204);
+      const done = await call('POST', '/api/security/users/U-12/reset', { ...body, verification: 'VERIFIED', verificationNote: 'Confirmed by reply' }, ops, 'techops');
+      expect(done).toMatchObject({ status: 200, body: { id: 'REC-0002', kind: 'mfa_reset', outcome: 'completed', userType: 'merchant', notification: 'sent', by: 'Budi Santoso (Tech Ops)' } });
 
-      // The user's sessions end, they must set up a new authenticator, and they're told by email.
+      // The user's sessions end, they must set up a new authenticator (password unchanged), and they're told by email.
       expect((await call('GET', '/api/auth/session', null, user)).body).toEqual({ code: 'MFA_RESET' });
-      expect(((await login('TANJUNG-ADMIN')).body as any).stage).toBe('setup');
-      expect(emails.at(-1)).toMatchObject({ to: 'aisyah@tanjungtrading.example', subject: 'Your Mobi MFA was reset' });
+      expect(((await login('NUSANTARA-MERCHANT')).body as any).stage).toBe('setup');
+      expect(emails.at(-1)).toMatchObject({ to: 'siti@nusantarahome.example', subject: 'Your Mobi authenticator was reset' });
+      expect((await call('POST', '/api/security/users/U-12/reset', body, ops, 'techops')).body).toEqual({ code: 'NOT_ENROLLED' });
 
-      const audit = (await call('GET', '/api/security/audit', null, secToken, 'security')).body as any[];
-      const reset = audit.find((e) => e.type === 'MFA_RESET');
-      expect(reset).toMatchObject({ actor: 'Sarah Lim (Security Admin)', loginId: 'TANJUNG-ADMIN', reason: 'Lost device, verified' });
-      expect(audit.find((e) => e.type === 'IDENTITY_VERIFIED').detail).toContain('Video call, photo ID matched');
-      expect(audit.find((e) => e.type === 'MFA_RESET_REQUESTED')).toMatchObject({ actor: 'Budi Santoso (Mobi Support)', reason: 'User lost phone and codes' });
+      const audit = (await call('GET', '/api/security/audit', null, ops, 'techops')).body as any[];
+      expect(audit.find((e) => e.type === 'MFA_RESET')).toMatchObject({ category: 'recovery', actor: 'Budi Santoso (Tech Ops)', loginId: 'NUSANTARA-MERCHANT', reason: 'User says they lost their phone' });
+      expect(audit.find((e) => e.type === 'RECOVERY_REJECTED').detail).toContain('REC-0001');
+      // Staff events are out of Tech Ops' view.
+      expect(audit.every((e) => !e.loginId || e.loginId === 'NUSANTARA-MERCHANT' || e.loginId.endsWith('MERCHANT'))).toBe(true);
+      const cases = ((await call('GET', '/api/security/overview', null, ops, 'cs')).body as any).cases;
+      expect(cases.map((c: any) => c.id)).toEqual(['REC-0002', 'REC-0001']);
+    });
+
+    it('unblock can’t reactivate a suspended account', async () => {
+      const t = await staff();
+      const step = await stepUp(t, 'security');
+      const db = JSON.parse(storage.getItem('mobi.gp.mockdb')!);
+      const u = db.users.find((x: any) => x.loginId === 'TANJUNG-RAVI');
+      db.mfa[u.id].blockedAt = now;
+      storage.setItem('mobi.gp.mockdb', JSON.stringify(db));
+      expect((await call('POST', `/api/security/users/${u.id}/unblock`, { stepUpToken: step, ticket: 'X', verification: 'VERIFIED', verificationNote: '', reason: 'x' }, t, 'security')).body).toEqual({ code: 'ACCOUNT_SUSPENDED' });
     });
 
     it('nobody can act on their own account', async () => {
       const t = await staff();
-      const step = await stepUp(t, 'support');
-      expect((await call('POST', '/api/security/reset-requests', { userId: 'U-3', reason: 'self', reference: 'X', stepUpToken: step }, t, 'support')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
+      const step = await stepUp(t, 'security');
+      expect((await call('POST', '/api/security/users/U-3/reset', { stepUpToken: step, ticket: 'X', verification: 'VERIFIED', verificationNote: '', reason: 'self' }, t, 'security')).body).toEqual({ code: 'ROLE_NOT_PERMITTED' });
     });
 
     it('too many wrong codes while signed in blocks the user and ends their sessions', async () => {
       const t = await staff();
-      for (let i = 0; i < 3; i++) await call('POST', '/api/security/step-up', { code: '000000' }, t, 'security');
-      expect((await call('POST', '/api/security/step-up', { code: '000000' }, t, 'security')).body).toEqual({ code: 'MFA_BLOCKED' });
+      for (let i = 0; i < 2; i++) await call('POST', '/api/security/step-up', { code: '000000' }, t, 'security');
+      expect((await call('POST', '/api/security/step-up', { code: '000000' }, t, 'security')).body).toEqual({ code: 'MFA_BLOCKED', blockReason: 'TOTP_FAILURE' });
       expect((await call('GET', '/api/auth/session', null, t)).body).toEqual({ code: 'MFA_BLOCKED' });
     });
   });
@@ -341,10 +405,30 @@ describe('Two-factor authentication', () => {
       const upgraded = new AuthServer({ storage, now: () => now, pbkdf2Iterations: 1000, sendEmail: () => undefined });
       expect(((await upgraded.handle('POST', '/api/auth/login', { loginId: '123', password: DEMO_PASSWORD }, null)).body as any).stage).toBe('setup');
       const after = JSON.parse(storage.getItem(key)!);
-      expect(after.version).toBe(11);
+      expect(after.version).toBe(12);
       expect(after.sessions).toEqual([]);
       expect(after.revokedSessions.at(-1)).toMatchObject({ tokenHash: 'abc', reason: 'MFA_REQUIRED' });
       expect(after.users).toHaveLength(v4.users.length);
+    });
+
+    it('12: removes the Mobi Support login and turns completed reset requests into recovery cases', async () => {
+      const key = 'mobi.gp.mockdb';
+      await server.resetAll();
+      const db = JSON.parse(storage.getItem(key)!);
+      db.version = 11;
+      db.users.push({ ...db.users[0], id: 'U-15', loginId: 'MOBI-SUPPORT', team: 'support' });
+      db.mfa['U-15'] = db.mfa['U-1'];
+      db.resetRequests = [{ id: 'RST-0001', userId: 'U-2', status: 'completed', reason: 'Lost phone', reference: 'CS-1', requestedBy: 'Budi (Mobi Support)', requestedAt: now, completedBy: 'Sarah (Security Admin)', completedAt: now, verificationMethod: 'Video call' }];
+      db.mfa['U-3'].blockedAt = now;
+      storage.setItem(key, JSON.stringify(db));
+      const upgraded = new AuthServer({ storage, now: () => now, pbkdf2Iterations: 1000, sendEmail: () => undefined });
+      expect((await upgraded.handle('POST', '/api/auth/login', { loginId: 'MOBI-SUPPORT', password: DEMO_PASSWORD }, null)).status).toBe(401);
+      const after = JSON.parse(storage.getItem(key)!);
+      expect(after.version).toBe(12);
+      expect(after.users.some((u: any) => u.id === 'U-15')).toBe(false);
+      expect(after.resetRequests).toEqual([]);
+      expect(after.cases).toEqual([expect.objectContaining({ id: 'REC-0001', kind: 'mfa_reset', userId: 'U-2', ticket: 'CS-1', verification: 'VERIFIED', outcome: 'completed' })]);
+      expect(after.mfa['U-3'].blockReason).toBe('TOTP_FAILURE');
     });
   });
 });

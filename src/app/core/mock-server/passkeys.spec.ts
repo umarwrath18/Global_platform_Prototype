@@ -171,4 +171,48 @@ describe('Passkeys', () => {
     expect((await call('POST', '/api/account/security/passkeys/remove', { id: dev.id, code: await fresh() })).status).toBe(200);
     expect((await loginWith(dev)).body.code).toBe('PASSKEY_UNKNOWN');
   });
+
+  it('PD-06: 5 failed passkey checks in 15 minutes turn passkeys off for 15 minutes and alert Security', async () => {
+    const dev = await new SoftAuthenticator().init();
+    await register(dev);
+    const tamper = (x: AssertionJson) => ({ ...x, signature: b64urlEncode(b64urlDecode(x.signature).map((v, i) => (i === 10 ? v ^ 1 : v))) });
+    for (let i = 0; i < 5; i++) expect((await loginWith(dev, 'internal', tamper)).body.code).toBe('PASSKEY_INVALID');
+    expect((await loginWith(dev)).body).toEqual({ code: 'PASSKEY_LOCKED', retryAfterSec: 900 });
+    // Password + code still work.
+    expect((await auth.handle('POST', '/api/auth/login', { loginId: 'MOBI-CS', password: 'Mobi@123' }, null)).status).toBe(200);
+    const db = JSON.parse((auth as any).opts.storage.getItem('mobi.gp.mockdb'));
+    expect(db.alerts[0]).toMatchObject({ type: 'PASSKEY_FAILURES', status: 'open' });
+    now += 15 * 60_000 + 1;
+    expect((await loginWith(dev)).status).toBe(200);
+  });
+
+  it('PD-25: a counter that goes backwards is recorded as a risk signal, not refused', async () => {
+    const dev = await new SoftAuthenticator().init();
+    await register(dev);
+    expect((await loginWith(dev)).status).toBe(200);
+    expect((await loginWith(dev)).status).toBe(200);
+    dev.counter = 0;
+    expect((await loginWith(dev)).status).toBe(200);
+    const db = JSON.parse((auth as any).opts.storage.getItem('mobi.gp.mockdb'));
+    expect(db.audit.some((e: any) => e.type === 'PASSKEY_COUNTER_ANOMALY')).toBe(true);
+    expect(db.alerts[0]).toMatchObject({ type: 'PASSKEY_COUNTER' });
+  });
+
+  it('PD-22: the passkey suggestion is offered once; dismissing it is remembered by the server', async () => {
+    expect((await call('GET', '/api/auth/session')).body.passkeyPrompt).toBe(true);
+    expect((await call('POST', '/api/account/security/passkey-prompt/dismiss', {})).status).toBe(204);
+    expect((await call('GET', '/api/auth/session')).body.passkeyPrompt).toBe(false);
+  });
+
+  it('PD-05 / PD-21: 10 failed attempts on one ID within 30 minutes alert Security once', async () => {
+    const tryLogin = (id: string) => auth.handle('POST', '/api/auth/login', { loginId: id, password: 'nope' }, null);
+    for (let i = 0; i < 10; i++) {
+      await tryLogin('NOBODY-HERE');
+      now += 60_000;
+    }
+    const db = JSON.parse((auth as any).opts.storage.getItem('mobi.gp.mockdb'));
+    const alerts = db.alerts.filter((a: any) => a.type === 'PASSWORD_FAILURES');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ userId: null, subject: 'NOBODY-HERE' });
+  });
 });

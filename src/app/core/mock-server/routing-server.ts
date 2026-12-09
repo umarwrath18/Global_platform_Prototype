@@ -458,7 +458,7 @@ function describe(r: Route, snap: RoutingHostSnapshot): string {
 const key = (country: string, method: string) => `${country}:${method}`;
 const stateOrder = (s: RouteView['state']) => ({ none: 0, at_risk: 1, fallback: 2, routing: 3, not_set: 4 })[s];
 const STATUS_REASON: Record<string, string> = { draft: 'Partner is a draft', disabled: 'Partner disabled', maintenance: 'Partner under maintenance', active: '' };
-const TEAM_LABEL: Record<string, string> = { sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', support: 'Mobi Support', security: 'Security Admin', admin: 'Prototype admin' };
+const TEAM_LABEL: Record<string, string> = { sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', security: 'Security Admin', admin: 'Prototype admin' };
 
 function safe<T>(fn: () => T, fallback: T): T {
   try {

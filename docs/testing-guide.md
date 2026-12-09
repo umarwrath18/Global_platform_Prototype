@@ -25,10 +25,9 @@ same way real staff will. To see another team's view, sign in with that team's l
 | ---------------- | -------------------------- | ----------------------------------------------------------------------- |
 | `123`            | Customer Support (Sarah Lim) | Shows first-time authenticator (MFA) setup; same permissions as `MOBI-CS` |
 | `MOBI-RISK`      | Risk                       | Approve, return or reject applications, change requests and sub-merchants |
-| `MOBI-CS`        | Customer Support (Mei Ling Wong) | Register merchants, submit applications, setup and go-live, pricing changes, sub-merchants, portal access |
+| `MOBI-CS`        | Customer Support (Mei Ling Wong) | Register merchants, submit applications, setup and go-live, pricing changes, sub-merchants, portal access; **User security**: unblock and reset merchant users |
 | `TANJUNG-ADMIN`  | FinOps                     | Approve or reject pricing changes in **Approvals**                        |
-| `MOBI-SUPPORT`   | Mobi Support               | **User security**: open MFA reset requests for users who lost their device |
-| `MOBI-SECURITY`  | Security Admin (Tech)      | **User security**: verify and reset MFA, waive blocks, see Tech alerts  |
+| `MOBI-SECURITY`  | Security Admin (Tech)      | **User security**: unblock and reset **Mobi staff**; see all security alerts and the audit log |
 | `MOBI-TECHOPS`   | Tech Ops                   | **Partners** and **Routing**: add and set up partners, set credentials and cost pricing (FinOps approves), switch partners and methods on / off, set routes and overrides; **Error codes**: Mobi errors, host mappings, import, map unmapped errors |
 | `MOBI-ADMIN`     | Prototype admin            | Switch teams with **View as** to review any screen                      |
 | `TANJUNG-VIEWER` | Viewer (Customer Support)  | Check read-only access                                                 |
@@ -36,9 +35,9 @@ same way real staff will. To see another team's view, sign in with that team's l
 `123` has access to **Malaysia, Indonesia and Vietnam**. The sidebar shows the login's team as a
 fixed **Team** label; only `MOBI-ADMIN` gets the **View as** dropdown.
 
-Mobi Support and Security Admin have no merchant permissions. Mobi Support sees Dashboard,
-**Transactions** and User security; Security Admin sees Dashboard and User security. The system refuses
-any merchant change they try.
+Security Admin has no merchant permissions and sees User security, Partners and Routing. The system
+refuses any merchant change it tries. Tech Ops also has **User security** for merchant users. The Mobi
+Support login was removed: Customer Support and Tech Ops handle merchant sign-in recovery.
 
 ## Merchant Portal
 
@@ -131,11 +130,11 @@ Shortcut: the seeded Nusantara Home Retail (Malaysia) is already live, so you ca
   open a *Sample document* page. Views and downloads appear in the application's Activity.
 - **Profile or bank change after Risk approval:** as `MOBI-CS`, request a change on an approved merchant;
   approve it as `MOBI-RISK` from **Approvals**.
-- **Lost authenticator:** as `MOBI-SUPPORT`, open a reset request for a user in **User security**;
-  as `MOBI-SECURITY`, verify and reset it. The user sets up MFA again at the next sign-in.
-- **MFA block and Tech alert:** enter a wrong code more than 3 times for a login. The user is
-  blocked, and `MOBI-SECURITY` sees a Tech alert marked *Emailed tech-alerts@mobi.xyz (simulated)*.
-  Security Admin can waive the block.
+- **Sign-in blocked, recovery and authenticator change:** see the QA checklist in
+  [sign-in-recovery-and-blocks.md](sign-in-recovery-and-blocks.md). In short: 3 wrong codes block a
+  login; `MOBI-CS` or `MOBI-TECHOPS` unblock or reset merchant users, `MOBI-SECURITY` does staff. Each
+  request records the email verification and gets a REC-… ID. Users change their own authenticator in
+  **Account security**.
 - **Login scenarios:** `TANJUNG-RAVI` (user disabled), `SERIMUTIARA-ADMIN` (account suspended),
   `NUSAPANGAN-ADMIN` (account inactive), `TANJUNG-KEVIN` (service unavailable), `LUMI-ADMIN`
   (no active countries).
@@ -223,7 +222,7 @@ to see *Changed after pre-fill*, then open **Preview** to see what Risk will see
 - Sign in as `MOBI-TECHOPS` → **Error codes**. Open a Mobi error, **Edit** (a reason is required), and see the change in **Activity log**.
 - **Host mappings → Import**: **Use the sample rows** → **Check rows** → add a reason → **Import**.
 - **Unmapped**: open an entry for a host set up in Partners → **Map now** → choose a Mobi error → **Add mapping**. Its status becomes Mapped.
-- Sign in as `MOBI-CS` or `MOBI-SUPPORT` → **Error codes → Unmapped** → open one → **Request mapping** with a note (status Under review).
+- Sign in as `MOBI-CS` or `MOBI-RISK` → **Error codes → Unmapped** → open one → **Request mapping** with a note (status Under review).
 - **Transactions** → filter Failed → open one: the **Error** section shows the host code and message, the Mobi error, classification, retriable and outcome certainty, or Unclassified with a link to the register.
 - `MOBI-SECURITY` has no access.
 

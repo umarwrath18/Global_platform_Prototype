@@ -160,7 +160,7 @@ export interface Caller {
   userId: string;
   name: string;
   /** Internal users: the team this login works as; `admin` may switch (absent in older callers). */
-  team?: StaffRole | 'support' | 'security' | 'techops' | 'admin' | null;
+  team?: StaffRole | 'security' | 'techops' | 'admin' | null;
 }
 
 export interface ServerReply {
@@ -272,13 +272,13 @@ export class MerchantServer {
     const asked = roleHeader === 'sales' ? 'cs' : roleHeader;
     const requested = STAFF_ROLES.includes(asked as StaffRole) ? (asked as StaffRole) : 'cs';
     // With fixed teams, a login works only as its own team; only the prototype admin may switch.
-    // Mobi Support and Security Admin have no merchant permissions: they can read, never change.
+    // Tech Ops and Security Admin have no merchant permissions: they can read, never change.
     const rawTeam = (auth.caller as Caller).team ?? 'cs';
     const team = rawTeam === 'sales' ? 'cs' : rawTeam;
-    if (this.opts.fixedTeams && (team === 'support' || team === 'security' || team === 'techops') && method.toUpperCase() !== 'GET') {
-      return { status: 403, body: { code: 'ROLE_NOT_PERMITTED', message: 'Mobi Support and Security Admin have no merchant permissions.' } };
+    if (this.opts.fixedTeams && (team === 'security' || team === 'techops') && method.toUpperCase() !== 'GET') {
+      return { status: 403, body: { code: 'ROLE_NOT_PERMITTED', message: 'Tech Ops and Security Admin have no merchant permissions.' } };
     }
-    const role: StaffRole = !this.opts.fixedTeams || team === 'admin' || team === 'support' || team === 'security' || team === 'techops' ? requested : (team as StaffRole);
+    const role: StaffRole = !this.opts.fixedTeams || team === 'admin' || team === 'security' || team === 'techops' ? requested : (team as StaffRole);
     this.opts.countryConfig?.sync();
     try {
       this.ensureSeeded();

@@ -150,14 +150,12 @@ describe('Transactions', () => {
   });
 
   describe('permissions (proposed §4 matrix)', () => {
-    it('Security Admin has no access; Mobi Support can view but not export', async () => {
+    it('Security Admin has no access; there is no Mobi Support login any more', async () => {
       expect((await list('MOBI-SECURITY', 'payin')).status).toBe(403);
-      const support = (await list('MOBI-SUPPORT', 'payin', 'range=7d')).body;
-      expect(support.can).toEqual({ export: false, seeFees: false });
-      expect((await call('MOBI-SUPPORT', 'GET', '/api/transactions/payin/export?range=7d')).status).toBe(403);
+      expect((await auth.handle('POST', '/api/auth/login', { loginId: 'MOBI-SUPPORT', password: 'Mobi@123' }, null)).status).toBe(401);
     });
 
-    it('fees only for Sales / Ops, CS and FinOps; IP and device only for Risk and Mobi Support', async () => {
+    it('fees only for Sales / Ops, CS and FinOps; IP and device only for Risk', async () => {
       const id = (await list('123', 'payin', 'range=7d&status=successful')).body.items[0].transactionId;
       const fieldsOf = async (login: string) => (await call<TxnDetail>(login, 'GET', `/api/transactions/payin/${id}`)).body.sections.flatMap((s) => s.fields.map((f) => f.label));
       const detailOf = async (login: string) => (await call<TxnDetail>(login, 'GET', `/api/transactions/payin/${id}`)).body;
@@ -178,8 +176,8 @@ describe('Transactions', () => {
     });
 
     it('only the prototype admin can switch teams with the role header', async () => {
-      expect((await list('123', 'payin', '', 'support')).body.can.seeFees).toBe(true); // still Sales / Ops
-      expect((await list('MOBI-ADMIN', 'payin', '', 'support')).body.can.seeFees).toBe(false);
+      expect((await list('123', 'payin', '', 'risk')).body.can.seeFees).toBe(true); // still Sales / Ops
+      expect((await list('MOBI-ADMIN', 'payin', '', 'risk')).body.can.seeFees).toBe(false);
       expect((await list('MOBI-ADMIN', 'payin', '', 'security')).status).toBe(403);
     });
 

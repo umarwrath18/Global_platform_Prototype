@@ -2,7 +2,7 @@
   <div class="portal-head">
     <div>
       <h1>User security</h1>
-      <p class="sub">MFA status, reset requests, security blocks and the audit trail for Mobi staff and merchant portal users.</p>
+      <p class="sub">Unblock sign-in, reset lost authenticators and review security alerts and the audit trail.</p>
     </div>
     @if (role()) {
       <button type="button" class="btn" (click)="load()" [disabled]="loading()"><app-icon name="rotate" [size]="16" />Refresh</button>
@@ -13,27 +13,27 @@
     <section class="panel-card">
       <div class="empty-state">
         <div class="icon-tile"><app-icon name="shield" /></div>
-        <h3>For Mobi Support and Security Admin</h3>
-        <p>Switch <strong>View as</strong> in the sidebar to Mobi Support or Security Admin to use this page.</p>
+        <h3>For Customer Support, Tech Ops and Security Admin</h3>
+        <p>Your team doesn’t manage sign-in recovery. Ask Customer Support or Tech Ops (merchant users) or Security Admin (Mobi staff).</p>
       </div>
     </section>
   } @else {
     <div class="alert compact role-note" role="note">
       <app-icon name="info" />
       <div>
-        @if (role() === 'support') {
-          <strong>Acting as Mobi Support.</strong> You can open a reset request for a user who has lost their authenticator. A Security Admin completes identity verification and the reset.
+        @if (role() === 'security') {
+          <strong>Acting as Security Admin.</strong> You unblock and reset Mobi staff. You can see merchant users and alerts too; Customer Support and Tech Ops act on those.
         } @else {
-          <strong>Acting as Security Admin.</strong> You can complete reset requests after verifying the user’s identity, and waive security blocks. Every action needs a reason and is audited.
+          <strong>Acting as {{ roleName() }}.</strong> You unblock sign-in and reset authenticators for merchant users. Mobi staff are handled by Security Admin.
         }
-        Admins never see authenticator secrets.
+        Verify the user through their registered email first. You never see authenticator secrets.
       </div>
     </div>
 
     <div class="tabs" role="tablist">
-      <button type="button" role="tab" [class.on]="tab() === 'users'" [attr.aria-selected]="tab() === 'users'" (click)="tab.set('users')">Users</button>
-      <button type="button" role="tab" [class.on]="tab() === 'requests'" [attr.aria-selected]="tab() === 'requests'" (click)="tab.set('requests')">Reset requests @if (openRequests()) {<span class="count">{{ openRequests() }}</span>}</button>
-      <button type="button" role="tab" [class.on]="tab() === 'alerts'" [attr.aria-selected]="tab() === 'alerts'" (click)="tab.set('alerts')">Tech alerts @if (openAlerts()) {<span class="count">{{ openAlerts() }}</span>}</button>
+      <button type="button" role="tab" [class.on]="tab() === 'users'" [attr.aria-selected]="tab() === 'users'" (click)="tab.set('users')">Users @if (blockedCount()) {<span class="count" [attr.aria-label]="blockedCount() + ' blocked'">{{ blockedCount() }}</span>}</button>
+      <button type="button" role="tab" [class.on]="tab() === 'cases'" [attr.aria-selected]="tab() === 'cases'" (click)="tab.set('cases')">Recovery requests</button>
+      <button type="button" role="tab" [class.on]="tab() === 'alerts'" [attr.aria-selected]="tab() === 'alerts'" (click)="tab.set('alerts')">Security alerts @if (openAlerts()) {<span class="count">{{ openAlerts() }}</span>}</button>
       <button type="button" role="tab" [class.on]="tab() === 'audit'" [attr.aria-selected]="tab() === 'audit'" (click)="tab.set('audit')">Audit log</button>
     </div>
 
@@ -48,47 +48,60 @@
         <!-- ------------------------------------------ Users -->
         @case ('users') {
           <section class="panel-card">
-            <div class="panel-head">
-              <div><h2>Users</h2><p>{{ d.users.length }} users · Mobi staff and merchant portal users</p></div>
-              <input class="f-input" type="search" placeholder="Search name, ID, email or account" aria-label="Search users" style="max-width: 300px" (input)="query.set($any($event.target).value)" />
+            <div class="panel-head us-head">
+              <div>
+                <h2>{{ role() === 'security' ? (population() === 'staff' ? 'Mobi staff' : 'Merchant users') : 'Merchant users' }}</h2>
+                <p>{{ users().length }} shown · blocked users first</p>
+              </div>
+              <div class="us-filters">
+                @if (role() === 'security') {
+                  <div class="seg" role="radiogroup" aria-label="Users">
+                    <button type="button" role="radio" [class.on]="population() === 'staff'" [attr.aria-checked]="population() === 'staff'" (click)="population.set('staff')">Mobi staff</button>
+                    <button type="button" role="radio" [class.on]="population() === 'merchant'" [attr.aria-checked]="population() === 'merchant'" (click)="population.set('merchant')">Merchant users</button>
+                  </div>
+                }
+                <label class="check sm"><input type="checkbox" [checked]="blockedOnly()" (change)="blockedOnly.set($any($event.target).checked)" /><span>Blocked only ({{ blockedCount() }})</span></label>
+                <input class="f-input" type="search" placeholder="Search name, ID, email or account" aria-label="Search users" style="max-width: 280px" (input)="query.set($any($event.target).value)" />
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
-                  <tr><th>User</th><th>Organisation</th><th>MFA</th><th>Last used</th><th>Reset request</th><th><span class="sr-only">Actions</span></th></tr>
+                  <tr><th>User</th><th>Organisation</th><th>Sign-in</th><th>Authenticator</th><th><span class="sr-only">Actions</span></th></tr>
                 </thead>
                 <tbody>
                   @for (u of users(); track u.userId) {
                     <tr>
-                      <td><span class="who"><strong>{{ u.name }}</strong><span>{{ u.loginId }} · {{ u.email }}</span></span></td>
-                      <td>@if (u.staffTeam) {<span class="who"><strong>Mobi staff</strong><span>{{ teamLabel(u.staffTeam) }}@if (u.userStatus === 'disabled') { · user disabled }</span></span>} @else {<span class="who"><strong>{{ u.accountName }}</strong><span>{{ u.accountId }}@if (u.accountStatus !== 'active') { · {{ u.accountStatus }} }@if (u.userStatus === 'disabled') { · user disabled }</span></span>}</td>
+                      <td><span class="who"><strong>{{ u.name }}</strong><span>{{ u.loginId }}</span><span>{{ u.email }}</span></span></td>
+                      <td>@if (u.staffTeam) {<span class="who"><strong>Mobi staff</strong><span>{{ teamLabel(u.staffTeam) }}</span></span>} @else {<span class="who"><strong>{{ u.accountName }}</strong><span>{{ u.accountId }}</span></span>}</td>
                       <td>
-                        <span class="status" [class]="status[u.mfaStatus].tone">{{ status[u.mfaStatus].label }}</span>
-                        @if (u.blockedAt) {<span class="muted" style="display: block; margin-top: 4px">since {{ dateTime(u.blockedAt) }}</span>}
+                        <span class="status" [class]="loginStates[u.loginState].tone">{{ loginStates[u.loginState].label }}</span>
+                        @if (u.blockReason) {<span class="dd-note">{{ blockReasons[u.blockReason] }} · {{ rel(u.blockedAt!) }}</span>}
+                        @if (u.loginState === 'SUSPENDED') {<span class="dd-note">{{ u.userStatus === 'disabled' ? 'User disabled' : 'Account ' + u.accountStatus }}</span>}
                       </td>
-                      <td class="muted">{{ u.lastUsedAt ? rel(u.lastUsedAt) : '—' }}</td>
-                      <td class="muted">{{ u.openRequestId ?? '—' }}</td>
+                      <td>
+                        {{ u.enrolledAt ? 'Set up' : 'Not set up' }}
+                        <span class="dd-note">@if (u.lastUsedAt) {Last code {{ rel(u.lastUsedAt) }}}@if (u.passkeys) {@if (u.lastUsedAt) { · }{{ u.passkeys }} passkey{{ u.passkeys === 1 ? '' : 's' }}}</span>
+                      </td>
                       <td>
                         <div class="row-actions">
                           @if (isSelf(u)) {
                             <span class="muted">You</span>
-                          } @else if (role() === 'support') {
-                            @if (!u.openRequestId && u.mfaStatus !== 'not_enrolled') {
-                              <button type="button" class="btn sm" (click)="open('request', u)">Open reset request</button>
-                            }
+                          } @else if (!u.canAct) {
+                            <span class="muted" title="Security Admin handles Mobi staff; Customer Support and Tech Ops handle merchant users">{{ u.staffTeam ? 'Security Admin' : 'CS / Tech Ops' }}</span>
                           } @else {
-                            @if (u.blockedAt) {
-                              <button type="button" class="btn sm" (click)="open('waive', u)">Waive block</button>
+                            @if (canUnblock(u)) {
+                              <button type="button" class="btn sm primary" (click)="open('unblock', u)">Unblock</button>
                             }
-                            @if (u.openRequestId) {
-                              <button type="button" class="btn sm primary" (click)="open('reset', u)">Verify &amp; reset</button>
+                            @if (canReset(u)) {
+                              <button type="button" class="btn sm" (click)="open('reset', u)">Reset authenticator</button>
                             }
                           }
                         </div>
                       </td>
                     </tr>
                   } @empty {
-                    <tr><td colspan="6" class="muted">No users match “{{ query() }}”.</td></tr>
+                    <tr><td colspan="5" class="muted">@if (query()) {No users match “{{ query() }}”.} @else if (blockedOnly()) {Nobody is blocked.} @else {No users.}</td></tr>
                   }
                 </tbody>
               </table>
@@ -96,29 +109,27 @@
           </section>
         }
 
-        <!-- ------------------------------------------ Reset requests -->
-        @case ('requests') {
+        <!-- ------------------------------------------ Recovery requests -->
+        @case ('cases') {
           <section class="panel-card">
-            <div class="panel-head"><div><h2>Reset requests</h2><p>Opened by Mobi Support; completed by a Security Admin after identity verification.</p></div></div>
-            @if (d.requests.length) {
+            <div class="panel-head"><div><h2>Recovery requests</h2><p>Every authenticator reset and unblock, with its Recovery Request ID and how the user was verified. Newest first.</p></div></div>
+            @if (d.cases.length) {
               <div class="table-wrap">
                 <table class="data-table">
-                  <thead><tr><th>Request</th><th>User</th><th>Status</th><th>Reason</th><th>Requested</th><th>Completed</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                  <thead><tr><th>Request</th><th>User</th><th>Email check and outcome</th><th>Ticket and reason</th><th>Handled</th></tr></thead>
                   <tbody>
-                    @for (r of d.requests; track r.id) {
+                    @for (c of d.cases; track c.id) {
                       <tr>
-                        <td class="mono">{{ r.id }}<span class="muted" style="display: block; font-weight: 400">Ref {{ r.reference }}</span></td>
-                        <td><span class="who"><strong>{{ r.userName }}</strong><span>{{ r.loginId }}</span></span></td>
-                        <td><span class="status" [class]="r.status === 'open' ? 'warning' : 'success'">{{ r.status === 'open' ? 'Waiting for Security Admin' : 'Completed' }}</span></td>
-                        <td class="reason wrap">{{ r.reason }}</td>
-                        <td class="muted">{{ dateTime(r.requestedAt) }}<br />{{ r.requestedBy }}</td>
-                        <td class="muted">@if (r.completedAt) {{{ dateTime(r.completedAt) }}<br />{{ r.completedBy }}<br />Verified by: {{ r.verificationMethod }}} @else {—}</td>
+                        <td class="mono">{{ c.id }}<span class="dd-note">{{ caseKind(c) }}@if (c.blockReason) { · was {{ c.blockReason === 'TOTP_FAILURE' ? 'code block' : 'password block' }}}</span></td>
+                        <td><span class="who"><strong>{{ c.userName }}</strong><span>{{ c.loginId }} · {{ c.userType === 'staff' ? 'Mobi staff' : 'Merchant' }}</span></span></td>
                         <td>
-                          @if (r.status === 'open' && role() === 'security' && userById(r.userId); as u) {
-                            @if (!isSelf(u)) {
-                              <button type="button" class="btn sm primary" (click)="open('reset', u)">Verify &amp; reset</button>
-                            }
-                          }
+                          <span class="status" [class]="c.outcome === 'completed' ? 'success' : 'warning'">{{ c.outcome === 'completed' ? 'Verified · done' : 'Not verified · no change' }}</span>
+                          @if (c.verificationNote) {<span class="dd-note reason">{{ c.verificationNote }}</span>}
+                        </td>
+                        <td class="reason wrap"><strong>{{ c.ticket }}</strong><br />{{ c.reason }}</td>
+                        <td class="muted">
+                          {{ dateTime(c.at) }}<br />{{ c.by }}
+                          @switch (c.notification) { @case ('sent') {<span class="dd-note">User emailed</span>} @case ('failed') {<span class="dd-note" style="color: var(--danger)">Email failed: tell the user another way</span>} }
                         </td>
                       </tr>
                     }
@@ -126,31 +137,31 @@
                 </table>
               </div>
             } @else {
-              <div class="empty-state"><div class="icon-tile"><app-icon name="file" /></div><h3>No reset requests</h3><p>Mobi Support opens a request when a user has lost their authenticator.</p></div>
+              <div class="empty-state"><div class="icon-tile"><app-icon name="file" /></div><h3>No recovery requests yet</h3><p>Unblocks and authenticator resets appear here with their Recovery Request ID.</p></div>
             }
           </section>
         }
 
-        <!-- ------------------------------------------ Tech alerts -->
+        <!-- ------------------------------------------ Security alerts -->
         @case ('alerts') {
           <section class="panel-card">
-            <div class="panel-head"><div><h2>Tech alerts</h2><p>Raised when a user enters more than 3 consecutive incorrect codes, here and by email to the Tech team. Sign-in stays blocked until a Security Admin waives it.</p></div></div>
+            <div class="panel-head"><div><h2>Security alerts</h2><p>Blocks, repeated incorrect passwords (10 in 30 minutes), repeated passkey failures and passkeys that may be copied. Also emailed to the security mailbox (simulated).</p></div></div>
             @if (d.alerts.length) {
               <div class="table-wrap">
                 <table class="data-table">
-                  <thead><tr><th>Alert</th><th>User</th><th>Raised</th><th>Status</th><th>Resolution</th><th><span class="sr-only">Actions</span></th></tr></thead>
+                  <thead><tr><th>Alert</th><th>User</th><th>What happened</th><th>Raised</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr></thead>
                   <tbody>
                     @for (a of d.alerts; track a.id) {
                       <tr>
-                        <td class="mono">{{ a.id }}<span class="muted" style="display: block; font-weight: 400">{{ a.failedAttempts }} failed codes</span>@if (a.email; as m) {<span class="muted" style="display: block; font-weight: 400; font-family: inherit" [title]="m.subject">Emailed {{ m.to }} (simulated)</span>}</td>
-                        <td><span class="who"><strong>{{ a.userName }}</strong><span>{{ a.loginId }} · {{ a.accountId }}</span></span></td>
+                        <td><strong>{{ alertLabel[a.type] }}</strong><span class="dd-note mono">{{ a.id }}</span></td>
+                        <td><span class="who"><strong>{{ a.userName }}</strong><span>{{ a.loginId }}@if (a.accountId) { · {{ a.accountId }}}</span></span></td>
+                        <td class="reason wrap">{{ a.summary ?? a.failedAttempts + ' incorrect codes' }}@if (a.email; as m) {<span class="dd-note" [title]="m.subject">Emailed {{ m.to }} (simulated)</span>}</td>
                         <td class="muted">{{ dateTime(a.at) }}</td>
-                        <td><span class="status" [class]="a.status === 'open' ? 'danger' : 'success'">{{ a.status === 'open' ? 'Open · sign-in blocked' : 'Resolved' }}</span></td>
-                        <td class="muted wrap">@if (a.resolvedAt) {{{ a.resolution }} · {{ dateTime(a.resolvedAt) }}<br />{{ a.resolvedBy }}} @else {—}</td>
+                        <td><span class="status" [class]="a.status === 'open' ? 'danger' : 'success'">{{ a.status === 'open' ? 'Open' : 'Resolved' }}</span>@if (a.resolvedAt) {<span class="dd-note">{{ a.resolution }} · {{ a.resolvedBy }}</span>}</td>
                         <td>
-                          @if (a.status === 'open' && role() === 'security' && userById(a.userId); as u) {
-                            @if (!isSelf(u) && u.blockedAt) {
-                              <button type="button" class="btn sm" (click)="open('waive', u)">Waive block</button>
+                          @if (a.status === 'open' && userById(a.userId); as u) {
+                            @if (canUnblock(u)) {
+                              <button type="button" class="btn sm primary" (click)="open('unblock', u)">Unblock</button>
                             }
                           }
                         </td>
@@ -160,35 +171,40 @@
                 </table>
               </div>
             } @else {
-              <div class="empty-state"><div class="icon-tile"><app-icon name="bell" /></div><h3>No alerts</h3><p>Security blocks from repeated incorrect codes will appear here.</p></div>
+              <div class="empty-state"><div class="icon-tile"><app-icon name="bell" /></div><h3>No alerts</h3><p>Blocks and suspicious sign-in activity will appear here.</p></div>
             }
           </section>
         }
 
-        <!-- ------------------------------------------ Audit log (FR-08) -->
+        <!-- ------------------------------------------ Audit log -->
         @case ('audit') {
           <section class="panel-card">
-            <div class="panel-head"><div><h2>Audit log</h2><p>MFA registration, verification, replacement, blocks, alerts, resets and waive-offs. Newest first.</p></div></div>
-            @if (auditRows().length) {
+            <div class="panel-head us-head">
+              <div><h2>Audit log</h2><p>Kept for 12 months. Codes, secrets and passwords are never recorded. Newest first.</p></div>
+              <select class="f-input" style="max-width: 220px" aria-label="Category" (change)="category.set($any($event.target).value)">
+                <option value="">All events</option>
+                @for (c of categories; track c) {<option [value]="c">{{ categoryLabel[c] }}</option>}
+              </select>
+            </div>
+            @if (audit().length) {
               <div class="table-wrap">
                 <table class="data-table">
-                  <thead><tr><th>Time</th><th>Event</th><th>User</th><th>By</th><th>Reason</th><th>Detail</th></tr></thead>
+                  <thead><tr><th>Time</th><th>Event</th><th>User</th><th>By</th><th>Reason and detail</th></tr></thead>
                   <tbody>
-                    @for (e of auditRows(); track $index) {
+                    @for (e of audit(); track $index) {
                       <tr>
                         <td class="muted">{{ dateTime(e.at) }}</td>
-                        <td class="audit-type">{{ eventLabel(e.type) }}</td>
+                        <td class="audit-type">{{ eventLabel(e.type) }}<span class="dd-note">{{ categoryLabel[e.category] }}</span></td>
                         <td>@if (e.userName) {<span class="who"><strong>{{ e.userName }}</strong><span>{{ e.loginId }}</span></span>} @else {<span class="muted">—</span>}</td>
                         <td class="muted">{{ e.actor ?? (e.userName ? 'User' : 'System') }}</td>
-                        <td class="reason wrap">{{ e.reason ?? '—' }}</td>
-                        <td class="muted reason wrap">{{ e.detail ?? '' }}</td>
+                        <td class="reason wrap">@if (e.reason) {{{ e.reason }}}<span class="dd-note">{{ e.detail ?? '' }}</span></td>
                       </tr>
                     }
                   </tbody>
                 </table>
               </div>
             } @else {
-              <div class="empty-state"><div class="icon-tile"><app-icon name="list" /></div><h3>No events yet</h3></div>
+              <div class="empty-state"><div class="icon-tile"><app-icon name="list" /></div><h3>No events</h3></div>
             }
           </section>
         }
@@ -196,20 +212,20 @@
     }
   }
 
-  <!-- ------------------------------------------------ Action dialog -->
+  <!-- ------------------------------------------------ Reset / unblock sheet -->
   @if (action(); as a) {
-    <app-side-sheet [label]="a.kind === 'request' ? 'Open reset request' : a.kind === 'reset' ? 'Verify identity and reset MFA' : 'Waive security block'" (dismiss)="close()">
+    <app-side-sheet [label]="a.kind === 'reset' ? 'Reset authenticator' : 'Unblock sign-in'" (dismiss)="close()">
       <header class="sheet-head">
         <div class="sheet-titles">
           <p class="sheet-eyebrow">User security</p>
-          <h2 class="sheet-title" id="action-title">{{ a.kind === 'request' ? 'Open reset request' : a.kind === 'reset' ? 'Verify identity and reset MFA' : 'Waive security block' }}</h2>
-          <p class="sheet-sub">{{ a.user.name }} · {{ a.user.loginId }} · {{ a.user.accountName }}</p>
+          <h2 class="sheet-title" id="action-title">{{ a.kind === 'reset' ? 'Reset authenticator' : 'Unblock sign-in' }}</h2>
+          <p class="sheet-sub">{{ a.user.name }} · {{ a.user.loginId }} · {{ a.user.staffTeam ? 'Mobi staff' : a.user.accountName }}</p>
         </div>
         <button type="button" class="sheet-close" (click)="close()" [disabled]="busy()" aria-label="Close"><app-icon name="x" [size]="18" /></button>
       </header>
       @if (needsStepUp()) {
         <div class="sheet-body">
-          <p class="lead">Before you change anyone's security settings, confirm it's you with <strong>your own</strong> authenticator app. You'll stay confirmed for 5 minutes.</p>
+          <p class="lead">Before you change anyone's sign-in, confirm it's you with <strong>your own</strong> authenticator app. You'll stay confirmed for 5 minutes.</p>
         </div>
         <div class="sheet-confirm" role="group" aria-labelledby="stepup-t">
           <h3 id="stepup-t">Confirm it’s you</h3>
@@ -225,43 +241,54 @@
         </div>
       } @else {
         <div class="sheet-body">
-          @switch (a.kind) {
-            @case ('request') {
-              <div class="alert compact" role="note"><app-icon name="info" /><div>Use this when the user has lost access to their authenticator app. A Security Admin must verify their identity before the reset happens.</div></div>
-              <div class="f-field"><label for="ref">Support ticket reference <span class="req">*</span></label><input id="ref" class="f-input" maxlength="64" placeholder="e.g. CS-48213" (input)="reference.set($any($event.target).value)" /></div>
-              <div class="f-field"><label for="reason">Reason <span class="req">*</span></label><textarea id="reason" class="f-input" maxlength="500" placeholder="What did the user report?" (input)="reason.set($any($event.target).value)"></textarea></div>
-            }
-            @case ('reset') {
-              <div class="alert warning compact" role="note">
-                <app-icon name="alert-circle" />
-                <div>
-                  <strong>Request {{ a.user.openRequestId }}</strong>
-                  Resetting deletes this user’s authenticator and signs them out everywhere. They must register a new authenticator at next sign-in, and we’ll email them.
-                </div>
+          @if (a.kind === 'unblock' && a.user.blockReason) {
+            <div class="alert danger compact" role="note"><app-icon name="alert-circle" /><div><strong>Blocked {{ rel(a.user.blockedAt!) }}</strong> {{ blockReasons[a.user.blockReason] }}.</div></div>
+          }
+
+          <h3 class="us-step">1. Verify the user by email</h3>
+          <p class="f-hint">Contact the user at their <strong>registered email</strong> using the approved process and confirm the request came from them. Don’t accept a different email or phone number.</p>
+          <dl class="us-email"><dt>Registered email</dt><dd>{{ a.user.email }}</dd></dl>
+          <div class="us-radios" role="radiogroup" aria-label="Email verification">
+            <label class="check" [class.on]="verification() === 'VERIFIED'"><input type="radio" name="verif" [checked]="verification() === 'VERIFIED'" (change)="verification.set('VERIFIED')" /><span><strong>Verified</strong><span class="dd-note">The user confirmed from their registered email.</span></span></label>
+            <label class="check" [class.on]="verification() === 'NOT_VERIFIED'"><input type="radio" name="verif" [checked]="verification() === 'NOT_VERIFIED'" (change)="verification.set('NOT_VERIFIED')" /><span><strong>Not verified</strong><span class="dd-note">No reply, or the reply didn’t match. Nothing will change.</span></span></label>
+          </div>
+          <div class="f-field"><label for="vnote">Verification note <span class="muted">(optional)</span></label><input id="vnote" class="f-input" maxlength="300" placeholder="e.g. Confirmed by reply to verification email at 10:42" (input)="verificationNote.set($any($event.target).value)" /></div>
+
+          <h3 class="us-step">2. Record the request</h3>
+          <div class="f-field"><label for="ticket">Ticket or reference <span class="req">*</span></label><input id="ticket" class="f-input" maxlength="64" placeholder="e.g. CS-48213" (input)="ticket.set($any($event.target).value)" /></div>
+          <div class="f-field"><label for="reason">Reason <span class="req">*</span></label><textarea id="reason" class="f-input" maxlength="500" [placeholder]="a.kind === 'reset' ? 'e.g. User lost their phone' : 'e.g. User mistyped codes; confirmed it was them'" (input)="reason.set($any($event.target).value)"></textarea></div>
+
+          @if (verification() === 'NOT_VERIFIED') {
+            <div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div>The request is recorded as <strong>rejected</strong> with a Recovery Request ID. The user stays {{ a.kind === 'unblock' ? 'blocked' : 'on their current authenticator' }}.</div></div>
+          } @else {
+            <div class="alert compact" role="note">
+              <app-icon name="info" />
+              <div>
+                <strong>What happens</strong>
+                <ul class="fact-list">
+                  @if (a.kind === 'reset') {
+                    <li>Their authenticator{{ a.user.passkeys ? ' and passkeys are' : ' is' }} removed and they’re signed out everywhere.</li>
+                    <li>At next sign-in they set up a new authenticator; there’s no access until they do.</li>
+                    <li>Password and account status don’t change.@if (a.user.blockReason === 'TOTP_FAILURE') { The code block ends with the reset.}@if (a.user.blockReason === 'PASSWORD_FAILURE') { The password block stays; unblock separately.}</li>
+                  } @else {
+                    <li>Sign-in is unblocked and failed-attempt counts reset.</li>
+                    <li>Password, authenticator and settings don’t change. No session is created; they sign in themselves.</li>
+                  }
+                  <li>We email {{ a.user.email }} and record everything in the audit log.</li>
+                </ul>
               </div>
-              <div class="f-field">
-                <label for="method">How was the user’s identity verified? <span class="req">*</span></label>
-                <input id="method" class="f-input" maxlength="200" placeholder="Describe the check you completed" (input)="method.set($any($event.target).value)" />
-                <p class="f-hint">Follow the approved identity-verification process. That process is still to be defined by Risk / Security (PRD open question 5).</p>
-              </div>
-              <label class="check"><input type="checkbox" [checked]="identityVerified()" (change)="identityVerified.set($any($event.target).checked)" /><span>I confirm I verified this user’s identity using the approved process</span></label>
-              <div class="f-field"><label for="reason">Reason <span class="req">*</span></label><textarea id="reason" class="f-input" maxlength="500" placeholder="Why is this reset needed?" (input)="reason.set($any($event.target).value)"></textarea></div>
-            }
-            @case ('waive') {
-              <div class="alert compact" role="note"><app-icon name="info" /><div>The user’s failed-attempt count is cleared and they can sign in again with their authenticator. The open Tech alert is resolved.</div></div>
-              <div class="f-field"><label for="reason">Reason <span class="req">*</span></label><textarea id="reason" class="f-input" maxlength="500" placeholder="Why is it safe to remove this block?" (input)="reason.set($any($event.target).value)"></textarea></div>
-            }
+            </div>
           }
           @if (actionErrorText(); as msg) {
             <div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ msg }}</div></div>
           }
         </div>
         <footer class="sheet-foot">
-          <span class="sheet-foot-note">Recorded in the audit log.</span>
+          <span class="sheet-foot-note">Gets a Recovery Request ID.</span>
           <button type="button" class="btn" (click)="close()" [disabled]="busy()">Cancel</button>
-          <button type="button" class="btn" [class.danger]="a.kind === 'reset'" [class.primary]="a.kind !== 'reset'" [disabled]="!canSubmit()" (click)="submit()">
+          <button type="button" class="btn" [class.danger]="a.kind === 'reset' && verification() === 'VERIFIED'" [class.primary]="!(a.kind === 'reset' && verification() === 'VERIFIED')" [disabled]="!canSubmit()" (click)="submit()">
             @if (busy()) {<span class="spinner" aria-hidden="true"></span>}
-            {{ a.kind === 'request' ? 'Open request' : a.kind === 'reset' ? 'Reset MFA' : 'Waive block' }}
+            {{ submitLabel(a) }}
           </button>
         </footer>
       }
@@ -269,6 +296,6 @@
   }
 
   @if (toast(); as t) {
-    <div class="p-toast" role="status"><app-icon name="check-circle" [size]="18" />{{ t }}</div>
+    <div class="p-toast" role="status"><app-icon [name]="t.warn ? 'alert-circle' : 'check-circle'" [size]="18" />{{ t.text }}</div>
   }
 </main>

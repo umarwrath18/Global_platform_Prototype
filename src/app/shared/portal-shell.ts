@@ -36,23 +36,15 @@ const NAV: NavItem[] = [
   { label: 'Partners', icon: 'route', link: '/partners' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
   { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
+  { label: 'User security', icon: 'shield', link: '/security/users' },
 ];
 
-/** What Tech Ops sees: Partners and Routing (it manages both); no merchant or transaction permissions, so no Dashboard. */
+/** What Tech Ops sees: Partners, Routing and Error codes (it manages them) and User security (merchant recovery); no merchant or transaction permissions, so no Dashboard. */
 const TECHOPS_NAV: NavItem[] = [
   { label: 'Partners', icon: 'route', link: '/partners' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
   { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
-];
-
-/** What Mobi Support sees: no merchant permissions, but Transactions (view, notes and flags) to answer queries. */
-const SUPPORT_NAV: NavItem[] = [
-  { label: 'Dashboard', icon: 'grid', link: '/dashboard' },
-  { label: 'Transactions', icon: 'swap', link: '/transactions' },
   { label: 'User security', icon: 'shield', link: '/security/users' },
-  { label: 'Partners', icon: 'route', link: '/partners' },
-  { label: 'Routing', icon: 'swap', link: '/routing' },
-  { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
 ];
 
 /** What Security Admin sees: no merchant or transaction permissions, so no Dashboard. */
@@ -107,7 +99,7 @@ export class PortalShell {
   private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
 
   protected readonly session = this.auth.session;
-  protected readonly nav = computed(() => (this.roles.techOps() ? TECHOPS_NAV : this.roles.securityRole() === 'support' ? SUPPORT_NAV : this.roles.securityRole() ? SECURITY_NAV : NAV));
+  protected readonly nav = computed(() => (this.roles.techOps() ? TECHOPS_NAV : this.roles.securityRole() ? SECURITY_NAV : this.roles.role() === 'cs' ? NAV : NAV.filter((n) => n.link !== '/security/users')));
   protected readonly later = LATER;
   protected readonly menuOpen = signal(false);
   protected readonly bellOpen = signal(false);
@@ -120,7 +112,7 @@ export class PortalShell {
 
   protected readonly roleOptions = [...Object.keys(STAFF_ROLE_LABEL).filter((r) => r !== 'sales'), ...Object.keys(SECURITY_ROLE_LABEL), ...Object.keys(TECH_ROLE_LABEL)] as ActingRole[];
   protected readonly roleLabel: Record<ActingRole, string> = { ...STAFF_ROLE_LABEL, ...SECURITY_ROLE_LABEL, ...TECH_ROLE_LABEL };
-  protected readonly shortRole: Record<ActingRole, string> = { sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', support: 'Mobi Support', security: 'Security Admin', techops: 'Tech Ops' };
+  protected readonly shortRole: Record<ActingRole, string> = { sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', security: 'Security Admin', techops: 'Tech Ops' };
   protected readonly countries = Object.values(ONBOARDING_COUNTRIES);
   protected readonly currencies = [...new Set(Object.values(ONBOARDING_COUNTRIES).map((c) => c.currency))];
   protected readonly ranges = Object.entries(DATE_RANGE_LABEL) as [DateRange, string][];
@@ -221,8 +213,8 @@ export class PortalShell {
 
   protected switchRole(role: ActingRole) {
     this.roles.set(role);
-    // Support / Security Admin have no merchant pages; take them to their page.
-    if (role === 'support' || role === 'security') void this.router.navigate(['/security/users']);
+    // Security Admin has no merchant pages; take it to its page.
+    if (role === 'security') void this.router.navigate(['/security/users']);
   }
 
   protected toggle(which: 'bell' | 'menu' | 'help') {

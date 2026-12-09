@@ -55,15 +55,15 @@ const MAX_EXPORT_ROWS = 50_000;
 const MAX_CUSTOM_DAYS = 93;
 
 /** Teams that can use Transactions (Security Admin can't; merchants use the Merchant Portal). */
-type TxnTeam = 'sales' | 'risk' | 'cs' | 'finops' | 'support';
-const VIEW_TEAMS: TxnTeam[] = ['sales', 'risk', 'cs', 'finops', 'support'];
+type TxnTeam = 'sales' | 'risk' | 'cs' | 'finops';
+const VIEW_TEAMS: TxnTeam[] = ['sales', 'risk', 'cs', 'finops'];
 /** Proposed §4 matrix (decision: as proposed). */
 const FEE_TEAMS: TxnTeam[] = ['sales', 'cs', 'finops'];
 /** Teams that can download a sales slip or payment advice to resend to a merchant. */
 const DOCUMENT_TEAMS: TxnTeam[] = ['sales', 'cs'];
-const DEVICE_TEAMS: TxnTeam[] = ['risk', 'support'];
+const DEVICE_TEAMS: TxnTeam[] = ['risk'];
 const EXPORT_TEAMS: TxnTeam[] = ['sales', 'risk', 'cs', 'finops'];
-const TEAM_LABEL: Record<TxnTeam, string> = { sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps', support: 'Mobi Support' };
+const TEAM_LABEL: Record<TxnTeam, string> = { sales: 'Customer Support', risk: 'Risk', cs: 'Customer Support', finops: 'FinOps' };
 
 export interface TxnCaller {
   userId: string;
@@ -599,8 +599,8 @@ export class TransactionServer {
       if (c.email) fields.push({ label: 'Customer email', value: maskEmail(c.email) });
       if (c.phone) fields.push({ label: 'Customer phone', value: maskPhone(c.phone) });
       fields.push({ label: 'Payment details', value: paymentDetails(t, d) });
-      if (seeDevice && c.ip) fields.push({ label: 'IP address', value: c.ip, restricted: 'Risk · Mobi Support' });
-      if (seeDevice && c.device) fields.push({ label: 'Device', value: c.device, restricted: 'Risk · Mobi Support' });
+      if (seeDevice && c.ip) fields.push({ label: 'IP address', value: c.ip, restricted: 'Risk' });
+      if (seeDevice && c.device) fields.push({ label: 'Device', value: c.device, restricted: 'Risk' });
       sections.push({ key: 'customer', title: 'Customer', fields });
     }
 

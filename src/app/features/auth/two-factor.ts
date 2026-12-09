@@ -8,6 +8,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { AuthenticatorQr } from '../../shared/authenticator-qr';
 import { Icon } from '../../shared/icon';
 import { AuthShell } from './auth-shell';
+import { MFA_BLOCKED_TEXT } from './login';
 
 /** What is on screen. The server's challenge stage decides which of these are reachable. */
 type View =
@@ -167,6 +168,8 @@ export class TwoFactor {
   private target(landing: string) {
     return safeReturnUrl(this.route.snapshot.queryParamMap.get('returnUrl')) ?? landing;
   }
+
+  protected readonly blockedText = MFA_BLOCKED_TEXT;
 
   private handle(e: unknown) {
     const err = toClientError(e);

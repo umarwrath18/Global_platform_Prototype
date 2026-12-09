@@ -5,15 +5,13 @@ import { filter, map } from 'rxjs';
 import { APP_PORTAL } from '../core/app-portal';
 import { AuthService } from '../core/auth/auth.service';
 import { PasskeyService } from '../core/auth/passkey.service';
+import { SecurityApi } from '../core/auth/security-api.service';
 import { Icon } from './icon';
 
-const KEY = 'mobi.passkeyNudge.';
-/** "Remind me later" hides the suggestion for this long. */
-const SNOOZE_MS = 7 * 24 * 3_600_000;
-
 /**
- * "Sign in faster next time: add a passkey". Shown on the Dashboard only (not on every page), until a
- * passkey is added; "Remind me later" hides it for 7 days.
+ * "Sign in faster next time: add a passkey". Shown on the landing page only, and only once (PD-22):
+ * after "Not now" (or "Add a passkey") the server remembers and it never appears on its own again.
+ * Passkeys can still be added any time from Account security.
  */
 @Component({
   selector: 'app-passkey-nudge',
@@ -25,7 +23,7 @@ const SNOOZE_MS = 7 * 24 * 3_600_000;
         <span class="pn-icon" aria-hidden="true"><app-icon name="key" [size]="18" /></span>
         <div class="pn-text"><strong>Sign in faster next time: add a passkey.</strong> Use Touch ID, Face ID, Windows Hello or your phone instead of a password and code.</div>
         <div class="pn-actions">
-          <button type="button" class="btn" (click)="dismiss()">Remind me later</button>
+          <button type="button" class="btn" (click)="dismiss()">Not now</button>
           <button type="button" class="btn primary" (click)="add()">Add a passkey</button>
         </div>
       </div>
@@ -42,6 +40,7 @@ const SNOOZE_MS = 7 * 24 * 3_600_000;
 export class PasskeyNudge {
   private readonly auth = inject(AuthService);
   private readonly passkeys = inject(PasskeyService);
+  private readonly api = inject(SecurityApi);
   private readonly router = inject(Router);
   private readonly portal = inject(APP_PORTAL).portal;
   private readonly dismissed = signal(false);
@@ -55,24 +54,13 @@ export class PasskeyNudge {
 
   protected readonly show = computed(() => {
     const s = this.auth.session();
-    if (!s || !this.passkeys.supported || (s.passkeys ?? 0) > 0 || this.dismissed()) return false;
-    if (!/\/(dashboard(\/[a-z]{2})?|partners|security\/users)$/i.test(this.url().split(/[?#]/)[0])) return false;
-    try {
-      const at = Number(localStorage.getItem(KEY + s.user.id) ?? 0);
-      return !at || Date.now() - at > SNOOZE_MS;
-    } catch {
-      return false;
-    }
+    if (!s || !this.passkeys.supported || (s.passkeys ?? 0) > 0 || s.passkeyPrompt === false || this.dismissed()) return false;
+    return /\/(dashboard(\/[a-z]{2})?|partners|security\/users)$/i.test(this.url().split(/[?#]/)[0]);
   });
 
   protected dismiss() {
-    const id = this.auth.session()?.user.id;
-    try {
-      if (id) localStorage.setItem(KEY + id, String(Date.now()));
-    } catch {
-      /* storage blocked: hide for this page only */
-    }
     this.dismissed.set(true);
+    void this.api.dismissPasskeyPrompt().catch(() => undefined);
   }
 
   protected add() {

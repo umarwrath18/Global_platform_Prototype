@@ -254,7 +254,7 @@ export class SuspendSheet implements OnInit {
     const chips = CONTROL_KEYS.filter((k) => this.controls()[k]).map((k) => CONTROL_CHIP[k]);
     out.push(chips.length ? chips.join(' · ') : 'No payment controls: transactions and settlement continue');
     if (this.readOnly()) out.push('Merchant Portal: read only, no exports');
-    out.push('Risk, Customer Support, FinOps and Mobi Support notified');
+    out.push('Risk, Customer Support and FinOps notified');
     if (isFraudType(this.type())) out.push('Second Risk review due within 24 hours');
     return out;
   });

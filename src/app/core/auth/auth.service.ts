@@ -29,6 +29,7 @@ export type SignedOutReason =
   | 'mfa-required'
   | 'mfa-blocked'
   | 'mfa-reset'
+  | 'authenticator-changed'
   | 'wrong-portal';
 
 const REASON_BY_CODE: Partial<Record<ApiErrorCode, SignedOutReason>> = {
@@ -40,6 +41,7 @@ const REASON_BY_CODE: Partial<Record<ApiErrorCode, SignedOutReason>> = {
   MFA_REQUIRED: 'mfa-required',
   MFA_BLOCKED: 'mfa-blocked',
   MFA_RESET: 'mfa-reset',
+  AUTHENTICATOR_CHANGED: 'authenticator-changed',
 };
 
 /** The sign-in in progress between the password step and the second factor. */
@@ -188,6 +190,11 @@ export class AuthService {
   signOutWrongPortal() {
     void firstValueFrom(this.http.post('/api/auth/logout', {})).catch(() => undefined);
     this.endSession('wrong-portal');
+  }
+
+  /** FR-09.12: after an authenticator change every session has ended; go to sign-in with a notice. */
+  signOutAfterAuthenticatorChange() {
+    this.endSession('authenticator-changed');
   }
 
   /** Called by the HTTP interceptor when a protected request is rejected as unauthenticated. */

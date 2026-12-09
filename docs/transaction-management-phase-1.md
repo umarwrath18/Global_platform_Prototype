@@ -16,8 +16,8 @@ record is **sample data** (marked *Sample data · not live*).
 | Statuses | Pending, Processing, Successful, Failed, Expired (§5.1). **Q1 (b):** "Refunded" is no longer a status; refunds will be separate records with a tag on the original. |
 | No pricing in effect (Q9) | The transaction is **blocked**: Failed, reason "No pricing in effect", stopped by Mobi. |
 | Fees for merchants (Q8) | **Shown**: Fee and Net amount in the Merchant Portal list, summary and details. |
-| Customer data (Q6) | All customer fields are optional (merchants send little). Staff see email and phone masked; the merchant sees what it sent. **IP address and Device**: Risk and Mobi Support only. |
-| Permissions (Q13) | §4 as proposed: Sales / Ops, Risk, CS, FinOps and Mobi Support view; fees only for Sales / Ops, CS and FinOps; export for all but Mobi Support; Security Admin has no access; viewer logins can't add notes or flags. |
+| Customer data (Q6) | All customer fields are optional (merchants send little). Staff see email and phone masked; the merchant sees what it sent. **IP address and Device**: Risk only (Mobi Support was removed). |
+| Permissions (Q13) | §4 as proposed: Sales / Ops, Risk, CS and FinOps view (Mobi Support was later removed); fees only for Sales / Ops, CS and FinOps; export for all; Security Admin has no access; viewer logins can't add notes or flags. |
 | Defaults | Sidebar **Transactions** under Dashboard; **Last 24 hours**; 25 rows per page (shared pager 10 / 25 / 50). |
 | Expiry windows (Q5) | Not decided here. Sample data uses example windows (QR / e-wallet 15 min, cards / FPX 30 min, VA and bank transfer 24 h, over the counter 48 h) only to produce Expired records. |
 | Status conflict (Q7) | Some sample Expired records get a late provider success: flagged **Status conflict**, never applied. The resolution queue comes later. |
