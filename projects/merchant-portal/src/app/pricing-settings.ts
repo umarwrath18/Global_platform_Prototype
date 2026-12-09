@@ -51,7 +51,8 @@ import { Icon } from '@gp/shared/icon';
               </table>
             </div>
             <dl class="kv ps-settings">
-              <div><dt>IPN callback URL</dt><dd class="mono">{{ c.ipnCallbackUrl || 'Not set' }}</dd></div>
+              <div><dt>IPN callback URL{{ c.ipnOverrides.length ? ' (default)' : '' }}</dt><dd class="mono">{{ c.ipnCallbackUrl || 'Not set' }}</dd></div>
+              @for (o of c.ipnOverrides; track o.method) {<div><dt>IPN callback URL · {{ o.method }}</dt><dd class="mono">{{ o.url }}</dd></div>}
               <div><dt>Daily transaction limit</dt><dd>{{ c.dailyLimit !== null ? c.currency + ' ' + amount(c.dailyLimit, c.currency) : '—' }}</dd></div>
               <div><dt>Minimum transaction value</dt><dd>{{ c.minTransactionValue !== null ? c.currency + ' ' + amount(c.minTransactionValue, c.currency) : '—' }}</dd></div>
               <div><dt>Payment receipts to customers</dt><dd>{{ c.sendReceipts ? 'On' : 'Off' }}</dd></div>
@@ -67,6 +68,7 @@ import { Icon } from '@gp/shared/icon';
   `,
 })
 export class MerchantPricingSettings {
+
   private readonly api = inject(MerchantPortalApi);
   protected readonly rid = regionalId;
   protected readonly view = signal<MerchantSettingsView | null>(null);

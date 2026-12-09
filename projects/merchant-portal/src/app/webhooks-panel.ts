@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, signal, viewChild } from '@angular/core';
-import { WebhookSetting } from '@gp/core/merchants/merchant-models';
+import { IpnMethodView, WebhookSetting } from '@gp/core/merchants/merchant-models';
 import { MerchantSelfApi } from '@gp/core/merchants/merchant-self-api.service';
 import { PortalAccountService } from '@gp/core/merchants/portal-account.service';
 import { CodePrompt, codeProblem } from '@gp/shared/code-prompt';
@@ -8,8 +8,9 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
 
 /**
  * API keys → Webhooks: where Mobi sends payment notifications (IPN callback URL), per country.
- * The merchant sets it during sandbox integration and sends a test; changing it needs a fresh
- * authenticator code or passkey. Required before go-live.
+ * One default URL for every payment method, and optionally a different URL per method. The
+ * merchant sets them during sandbox integration and sends a test; changing one needs a fresh
+ * authenticator code or passkey. The default is required before go-live.
  */
 @Component({
   selector: 'app-webhooks-panel',
@@ -36,9 +37,9 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
                 <strong>{{ w.countryName }} · {{ w.accountName }}</strong>
                 <span [class]="'status ' + (w.live ? 'success' : 'info')">{{ w.live ? 'Live' : 'Sandbox' }}</span>
               </div>
-              @if (editing() === w.applicationId) {
+              @if (editing() === w.applicationId && !editingMethod()) {
                 <div class="wh-edit">
-                  <label class="f-label" [for]="'wh-' + w.applicationId">Callback URL</label>
+                  <label class="f-label" [for]="'wh-' + w.applicationId">Default callback URL</label>
                   <input [id]="'wh-' + w.applicationId" class="f-input" type="url" placeholder="https://your-site.com/payments/mobi-notify" [value]="draft()" (input)="draft.set($any($event.target).value)" [disabled]="!!pending()" />
                   <p class="f-hint">https only. Verify each notification with your webhook signing secret before trusting it.</p>
                   @if (!pending()) {
@@ -51,6 +52,7 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
                   }
                 </div>
               } @else {
+                <span class="wh-label">Default · used by every payment method without its own URL</span>
                 <code class="wh-url">{{ w.url || 'Not set' }}</code>
                 @if (w.lastTest; as t) {
                   <p class="wh-test" [class.bad]="!t.ok"><app-icon [name]="t.ok ? 'check-circle' : 'alert-circle'" [size]="14" />Last test {{ dateTime(t.at) }}: {{ t.detail }}</p>
@@ -62,6 +64,51 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
                 <div class="wh-actions">
                   <button type="button" class="btn" (click)="edit(w)">{{ w.url ? 'Change' : 'Set callback URL' }}</button>
                   @if (w.url) {<button type="button" class="btn" (click)="test(w)" [disabled]="busy()"><app-icon name="send" [size]="14" />Send test notification</button>}
+                </div>
+              }
+              @if (w.methods.length) {
+                <div class="wh-methods">
+                  <p class="wh-label">Per payment method · the same URL for all, or a different one for any method</p>
+                  <ul>
+                    @for (m of w.methods; track m.code) {
+                      <li>
+                        <div class="wh-m-row">
+                          <strong>{{ m.name }}</strong>
+                          @if (!(editing() === w.applicationId && editingMethod() === m.code)) {
+                            @if (m.url) {<code class="wh-url">{{ m.url }}</code>} @else {<span class="muted">Same as default</span>}
+                          }
+                        </div>
+                        @if (editing() === w.applicationId && editingMethod() === m.code) {
+                          <div class="wh-edit">
+                            <input class="f-input" type="url" placeholder="https://your-site.com/payments/{{ m.code }}-notify" [attr.aria-label]="'Callback URL for ' + m.name" [value]="draft()" (input)="draft.set($any($event.target).value)" [disabled]="!!pending()" />
+                            @if (!pending()) {
+                              <div class="wh-actions">
+                                <button type="button" class="btn" (click)="cancelEdit()" [disabled]="busy()">Cancel</button>
+                                <button type="button" class="btn primary" (click)="save(w)" [disabled]="busy() || !draft().trim() || draft().trim() === (m.url ?? '')">@if (busy()) {<span class="spinner" aria-hidden="true"></span>}Save</button>
+                              </div>
+                            } @else {
+                              <app-code-prompt title="Confirm it's you" [message]="'Enter a code from your authenticator app to change where ' + m.name + ' notifications go.'" confirmLabel="Save callback URL" [busy]="busy()" [error]="codeError()" (confirmed)="save(w, $event)" (cancelled)="pending.set(false)" />
+                            }
+                          </div>
+                        } @else {
+                          @if (m.url) {
+                            @if (m.lastTest; as t) {
+                              <p class="wh-test" [class.bad]="!t.ok"><app-icon [name]="t.ok ? 'check-circle' : 'alert-circle'" [size]="14" />Last test {{ dateTime(t.at) }}: {{ t.detail }}</p>
+                            } @else {
+                              <p class="wh-test muted">Not tested yet.</p>
+                            }
+                          }
+                          <div class="wh-actions">
+                            <button type="button" class="btn sm" (click)="edit(w, m)">{{ m.url ? 'Change' : 'Use a different URL' }}</button>
+                            @if (m.url) {
+                              <button type="button" class="btn sm" (click)="test(w, m)" [disabled]="busy()"><app-icon name="send" [size]="14" />Test</button>
+                              <button type="button" class="btn sm" (click)="useDefault(w, m)" [disabled]="busy()">Use default</button>
+                            }
+                          </div>
+                        }
+                      </li>
+                    }
+                  </ul>
                 </div>
               }
             </li>
@@ -83,6 +130,15 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
     .wh-edit { display: grid; gap: 6px; }
     .wh-sim { margin: 0; padding: 0 20px 18px; font-size: 12px; color: var(--text-muted); }
     .wh-alert { margin: 0 20px 12px; }
+    .wh-label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--text-muted); }
+    .wh-methods { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .wh-methods ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 10px; }
+    .wh-methods li { padding: 0; border: 0; }
+    .wh-m-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 13px; }
+    .wh-m-row strong { min-width: 140px; }
+    .wh-m-row .wh-url { flex: 1; min-width: 0; }
+    .wh-methods .wh-actions { margin-top: 6px; }
+    .muted { color: var(--text-muted); }
   `,
 })
 export class WebhooksPanel {
@@ -91,6 +147,8 @@ export class WebhooksPanel {
   protected readonly dateTime = fmtDateTime;
   protected readonly items = signal<WebhookSetting[]>([]);
   protected readonly editing = signal<string | null>(null);
+  /** The payment method being edited, or null for the default URL. */
+  protected readonly editingMethod = signal<string | null>(null);
   protected readonly draft = signal('');
   protected readonly pending = signal(false);
   protected readonly busy = signal(false);
@@ -115,24 +173,43 @@ export class WebhooksPanel {
     this.items.update((list) => list.map((x) => (x.applicationId === w.applicationId ? w : x)));
   }
 
-  protected edit(w: WebhookSetting) {
+  protected edit(w: WebhookSetting, m?: IpnMethodView) {
     this.toast.set(null);
     this.error.set(null);
-    this.draft.set(w.url);
+    this.draft.set(m ? (m.url ?? '') : w.url);
     this.pending.set(false);
+    this.editingMethod.set(m?.code ?? null);
     this.editing.set(w.applicationId);
   }
 
+  protected cancelEdit() {
+    this.editing.set(null);
+    this.editingMethod.set(null);
+    this.pending.set(false);
+  }
+
+  /** The method goes back to the default URL (needs the same confirmation as a change). */
+  protected useDefault(w: WebhookSetting, m: IpnMethodView) {
+    this.edit(w, m);
+    this.draft.set('');
+    void this.save(w);
+  }
+
   protected async save(w: WebhookSetting, code?: string) {
+    const method = this.editingMethod();
+    const name = method ? w.methods.find((x) => x.code === method)?.name : null;
     this.busy.set(true);
     this.error.set(null);
     this.codeError.set(null);
     try {
-      const updated = await this.api.setWebhookUrl(w.applicationId, this.draft().trim(), code);
+      const updated = await this.api.setWebhookUrl(w.applicationId, this.draft().trim(), code, method ?? undefined);
       this.replace(updated);
-      this.editing.set(null);
-      this.pending.set(false);
-      this.toast.set(`Callback URL for ${w.countryName} · ${w.accountName} saved. Send a test notification to check it.`);
+      this.cancelEdit();
+      this.toast.set(
+        name && !this.draft().trim()
+          ? `${name} in ${w.countryName} · ${w.accountName} now uses the default callback URL.`
+          : `Callback URL${name ? ` for ${name}` : ''} in ${w.countryName} · ${w.accountName} saved. Send a test notification to check it.`,
+      );
     } catch (e: any) {
       const b = e?.error ?? {};
       if (b.code === 'MFA_CODE_REQUIRED') this.pending.set(true);
@@ -148,12 +225,12 @@ export class WebhooksPanel {
     }
   }
 
-  protected async test(w: WebhookSetting) {
+  protected async test(w: WebhookSetting, m?: IpnMethodView) {
     this.busy.set(true);
     this.error.set(null);
     this.toast.set(null);
     try {
-      const updated = await this.api.testWebhook(w.applicationId);
+      const updated = await this.api.testWebhook(w.applicationId, m?.code);
       this.replace(updated);
     } catch (e: any) {
       this.error.set(e?.error?.message ?? 'Something went wrong. Please try again.');

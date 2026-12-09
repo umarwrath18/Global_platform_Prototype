@@ -120,7 +120,8 @@ const BUSINESS_LABEL: Record<keyof ApplicationData['business'], string> = {
   address: 'Registered address',
 };
 
-const TRANSACTION_LABEL: Record<keyof ApplicationData['transaction'], string> = {
+/** The per-method callback URLs are technical settings, changed directly: not part of a change request. */
+const TRANSACTION_LABEL: Record<Exclude<keyof ApplicationData['transaction'], 'ipnByMethod'>, string> = {
   dailyLimit: 'Daily transaction limit',
   minTransactionValue: 'Minimum transaction value',
   merchantCategory: 'Merchant category',
@@ -156,7 +157,7 @@ export function describeChange(section: ChangeSection, before: SectionValue, aft
     const b = after as ApplicationData['transaction'];
     const value = (key: keyof ApplicationData['transaction'], v: unknown) =>
       key === 'merchantCategory' ? (merchantCategoryLabel(v as string) ?? shown(v as string)) : key === 'connectionType' ? (connectionTypeLabel(v as string) ?? shown(v as string)) : key === 'sendReceipts' ? (v ? 'On' : 'Off') : shown(v as string | number | null);
-    for (const key of Object.keys(TRANSACTION_LABEL) as (keyof ApplicationData['transaction'])[]) {
+    for (const key of Object.keys(TRANSACTION_LABEL) as (keyof typeof TRANSACTION_LABEL)[]) {
       add(`transaction.${key}`, key === 'dailyLimit' || key === 'minTransactionValue' ? `${TRANSACTION_LABEL[key]}${cfg ? ` (${cfg.currency})` : ''}` : TRANSACTION_LABEL[key], value(key, a?.[key]), value(key, b?.[key]));
     }
   } else if (section === 'bank') {

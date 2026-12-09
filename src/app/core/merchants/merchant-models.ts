@@ -233,8 +233,13 @@ export interface ApplicationData {
     minTransactionValue: number | null;
     merchantCategory: MerchantCategory | '';
     connectionType: ConnectionType | '';
-    /** https only. Required before go-live, not at submission. */
+    /** https only. Required before go-live, not at submission. The default for every payment method. */
     ipnCallbackUrl: string;
+    /**
+     * Optional different callback URL per payment method (method code → https URL). A method
+     * without one uses ipnCallbackUrl. Absent on older records: every method uses the default.
+     */
+    ipnByMethod?: Record<string, string>;
     /** Send payment receipts to customers. */
     sendReceipts: boolean;
   };
@@ -315,7 +320,24 @@ export interface WebhookSetting {
   live: boolean;
   url: string;
   lastTest: WebhookTest | null;
+  /** The business's switched-on payment methods and where each one's notifications go. */
+  methods: IpnMethodView[];
 }
+
+/** One payment method's callback URL: its own, or the default for the business. */
+export interface IpnMethodView {
+  code: string;
+  name: string;
+  /** The method's own URL, or null when it uses the default. */
+  url: string | null;
+  /** Where notifications for this method go now (its own URL, else the default). */
+  effectiveUrl: string;
+  /** Last test to the method's own URL (null when it uses the default: see the default's test). */
+  lastTest: WebhookTest | null;
+}
+
+/** Where notifications for one payment method go: its own URL, else the business default. */
+export const ipnUrlFor = (t: { ipnCallbackUrl: string; ipnByMethod?: Record<string, string> }, methodCode: string): string => t.ipnByMethod?.[methodCode] || t.ipnCallbackUrl;
 
 /**
  * A merchant account: one business in one country with its own MID. A merchant can have several
@@ -354,6 +376,8 @@ export interface CountryApplication {
   account?: MerchantAccountInfo | null;
   /** The merchant's last test notification (Merchant Portal → API keys → Webhooks). */
   webhookTest?: WebhookTest | null;
+  /** Last test per payment method that has its own callback URL (method code → result). */
+  webhookTests?: Record<string, WebhookTest>;
   id: string;
   merchantId: string;
   /** Internal merchant entity (ME) the application is for. Absent on older records: the merchant's parent entity. Never shown. */
@@ -457,6 +481,8 @@ export interface ApplicationDetail {
   mccChangeNeedsRisk: boolean;
   /** During Product & Payment Config: what still stops "Confirm onboarding". Null at other stages. */
   productGaps: ProductGap[] | null;
+  /** Switched-on payment methods and their callback URLs (default or their own). */
+  ipnMethods: IpnMethodView[];
   /** Change requests for this country after Risk approval, latest first. */
   changes: ChangeRequest[];
   /** The merchant's other accounts and duplicate warnings, for Risk. */
@@ -478,7 +504,7 @@ export type ReadinessAction =
   | { action: 'generate_keys' }
   | { action: 'confirm_onboarding' }
   | { action: 'start_integration' }
-  | { action: 'set_ipn'; url: string }
+  | { action: 'set_ipn'; url: string; method?: string }
   | { action: 'request_go_live' }
   | { action: 'confirm_go_live' };
 

@@ -277,5 +277,45 @@ describe('Merchant Portal self-service: invitation, API keys, sub-merchants', ()
       list = (await self<any[]>(owner, 'POST', `/api/merchant-self/webhooks/${appId}/test`)).body as any;
       expect((list as any).lastTest.ok).toBe(false);
     });
+
+    it('uses one URL for every payment method, or a different one per method (CS and the merchant)', async () => {
+      const { appId } = await approvedMerchant();
+      const owner = await acceptAndSignIn();
+      await call('POST', `/api/applications/${appId}/readiness`, { action: 'start_configuration' });
+      const view = (await call<any>('GET', `/api/applications/${appId}/products`)).body;
+      const payins = view.methods.filter((x: any) => x.flow === 'payin').slice(0, 2).map((x: any) => x.code) as string[];
+      const products = view.config.products.map((p: any) => ({ methodCode: p.methodCode, enabled: payins.includes(p.methodCode) }));
+      expect((await call('PUT', `/api/applications/${appId}/products`, { products, settlement: {}, revision: view.config.revision })).status).toBe(200);
+      const [first, second] = payins;
+
+      // CS sets the default: every method uses it.
+      await call('PUT', `/api/applications/${appId}/ipn`, { url: 'https://acme.test/ipn' });
+      let detail = (await call<any>('GET', `/api/applications/${appId}`)).body;
+      expect(detail.ipnMethods.map((x: any) => [x.code, x.url, x.effectiveUrl])).toEqual([[first, null, 'https://acme.test/ipn'], [second, null, 'https://acme.test/ipn']]);
+
+      // CS gives one method its own URL; a method that isn't switched on is refused.
+      expect((await call('PUT', `/api/applications/${appId}/ipn`, { url: 'https://acme.test/ipn/wallet', method: second })).status).toBe(200);
+      expect((await call('PUT', `/api/applications/${appId}/ipn`, { url: 'https://acme.test/x', method: 'nope' })).status).toBe(422);
+      expect((await call('PUT', `/api/applications/${appId}/ipn`, { url: 'http://acme.test/x', method: first })).status).toBe(422);
+      detail = (await call<any>('GET', `/api/applications/${appId}`)).body;
+      expect(detail.ipnMethods.find((x: any) => x.code === second)).toMatchObject({ url: 'https://acme.test/ipn/wallet', effectiveUrl: 'https://acme.test/ipn/wallet' });
+      expect(detail.application.history.at(-1).action).toMatch(/^IPN callback URL for .+ set$/);
+
+      // The merchant sees it, tests that method's URL (with a code to change it) and can go back to the default.
+      let hooks = (await self<any[]>(owner, 'GET', '/api/merchant-self/webhooks')).body;
+      expect(hooks[0].methods.find((x: any) => x.code === second).url).toBe('https://acme.test/ipn/wallet');
+      const tested = (await self<any>(owner, 'POST', `/api/merchant-self/webhooks/${appId}/test`, { method: second })).body;
+      expect(tested.methods.find((x: any) => x.code === second).lastTest).toMatchObject({ ok: true, url: 'https://acme.test/ipn/wallet' });
+      expect(tested.lastTest).toBeNull();
+      expect((await self(owner, 'PUT', `/api/merchant-self/webhooks/${appId}`, { url: 'https://acme.test/ipn/fpx', method: first })).body.code).toBe('MFA_CODE_REQUIRED');
+      await self(owner, 'PUT', `/api/merchant-self/webhooks/${appId}`, { url: 'https://acme.test/ipn/fpx', method: first, code: await fresh(owner) });
+      hooks = (await self<any>(owner, 'PUT', `/api/merchant-self/webhooks/${appId}`, { url: '', method: second, code: await fresh(owner) })).body.methods;
+      expect(hooks.map((x: any) => [x.code, x.url, x.lastTest])).toEqual([[first, 'https://acme.test/ipn/fpx', null], [second, null, null]]);
+
+      // Changing the default to a method's own URL folds that method back into the default.
+      await call('PUT', `/api/applications/${appId}/ipn`, { url: 'https://acme.test/ipn/fpx' });
+      const a = (await call<any>('GET', `/api/applications/${appId}`)).body.application;
+      expect(a.data.transaction.ipnByMethod).toBeUndefined();
+    });
   });
 });

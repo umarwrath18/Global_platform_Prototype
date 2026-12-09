@@ -3,6 +3,8 @@ import { companyOf, emptyApplicationData, ipnIssue, registeredInCountry, SECTION
 import {
   APPROVAL_PRIORITIES,
   WebhookSetting,
+  IpnMethodView,
+  ipnUrlFor,
   ApplicationData,
   ApplicationDetail,
   ApplicationStatus,
@@ -136,6 +138,8 @@ export interface TxnSource {
   /** Demo or migrated MIDs get the full sample history; a MID issued in a test gets transactions from its go-live. */
   midDemo: boolean;
   ipnCallbackUrl: string;
+  /** Callback URL per payment method where it differs from ipnCallbackUrl. */
+  ipnByMethod?: Record<string, string>;
   minTransactionValue: number | null;
   products: { methodCode: string; methodName: string; flow: 'payin' | 'payout' }[];
   settlement: Record<string, string>;
@@ -734,6 +738,7 @@ export class MerchantServer {
       midIssue: application.status === 'operational' && !mid ? (issue?.detail ?? 'No live MID has been assigned.') : null,
       mccChangeNeedsRisk: this.riskApproved(db, application.merchantId),
       productGaps: application.status === 'cs_configuration' ? onboardingGaps(db, application, this.now()) : null,
+      ipnMethods: this.ipnMethods(db, application),
       changes: (db.changeRequests ?? []).filter((r) => r.applicationId === application.id).sort((a, b) => b.requestedAt - a.requestedAt).map(toChangeView),
       accountContext: this.accountContext(db, application),
     };
@@ -1215,9 +1220,9 @@ export class MerchantServer {
         // Where payment notifications go is sensitive: a fresh authenticator code or passkey.
         this.selfApplication(gmid, id);
         await code();
-        return ok(this.setWebhookUrl(gmid, id, body?.url, caller));
+        return ok(this.setWebhookUrl(gmid, id, body?.url, caller, body?.method));
       }
-      if (res === 'webhooks' && id && act === 'test' && m === 'POST') return ok(this.testWebhook(gmid, id, caller));
+      if (res === 'webhooks' && id && act === 'test' && m === 'POST') return ok(this.testWebhook(gmid, id, caller, body?.method));
       if (res === 'sub-merchants' && !id && m === 'GET') {
         const db = this.load();
         return ok({ items: portalSubMerchants(db, gmid, this.now()), options: portalSubMerchantOptions(db, gmid) });
@@ -1239,37 +1244,55 @@ export class MerchantServer {
     return app;
   }
 
-  private webhookView(app: CountryApplication): WebhookSetting {
-    return { applicationId: app.id, accountName: accountNameOf(app), country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null };
+  private webhookView(app: CountryApplication, db: MerchantDb): WebhookSetting {
+    return { applicationId: app.id, accountName: accountNameOf(app), country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null, methods: this.ipnMethods(db, app) };
+  }
+
+  /** The business's switched-on payment methods (pay-in and payout) and where each one's notifications go. */
+  private ipnMethods(db: MerchantDb, app: CountryApplication): IpnMethodView[] {
+    const state = productState(db, app);
+    const t = app.data.transaction;
+    const seen = new Set<string>();
+    return state.config.products
+      .filter((p) => p.enabled && !seen.has(p.methodCode) && seen.add(p.methodCode))
+      .map((p) => {
+        const own = t.ipnByMethod?.[p.methodCode] || null;
+        const base = state.methods.find((m) => m.code === p.methodCode)?.name ?? p.methodCode;
+        return { code: p.methodCode, name: p.flow === 'payout' ? `${base} (payout)` : base, url: own, effectiveUrl: ipnUrlFor(t, p.methodCode), lastTest: own ? (app.webhookTests?.[p.methodCode] ?? null) : null };
+      });
   }
 
   /** Merchant Portal → API keys → Webhooks: the callback URL per approved country. */
   private webhookSettings(gmid: string): WebhookSetting[] {
-    return this.load().applications.filter((a) => a.merchantId === gmid && MerchantServer.IPN_STATUSES.includes(a.status)).map((a) => this.webhookView(a));
+    const db = this.load();
+    return db.applications.filter((a) => a.merchantId === gmid && MerchantServer.IPN_STATUSES.includes(a.status)).map((a) => this.webhookView(a, db));
   }
 
-  private setWebhookUrl(gmid: string, appId: string, url: unknown, caller: Caller): WebhookSetting {
+  private setWebhookUrl(gmid: string, appId: string, url: unknown, caller: Caller, method?: unknown): WebhookSetting {
     const db = this.load();
     const app = this.selfApplication(gmid, appId, db);
-    const before = app.data.transaction.ipnCallbackUrl;
-    this.applyIpn(app, url, caller, 'merchant');
-    if (app.data.transaction.ipnCallbackUrl !== before) {
-      app.webhookTest = null; // a new URL needs a new test
+    const change = this.applyIpn(db, app, url, caller, 'merchant', method);
+    if (change) {
       const m = this.findMerchant(db, gmid);
-      this.opts.sendMessage?.({ to: m.primaryContact.email, subject: `Mobi callback URL changed (${ONBOARDING_COUNTRIES[app.country]?.name ?? app.country})`, body: `${caller.name} changed where Mobi sends payment notifications for ${ONBOARDING_COUNTRIES[app.country]?.name ?? app.country} to ${app.data.transaction.ipnCallbackUrl}. If this wasn't you, contact Mobi Customer Support now.` });
+      const where = `${ONBOARDING_COUNTRIES[app.country]?.name ?? app.country}${change.methodName ? `, ${change.methodName}` : ''}`;
+      this.opts.sendMessage?.({ to: m.primaryContact.email, subject: `Mobi callback URL changed (${where})`, body: `${caller.name} changed where Mobi sends payment notifications for ${where} to ${change.to}. If this wasn't you, contact Mobi Customer Support now.` });
     }
     this.save(db);
-    return this.webhookView(app);
+    return this.webhookView(app, db);
   }
 
   /**
    * SIMULATED test notification: no request leaves this prototype. It succeeds for any https URL,
    * except hosts under the reserved ".invalid" domain, which show a connection failure.
    */
-  private testWebhook(gmid: string, appId: string, caller: Caller): WebhookSetting {
+  private testWebhook(gmid: string, appId: string, caller: Caller, method?: unknown): WebhookSetting {
     const db = this.load();
     const app = this.selfApplication(gmid, appId, db);
-    const url = app.data.transaction.ipnCallbackUrl;
+    // A method with its own URL is tested on that URL; otherwise the default is tested.
+    const own = typeof method === 'string' && method ? this.ipnMethods(db, app).find((x) => x.code === method) : null;
+    if (typeof method === 'string' && method && !own) fail(422, 'VALIDATION_FAILED', { message: 'Choose a payment method that is switched on for this business.' });
+    if (own && !own.url) fail(409, 'IPN_REQUIRED', { message: `${own.name} uses the default callback URL. Test the default instead.` });
+    const url = own?.url ?? app.data.transaction.ipnCallbackUrl;
     if (!url) fail(409, 'IPN_REQUIRED', { message: 'Set the callback URL first.' });
     let host = '';
     try {
@@ -1279,10 +1302,13 @@ export class MerchantServer {
     }
     const ok = !!host && !host.endsWith('.invalid');
     const eventId = `EVT-TEST-${randomToken(3).toUpperCase()}`;
-    app.webhookTest = { at: this.now(), by: caller.name, url, ok, detail: ok ? `Delivered test event ${eventId}: HTTP 200 (simulated)` : `Couldn't connect to ${host || url} (simulated)` };
-    this.event(app, caller, 'merchant', ok ? 'Test notification delivered to the callback URL' : 'Test notification to the callback URL failed', null, null, app.webhookTest.detail);
+    const result = { at: this.now(), by: caller.name, url, ok, detail: ok ? `Delivered test event ${eventId}: HTTP 200 (simulated)` : `Couldn't connect to ${host || url} (simulated)` };
+    if (own) app.webhookTests = { ...(app.webhookTests ?? {}), [own.code]: result };
+    else app.webhookTest = result;
+    const label = own ? `the ${own.name} callback URL` : 'the callback URL';
+    this.event(app, caller, 'merchant', ok ? `Test notification delivered to ${label}` : `Test notification to ${label} failed`, null, null, result.detail);
     this.save(db);
-    return this.webhookView(app);
+    return this.webhookView(app, db);
   }
 
   /** Where the merchant is: sandbox until the first country goes live. */
@@ -1392,7 +1418,7 @@ export class MerchantServer {
         move('keys_generated', 'integration', 'Merchant integration started');
         break;
       case 'set_ipn':
-        this.applyIpn(app, body.url, caller, role);
+        this.applyIpn(db, app, body.url, caller, role, (body as { method?: string }).method);
         break;
       case 'request_go_live':
         requireDone('integration');
@@ -1417,21 +1443,59 @@ export class MerchantServer {
     if (role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support can change the IPN callback URL.' });
     const db = this.load();
     const app = this.findApplication(db, id);
-    this.applyIpn(app, body?.url, caller, role);
+    this.applyIpn(db, app, body?.url, caller, role, body?.method);
     this.save(db);
     return app;
   }
 
-  private applyIpn(app: CountryApplication, raw: unknown, caller: Caller, role: StaffRole | 'merchant') {
+  /**
+   * Sets the default IPN callback URL (no method), or one payment method's own URL. For a method,
+   * an empty URL (or the default's URL) means "same as the default". A changed URL needs a new test.
+   * Returns what changed, or null when nothing did.
+   */
+  private applyIpn(db: MerchantDb, app: CountryApplication, raw: unknown, caller: Caller, role: StaffRole | 'merchant', rawMethod?: unknown): { to: string; methodName: string | null } | null {
     if (!MerchantServer.IPN_STATUSES.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'The IPN callback URL can be changed once Risk has approved the application and setup has started.' });
     const url = str(raw, 600).trim();
+    const t = app.data.transaction;
+    const methodCode = typeof rawMethod === 'string' ? rawMethod.trim() : '';
+    if (methodCode) {
+      const method = this.ipnMethods(db, app).find((x) => x.code === methodCode) ?? fail(422, 'VALIDATION_FAILED', { message: 'Choose a payment method that is switched on for this business.' });
+      const field = `transaction.ipnByMethod.${methodCode}`;
+      const problem = url ? ipnIssue(url) : null;
+      if (problem) fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'transaction', field, message: problem }], message: problem });
+      const next = url && url !== t.ipnCallbackUrl ? url : null;
+      const before = t.ipnByMethod?.[methodCode] ?? null;
+      if (next === before) return null;
+      const map = { ...(t.ipnByMethod ?? {}) };
+      if (next) map[methodCode] = next;
+      else delete map[methodCode];
+      if (Object.keys(map).length) t.ipnByMethod = map;
+      else delete t.ipnByMethod;
+      if (app.webhookTests?.[methodCode]) {
+        const tests = { ...app.webhookTests };
+        delete tests[methodCode];
+        app.webhookTests = tests;
+      }
+      app.updatedAt = this.now();
+      const fallback = t.ipnCallbackUrl || '(default not set yet)';
+      this.event(app, caller, role, next ? `IPN callback URL for ${method.name} ${before ? 'changed' : 'set'}` : `IPN callback URL for ${method.name} now uses the default`, null, null, next ? `${before ? `${before} → ` : ''}${next}` : `${before} → default ${fallback}`);
+      return { to: next ?? fallback, methodName: method.name };
+    }
     const problem = url ? ipnIssue(url) : 'Enter the IPN callback URL.';
     if (problem) fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'transaction', field: 'transaction.ipnCallbackUrl', message: problem }], message: problem });
-    const before = app.data.transaction.ipnCallbackUrl;
-    if (url === before) return;
-    app.data.transaction.ipnCallbackUrl = url;
+    const before = t.ipnCallbackUrl;
+    if (url === before) return null;
+    t.ipnCallbackUrl = url;
+    app.webhookTest = null; // a new URL needs a new test
+    // A method whose own URL now equals the default simply uses the default.
+    if (t.ipnByMethod) {
+      const map = Object.fromEntries(Object.entries(t.ipnByMethod).filter(([, v]) => v !== url));
+      if (Object.keys(map).length) t.ipnByMethod = map;
+      else delete t.ipnByMethod;
+    }
     app.updatedAt = this.now();
     this.event(app, caller, role, before ? 'IPN callback URL changed' : 'IPN callback URL set', null, null, `${before ? `${before} → ` : ''}${url}`);
+    return { to: url, methodName: null };
   }
 
   /**
@@ -1872,6 +1936,10 @@ export class MerchantServer {
       ipnCallbackUrl: str(t.ipnCallbackUrl, 500).trim(),
       sendReceipts: t.sendReceipts === true,
     };
+    const byMethod = Object.entries(t.ipnByMethod && typeof t.ipnByMethod === 'object' ? (t.ipnByMethod as Record<string, unknown>) : {})
+      .map(([k, v]) => [k, str(v, 500).trim()] as const)
+      .filter(([k, v]) => /^[a-z0-9_]{1,40}$/.test(k) && !!v);
+    if (byMethod.length) base.transaction.ipnByMethod = Object.fromEntries(byMethod.slice(0, 50));
     base.directors = (Array.isArray(raw?.directors) ? raw.directors : []).slice(0, 20).map(
       (d: any): Director => ({
         id: str(d?.id, 20) || randomToken(6),
@@ -1948,6 +2016,7 @@ export class MerchantServer {
             currency: cfg.currency,
             mid: (db.mids ?? []).find((m) => m.applicationId === app.id)?.mid ?? null,
             ipnCallbackUrl: t.ipnCallbackUrl,
+            ipnOverrides: this.ipnMethods(db, app).filter((x) => x.url).map((x) => ({ method: x.name, url: x.url! })),
             dailyLimit: t.dailyLimit,
             minTransactionValue: t.minTransactionValue,
             sendReceipts: t.sendReceipts,
@@ -2008,6 +2077,7 @@ export class MerchantServer {
         midIssuedAt: mid.issuedAt,
         midDemo: mid.demo || mid.source === 'migrated',
         ipnCallbackUrl: app.data.transaction.ipnCallbackUrl,
+        ipnByMethod: { ...(app.data.transaction.ipnByMethod ?? {}) },
         minTransactionValue: app.data.transaction.minTransactionValue,
         products: state.config.products
           .filter((p) => p.enabled)

@@ -718,7 +718,8 @@ export class TransactionServer {
   }
 
   private ipnUrl(t: TxnRecord) {
-    return this.opts.sources().find((s) => s.applicationId === t.applicationId)?.ipnCallbackUrl ?? '';
+    const s = this.opts.sources().find((x) => x.applicationId === t.applicationId);
+    return s ? s.ipnByMethod?.[t.methodCode] || s.ipnCallbackUrl : '';
   }
 
   // ------------------------------------------------------------- notes and flags

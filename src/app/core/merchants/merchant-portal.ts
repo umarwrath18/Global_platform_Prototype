@@ -66,6 +66,8 @@ export interface MerchantSettingsView {
     /** The account's MID. */
     mid: string | null;
     ipnCallbackUrl: string;
+    /** Payment methods with their own callback URL (the rest use ipnCallbackUrl). */
+    ipnOverrides: { method: string; url: string }[];
     dailyLimit: number | null;
     minTransactionValue: number | null;
     sendReceipts: boolean;

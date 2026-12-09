@@ -41,12 +41,13 @@ export class MerchantSelfApi {
     return firstValueFrom(this.http.get<WebhookSetting[]>('/api/merchant-self/webhooks'));
   }
 
-  setWebhookUrl(applicationId: string, url: string, code?: string) {
-    return firstValueFrom(this.http.put<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}`, { url, ...(code ? { code } : {}) }));
+  /** Default callback URL, or one payment method's own URL (empty = use the default). */
+  setWebhookUrl(applicationId: string, url: string, code?: string, method?: string) {
+    return firstValueFrom(this.http.put<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}`, { url, ...(method ? { method } : {}), ...(code ? { code } : {}) }));
   }
 
-  testWebhook(applicationId: string) {
-    return firstValueFrom(this.http.post<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}/test`, {}));
+  testWebhook(applicationId: string, method?: string) {
+    return firstValueFrom(this.http.post<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}/test`, method ? { method } : {}));
   }
 
   subMerchants() {
