@@ -219,7 +219,7 @@ to see *Changed after pre-fill*, then open **Preview** to see what Risk will see
 **Upload SSM profile** shows the (simulated) SSM reading.
 
 ## Error codes (error taxonomy)
-- Sign in as `MOBI-TECHOPS` → **Error codes**. Open a Mobi error, **Edit** (a reason is required), and see the change in **Activity log**.
+- Sign in as `MOBI-TECHOPS` → **Error codes**. Open a Mobi error, **Edit** (a reason is required), and see the change in that sheet's **History**.
 - **Host mappings → Import**: **Use the sample rows** → **Check rows** → add a reason → **Import**.
 - **Unmapped**: open an entry for a host set up in Partners → **Map now** → choose a Mobi error → **Add mapping**. Its status becomes Mapped.
 - Sign in as `MOBI-CS` or `MOBI-RISK` → **Error codes → Unmapped** → open one → **Request mapping** with a note (status Under review).
