@@ -51,7 +51,8 @@
               <td>{{ countryName(s.country) }}</td>
               <td>
                 <span class="status" [class]="'status ' + tone[s.status]">{{ statusLabel[s.status] }}</span>
-                @if (effects()[s.id]; as ef) {
+                @if (terminations()[s.id]?.terminated) {<span class="status danger">{{ terminations()[s.id].status === 'closed' ? 'Closed' : 'Terminated' }}</span>}
+                @else if (effects()[s.id]; as ef) {
                   @if (ef.suspended) {<span class="status danger" [title]="viaLabel[ef.via!]">Suspended</span><span class="sm-sub">{{ viaLabel[ef.via!] }}</span>}
                 } @else if (s.lifecycleStatus === 'suspended') {<span class="status danger">Suspended</span>}
               </td>
@@ -133,15 +134,17 @@
             <button type="button" class="btn sm primary" [disabled]="!!busy() || !!s.goLiveBlocker" (click)="act(s, 'go-live', {}, s.displayName + ' is live')">@if (busy() === 'go-live') {<span class="spinner" aria-hidden="true"></span>}Go live</button>
           }
         }
-        @if (s.status !== 'rejected') {
+        @if (terminations()[s.id]?.terminated) {
+          <p class="muted">{{ terminations()[s.id].via === 'sub_merchant' ? 'Terminated' : terminations()[s.id].via === 'country' ? 'Terminated with its country' : 'Terminated with the merchant' }} ({{ terminations()[s.id].terminationId }}). No details can be changed.</p>
+        } @else if (s.status !== 'rejected') {
           @if (ownSuspension(s.id); as own) {
             <div class="sm-lifecycle">
               <span class="muted">Suspended · {{ typeLabel[own.type] }}@if (own.caseRef) { · Case {{ own.caseRef }}}</span>
               <button type="button" class="btn sm" (click)="openSuspension.emit({ id: own.id, mode: 'view' })">View case</button>
               @if (role === 'risk' && own.review.status === 'pending' && own.createdById !== me()) {<button type="button" class="btn sm" (click)="openSuspension.emit({ id: own.id, mode: 'review' })">Review</button>}
-              @if (role === 'risk' && own.reactivation?.status === 'pending') {
+              @if ((role === 'risk' || role === 'cs') && own.reactivation?.status === 'pending') {
                 @if (own.reactivation?.requestedById !== me()) {<button type="button" class="btn sm primary" (click)="openSuspension.emit({ id: own.id, mode: 'approve' })">Approve reactivation</button>}
-              } @else if (role === 'risk') {
+              } @else if (role === 'risk' || role === 'cs') {
                 <button type="button" class="btn sm primary" (click)="openSuspension.emit({ id: own.id, mode: 'reactivate' })">Reactivate</button>
               }
             </div>
@@ -150,6 +153,7 @@
           } @else if (role === 'cs' || role === 'risk') {
             <div class="sm-lifecycle">
               <button type="button" class="btn sm danger-outline" (click)="suspendSub.emit(s.id)">Suspend</button>
+              @if (canTerminate()) {<button type="button" class="btn sm danger-outline" (click)="terminateSub.emit(s.id)">Terminate</button>}
             </div>
           }
         }

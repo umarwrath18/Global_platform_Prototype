@@ -10,6 +10,10 @@ export interface SelfOverview {
   /** False until the first country goes live: the portal is sandbox only. */
   live: boolean;
   countries: { code: string; applicationId: string; accountName: string; name: string; status: ApplicationStatus; label: string; live: boolean }[];
+  /** The merchant is terminated: the portal is view-only until the final payment after the holding period. */
+  closure?: { holdEndsAt: number | null } | null;
+  /** Businesses or sub-merchants closed on their own. */
+  closedParts?: { scope: 'country' | 'sub_merchant' | 'merchant'; name: string; holdEndsAt: number | null; closed: boolean }[];
 }
 
 /** Merchant Portal self-service: API keys, sub-merchants, onboarding status. The merchant comes from the session. */

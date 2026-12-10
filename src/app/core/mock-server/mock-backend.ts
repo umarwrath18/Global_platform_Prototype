@@ -46,7 +46,7 @@ export class MockBackend {
     defaultCatalogue: { source: { kind: 'standard', name: MCC_STANDARD_NAME, version: MCC_STANDARD_VERSION, loadedAt: 0 }, entries: MCC_STANDARD_LIST },
   });
 
-  readonly merchants: MerchantServer = new MerchantServer({ storage: localStorage, auth: this.server, strictValidation: isStrictValidation, countryConfig: this.countryConfig, mcc: this.mcc, fixedTeams: true, extraApprovals: () => this.costApprovals(), portalLinkBase: () => this.portalBase(), sendMessage: (e) => this.inbox.deliver(e) });
+  readonly merchants: MerchantServer = new MerchantServer({ storage: localStorage, auth: this.server, strictValidation: isStrictValidation, countryConfig: this.countryConfig, mcc: this.mcc, fixedTeams: true, extraApprovals: () => this.costApprovals(), balances: (gmid, f) => this.transactions.balances(gmid, f), portalLinkBase: () => this.portalBase(), sendMessage: (e) => this.inbox.deliver(e) });
 
   /** Transactions (sample records for live MIDs; see transaction-server.ts). Shared by both apps. */
   readonly hosts = new HostServer({ storage: localStorage, auth: this.server });

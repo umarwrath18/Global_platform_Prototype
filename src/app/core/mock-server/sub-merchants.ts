@@ -1,3 +1,4 @@
+import { checkBlockList } from './block-list';
 import { isEmail, isUrl } from '../merchants/application-rules';
 import { accountName, CountryApplication, StaffRole } from '../merchants/merchant-models';
 import { countryName, ONBOARDING_COUNTRIES, subMerchantRoutes } from '../merchants/onboarding-config';
@@ -73,6 +74,7 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
   }
   requireRole(ctx, ['cs'], 'Only Customer Support can create sub-merchants.');
   if (!routes.opsInitiated) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: `The country rules for ${cfg.name} don't allow Customer Support to create sub-merchants.` });
+  if (merchant.lifecycleStatus === 'terminated' || merchant.lifecycleStatus === 'closed') fail(409, 'MERCHANT_TERMINATED', { message: `${merchant.legalName} is terminated, so it can't add sub-merchants.` });
   if (merchant.lifecycleStatus === 'suspended') fail(409, 'MERCHANT_SUSPENDED', { message: `${merchant.legalName} is suspended, so it can't add sub-merchants. Risk must reactivate the merchant first.` });
   if (!parentApplication(ctx.db, parent, country)) fail(422, 'VALIDATION_FAILED', { message: `${merchant.legalName} has no application in ${cfg.name}, so it can't have sub-merchants there.` });
   const applicationId = str(body?.applicationId, 30) || null;
@@ -305,7 +307,9 @@ export function portalSubMerchantOptions(db: MerchantDb, gmid: string): PortalSu
       return { code: a.country, name: cfg.name, currency: cfg.currency, applicationId: a.id, accountName: accountName(a), methods: s.methods.filter((m) => on.has(m.code)).map((m) => ({ code: m.code, name: m.name })) };
     })
     .filter((c) => c.methods.length);
-  const blocked = merchant?.lifecycleStatus === 'suspended'
+  const blocked = merchant?.lifecycleStatus === 'terminated' || merchant?.lifecycleStatus === 'closed'
+    ? 'Your Mobi account has been closed. The portal is view-only.'
+    : merchant?.lifecycleStatus === 'suspended'
     ? 'Your account is under review, so you can’t register sub-merchants right now.'
     : !countries.length
       ? 'You can register sub-merchants once you’re live in a country. Until then you’re in sandbox.'
@@ -351,6 +355,8 @@ function portalFields(ctx: SubMerchantContext, gmid: string, body: any, selfId: 
     if (legalName.length < 2) add('legalName', 'Enter the registered legal name.');
     if (registrationNumber.length < 3) add('registrationNumber', 'Enter the company registration number.');
     legalEntity = { legalName, registrationNumber };
+    // Block list: a terminated company can't come back as a sub-merchant (neutral message).
+    if (registrationNumber.length >= 3) checkBlockList(ctx.db, { registrations: [registrationNumber], bankAccounts: [], personIds: [] }, gmid);
     documents = (Array.isArray(body?.documents) ? body.documents : [])
       .slice(0, 10)
       .map((d: any) => ({ kind: d?.kind === 'incorporation' ? 'incorporation' : 'other', name: str(d?.name, 200).trim(), size: Number(d?.size) || 0 }))

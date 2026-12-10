@@ -21,11 +21,11 @@
         <h1>{{ d.merchant.legalName }}</h1>
         <p class="sub">
           <span class="id">{{ d.merchant.id }}</span>
-          <app-status [globalStatus]="d.merchant.globalStatus" [suspended]="d.merchant.lifecycleStatus === 'suspended'" />
+          <app-status [globalStatus]="d.merchant.globalStatus" [suspended]="d.merchant.lifecycleStatus === 'suspended'" [lifecycle]="d.merchant.lifecycleStatus" />
         </p>
       </div>
       <div class="actions header-actions">
-        @if (roles.role() === 'cs' && d.merchant.lifecycleStatus !== 'suspended') {
+        @if (roles.role() === 'cs' && d.merchant.lifecycleStatus === 'active') {
           @if (accountGroups().length) {
             <button type="button" class="btn primary" (click)="openAddBusiness(accountGroups()[0].country)"><app-icon name="plus" [size]="16" />Add business</button>
           } @else {
@@ -36,8 +36,41 @@
         @if (canSuspend()) {
           <button type="button" class="btn danger-outline" (click)="openSuspend(null)">Suspend</button>
         }
+        @if (canTerminate()) {
+          <button type="button" class="btn danger-outline" (click)="openTerminate(null)">Terminate</button>
+        }
       </div>
     </div>
+
+    @for (t of openTerminations(); track t.id) {
+      <section class="sus-banner trm-banner" [class.closed]="t.status === 'closed'" [class.waiting]="t.status === 'pending'" role="status" [attr.aria-label]="trmTitle(t)">
+        <div class="sus-banner-head">
+          <h2>{{ trmTitle(t) }}</h2>
+          <div class="actions">
+            <button type="button" class="btn sm" (click)="openTermination(t, 'view')">View case</button>
+            @for (a of trmActions(t); track a.mode) {
+              <button type="button" class="btn sm" [class.primary]="a.primary" (click)="openTermination(t, a.mode)">{{ a.label }}</button>
+            }
+            @if (t.status === 'terminated' && !t.due && canSimulate()) {
+              <button type="button" class="btn sm sim-btn" (click)="simulateDay90(t)" title="Prototype only: moves the holding period forward so the final payment can be tried">Simulated: move to day 90</button>
+            }
+          </div>
+        </div>
+        <div class="sus-banner-meta">
+          @if (t.status === 'pending') {
+            Submitted {{ dateTime(t.createdAt) }} by {{ t.createdBy }} · {{ trmTypeLabel[t.type] }}@if (t.caseRef) { · Case {{ t.caseRef }}} · A different Risk or Customer Support person must approve it · in Approvals
+          } @else if (t.status === 'terminated') {
+            Terminated {{ dateTime(t.terminatedAt ?? 0) }} · approved by {{ t.decidedBy }} · Day {{ t.day }} of {{ holdDays }} · Holding period ends {{ date(t.holdEndsAt ?? 0) }}@if (t.simulatedDays) { <span class="sim-tag">Simulated +{{ t.simulatedDays }} days</span>}
+          } @else {
+            Closed {{ dateTime(t.finalPayment?.at ?? 0) }} by {{ t.finalPayment?.by }} · {{ t.finalPayment?.status === 'no_payment' ? 'No payment due' : 'Final payment sent' }}
+          }
+        </div>
+        @if (t.status === 'terminated') {
+          <div class="sus-chips"><span class="sus-chip">Payments refused</span><span class="sus-chip">API keys off</span><span class="sus-chip">Portal view-only</span><span class="sus-chip">Settlement held</span></div>
+          <div class="sus-banner-meta">Held now: {{ heldText(t) }} <span class="sim-tag">Sample data</span> · {{ t.due ? 'Final payment due: waiting for FinOps' : 'FinOps makes the final payment on day ' + holdDays }} · No details can be changed.</div>
+        }
+      </section>
+    }
 
     @for (s of openSuspensions(); track s.id) {
       <section class="sus-banner" [class.lifted]="s.status !== 'active'" role="status" [attr.aria-label]="bannerTitle(s)">
@@ -48,7 +81,7 @@
             @for (a of actionsFor(s); track a.mode) {
               <button type="button" class="btn sm" [class.primary]="a.primary" (click)="openSuspension(s, a.mode)">{{ a.label }}</button>
             }
-            @if (roles.role() === 'risk' && s.status === 'lifted' && s.settlement.status === 'held') {
+            @if ((roles.role() === 'risk' || roles.role() === 'cs') && s.status === 'lifted' && s.settlement.status === 'held') {
               <button type="button" class="btn sm" (click)="requestRelease(s)">Ask FinOps to release settlement</button>
             }
           </div>
@@ -71,7 +104,7 @@
               <h2>Profile</h2>
               <p>Shared by every country this merchant operates in.</p>
             </div>
-            @if (roles.role() === 'cs' && !editing() && !profileForm()) {
+            @if (roles.role() === 'cs' && !editing() && !profileForm() && !ended()) {
               <div class="actions">
                 @if (d.mccChangeNeedsRisk && !profileRequest()) {
                   <button type="button" class="btn sm" (click)="openProfileForm()">Request profile change</button>
@@ -203,7 +236,7 @@
               <h2>Businesses</h2>
               <p>Grouped by country, each country with its Regional ID. Each business is reviewed and goes live on its own, with its own MID.</p>
             </div>
-            @if (roles.role() === 'cs' && d.applications.length && d.merchant.lifecycleStatus !== 'suspended') {
+            @if (roles.role() === 'cs' && d.applications.length && d.merchant.lifecycleStatus === 'active') {
               <a class="btn" routerLink="/merchants/expand" [queryParams]="{ merchant: d.merchant.id }"><app-icon name="plus" [size]="16" />Add country</a>
             }
           </div>
@@ -228,7 +261,11 @@
                         <span class="grp-title">{{ countryName(g.country) }} <span class="cur">{{ g.apps[0].currency }}</span></span>
                         <span class="rid" title="Regional ID: all of this merchant's businesses in {{ countryName(g.country) }}">{{ rid(d.merchant.id, g.country) }}</span>
                         <span class="grp-n">{{ g.apps.length }} business{{ g.apps.length === 1 ? '' : 'es' }}</span>
-                        @if (roles.role() === 'cs' && d.merchant.lifecycleStatus !== 'suspended') {<button type="button" class="link-button mini-link" (click)="openAddBusiness(g.country)">+ Add business</button>}
+                        @if (d.terminationEffects.countries[g.country]?.terminated) {<span class="status danger">{{ d.terminationEffects.countries[g.country]?.status === 'closed' ? 'Closed' : 'Terminated' }}</span>}
+                        @else {
+                          @if (roles.role() === 'cs' && d.merchant.lifecycleStatus === 'active') {<button type="button" class="link-button mini-link" (click)="openAddBusiness(g.country)">+ Add business</button>}
+                          @if (canTerminate() && liveIn(g.country)) {<button type="button" class="link-button mini-link danger-link" (click)="openTerminate({ scope: 'country', country: g.country })">Terminate country</button>}
+                        }
                       </th>
                     </tr>
                   @for (a of g.apps; track a.id) {
@@ -282,18 +319,18 @@
           }
         </section>
 
-        <app-portal-access-panel [merchant]="d.merchant" [approved]="portalApproved()" [live]="portalLive()" (changed)="onChangeAction($event)" />
+        @if (!ended()) {<app-portal-access-panel [merchant]="d.merchant" [approved]="portalApproved()" [live]="portalLive()" (changed)="onChangeAction($event)" />}
 
-        <app-sub-merchants-panel id="sub-merchants" [merchant]="d.merchant" [applications]="d.applications" [subMerchants]="d.subMerchants" [effects]="d.effects.subMerchants" [suspensions]="d.suspensions" [openId]="sub()" (changed)="onChangeAction($event)" (suspendSub)="openSuspend({ scope: 'sub_merchant', subMerchantId: $event })" (openSuspension)="openSuspensionById($event)" />
+        <app-sub-merchants-panel id="sub-merchants" [merchant]="d.merchant" [applications]="d.applications" [subMerchants]="d.subMerchants" [effects]="d.effects.subMerchants" [suspensions]="d.suspensions" [openId]="sub()" (changed)="onChangeAction($event)" (suspendSub)="openSuspend({ scope: 'sub_merchant', subMerchantId: $event })" [terminations]="d.terminationEffects.subMerchants" [canTerminate]="canTerminate()" (terminateSub)="openTerminate({ scope: 'sub_merchant', subMerchantId: $event })" (openSuspension)="openSuspensionById($event)" />
       </div>
 
       <aside class="col-side panel-card" aria-label="Merchant activity">
         <section class="lifecycle-history">
-          <div class="panel-head"><div><h2>Merchant lifecycle</h2><p>Suspension and reactivation events</p></div></div>
+          <div class="panel-head"><div><h2>Merchant lifecycle</h2><p>Suspension, reactivation and termination events</p></div></div>
           <ol class="timeline">
             @for (event of d.lifecycleEvents; track $index) {
               <li>
-                <span class="t-action">{{ event.detail ?? (event.action === 'suspended' ? 'Merchant suspended' : 'Merchant reactivated') }}</span>
+                <span class="t-action">{{ event.detail ?? lifecycleLabel[event.action] }}</span>
                 <span class="t-meta">{{ dateTime(event.at) }} · {{ event.by }} · {{ event.role === 'risk' ? 'Risk' : 'Customer Support' }}</span>
                 <span class="t-comment">{{ event.reason }}</span>
               </li>
@@ -383,6 +420,12 @@
       </app-side-sheet>
     }
 
+    @if (terminatePreset(); as p) {
+      <app-terminate-sheet [detail]="d" [preset]="p" (done)="onTerminationDone($event)" (closed)="terminatePreset.set(null)" />
+    }
+    @if (openTrm(); as o) {
+      <app-termination-sheet [termination]="o.t" [mode]="o.mode" (done)="onTerminationDone($event)" (closed)="closeTermination()" />
+    }
     @if (openSus(); as o) {
       <app-suspension-sheet [suspension]="o.s" [detail]="d" [mode]="o.mode" (done)="onSuspensionDone($event)" (closed)="closeSuspension()" />
     }

@@ -62,6 +62,8 @@ export class MerchantPortalServer {
       const merchantId = auth.caller.merchantId!;
       const full = this.opts.profile(merchantId);
       if (!full) fail(404, 'NOT_FOUND');
+      // After the final payment the merchant's portal access is removed.
+      if (full!.closure?.status === 'closed') fail(403, 'ACCOUNT_CLOSED', 'Your Mobi account is closed. Portal access has ended. Contact support@mobi.xyz if you have questions.');
       const [rawPath, rawQuery] = path.split('?');
       const q = new URLSearchParams(rawQuery ?? '');
       // Account switcher: one merchant account (application) or all of them.

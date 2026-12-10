@@ -82,7 +82,8 @@ const MAKER: Record<PricingMode, StaffRole | null> = { onboarding: 'cs', change:
 const AUDIT_ROLE: Record<string, string> = { cs: 'CS', sales: 'CS', finops: 'Finance', risk: 'Risk', system: 'System' };
 
 const merchantOf = (db: MerchantDb, app: CountryApplication) => db.merchants.find((m) => m.id === app.merchantId)!;
-const suspendedOf = (db: MerchantDb, app: CountryApplication) => merchantOf(db, app).lifecycleStatus === 'suspended';
+/** Suspended or terminated: products and pricing are read only. */
+const suspendedOf = (db: MerchantDb, app: CountryApplication) => ['suspended', 'terminated', 'closed'].includes(merchantOf(db, app).lifecycleStatus ?? 'active');
 const midOf = (db: MerchantDb, app: CountryApplication) => (db.mids ?? []).find((m) => m.applicationId === app.id)?.mid ?? null;
 
 export const modeOf = (db: MerchantDb, app: CountryApplication) => pricingMode(app.status, suspendedOf(db, app));

@@ -83,6 +83,39 @@
       </div>
     }
 
+    @if (ended()) {
+      <div class="alert danger" role="status">
+        <app-icon name="alert-circle" />
+        <div>
+          <strong>{{ m.legalName }}{{ m.lifecycleStatus === 'terminated' || m.lifecycleStatus === 'closed' ? '' : ' in ' + cfg()?.name }} is {{ m.lifecycleStatus === 'closed' ? 'closed' : 'terminated' }}</strong>No details can be changed after termination.
+          <a [routerLink]="['/merchants', m.id]">View the merchant</a>
+        </div>
+      </div>
+    }
+
+    @if (a.blockListMatch; as bl) {
+      <div class="alert" [class.danger]="bl.status === 'open'" [class.info]="bl.status !== 'open'" role="status" aria-label="Block list match">
+        <app-icon name="alert-circle" />
+        <div class="bl-match">
+          <strong>{{ bl.status === 'open' ? 'Block list match: Risk review needed' : 'Block list match reviewed' }}</strong>
+          <ul>@for (x of bl.matches; track x.entryId) {<li>{{ blockLabel[x.type] }} <span class="mono">{{ x.masked }}</span> matches {{ x.entryId }} (from {{ x.sourceName }})</li>}</ul>
+          @if (bl.status === 'open') {
+            @if (role() === 'risk') {
+              <p>Choose Continue review to review this application as usual, or reject it.</p>
+              <label class="f-label" for="bl-note">Note <span class="req">*</span></label>
+              <textarea id="bl-note" class="f-input" rows="2" maxlength="500" [value]="blNote()" (input)="blNote.set($any($event.target).value)"></textarea>
+              @if (blError(); as e) {<p class="f-error">{{ e }}</p>}
+              <div><button type="button" class="btn sm" [disabled]="blBusy()" (click)="continueBlockReview()">Continue review</button></div>
+            } @else {
+              <p>Risk must review the match before deciding.</p>
+            }
+          } @else {
+            <p>Continued by {{ bl.by }} · {{ dateTime(bl.at ?? 0) }}@if (bl.note) { · “{{ bl.note }}”}</p>
+          }
+        </div>
+      </div>
+    }
+
     @switch (a.status) {
       @case ('returned') {
         <div class="alert warning" role="status">
@@ -103,7 +136,7 @@
           <div>
             <strong>Risk rejected this application</strong>
             {{ rejectionReason() }}
-            @if (role() === 'cs' && !suspended()) {
+            @if (role() === 'cs' && !suspended() && !ended()) {
               <div class="alert-actions">
                 <button type="button" class="btn sm" (click)="startNewApplication()" [disabled]="retrying()">
                   @if (retrying()) {<span class="spinner" aria-hidden="true"></span>}Start a new {{ cfg()!.name }} application
@@ -157,7 +190,7 @@
             }
           }
           @if (inReadiness()) {
-            <app-readiness-panel [application]="a" [canAct]="role() === 'cs'" [canEditIpn]="role() === 'cs'" [suspended]="suspended()" [productGaps]="d.productGaps" [ipnMethods]="d.ipnMethods" (changed)="onReadiness($event)" />
+            <app-readiness-panel [application]="a" [canAct]="role() === 'cs' && !ended()" [canEditIpn]="role() === 'cs' && !ended()" [suspended]="suspended()" [productGaps]="d.productGaps" [ipnMethods]="d.ipnMethods" (changed)="onReadiness($event)" />
           }
           @if (showProducts()) {
             <section class="ppc-section" id="product-config" aria-label="Product & Payment Config">

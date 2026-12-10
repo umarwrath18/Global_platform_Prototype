@@ -32,6 +32,7 @@ const NAV: NavItem[] = [
   { label: 'Applications', icon: 'file', link: '/applications' },
   { label: 'Notifications', icon: 'bell', link: '/notifications' },
   { label: 'Approvals', icon: 'check-circle', link: '/approvals' },
+  { label: 'Block list', icon: 'shield', link: '/block-list' },
   { label: 'Merchant Pricing', icon: 'card', link: '/merchant-pricing' },
   { label: 'Partners', icon: 'route', link: '/partners' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
@@ -99,7 +100,7 @@ export class PortalShell {
   private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
 
   protected readonly session = this.auth.session;
-  protected readonly nav = computed(() => (this.roles.techOps() ? TECHOPS_NAV : this.roles.securityRole() ? SECURITY_NAV : this.roles.role() === 'cs' ? NAV : NAV.filter((n) => n.link !== '/security/users')));
+  protected readonly nav = computed(() => (this.roles.techOps() ? TECHOPS_NAV : this.roles.securityRole() ? SECURITY_NAV : this.roles.role() === 'cs' ? NAV : NAV.filter((n) => n.link !== '/security/users' && (n.link !== '/block-list' || this.roles.role() === 'risk'))));
   protected readonly later = LATER;
   protected readonly menuOpen = signal(false);
   protected readonly bellOpen = signal(false);

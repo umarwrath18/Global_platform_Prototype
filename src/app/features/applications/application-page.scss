@@ -221,3 +221,17 @@
     margin-top: 2px;
   }
 }
+
+.bl-match {
+  display: grid;
+  gap: 6px;
+
+  ul,
+  p {
+    margin: 0;
+  }
+
+  ul {
+    padding-left: 18px;
+  }
+}

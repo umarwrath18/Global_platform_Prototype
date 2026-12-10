@@ -20,7 +20,11 @@ import { AuthService } from '../../core/auth/auth.service';
 import { CONTROL_CHIP, CONTROL_KEYS, isFraudType, SUSPENSION_TYPE_LABEL, SuspensionScope, SuspensionView, VIA_LABEL } from '../../core/merchants/suspensions';
 import { SuspendSheet } from './suspend-sheet';
 import { SuspensionMode, SuspensionSheet } from './suspension-sheet';
+import { TerminateSheet } from './terminate-sheet';
+import { TerminationMode, TerminationSheet } from './termination-sheet';
+import { HOLD_DAYS, TerminationScope, TerminationView, TERMINATION_TYPE_LABEL } from '../../core/merchants/terminations';
 import { StatusBadge, fmtDate, fmtDateTime } from '../../shared/merchant-ui';
+import { fmtMoney } from '../../core/transactions/transactions';
 
 interface ProfileDraft {
   legalName: string;
@@ -43,7 +47,7 @@ const STAGES = ['draft', 'pending_risk_review', ...READINESS_STATUSES];
 @Component({
   selector: 'app-merchant-detail',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Icon, StatusBadge, PendingChanges, SubMerchantsPanel, PortalAccessPanel, SideSheet, SuspendSheet, SuspensionSheet],
+  imports: [RouterLink, Icon, StatusBadge, PendingChanges, SubMerchantsPanel, PortalAccessPanel, SideSheet, SuspendSheet, SuspensionSheet, TerminateSheet, TerminationSheet],
   templateUrl: './merchant-detail.html',
   styleUrl: './merchant-detail.scss',
 })
@@ -59,6 +63,8 @@ export class MerchantDetailPage {
   /** `?suspension=…&action=review|reactivation|settlement` opens that step (links from Approvals). */
   readonly suspension = input<string | undefined>();
   readonly action = input<string | undefined>();
+  /** `?termination=…&action=approve|final-payment` opens that termination (links from Approvals). */
+  readonly termination = input<string | undefined>();
   private readonly auth = inject(AuthService);
   private readonly subPanel = viewChild(SubMerchantsPanel);
 
@@ -170,7 +176,7 @@ export class MerchantDetailPage {
     }
     return groups;
   });
-  protected readonly canSuspend = computed(() => (this.roles.role() === 'cs' || this.roles.role() === 'risk') && this.detail()?.merchant.globalStatus === 'active');
+  protected readonly canSuspend = computed(() => (this.roles.role() === 'cs' || this.roles.role() === 'risk') && this.detail()?.merchant.globalStatus === 'active' && !['terminated', 'closed'].includes(this.detail()?.merchant.lifecycleStatus ?? ''));
   /** Open = the Suspend sheet (preset scope, or {} for the whole merchant). */
   protected readonly suspendPreset = signal<{ scope?: SuspensionScope; subMerchantId?: string | null } | null>(null);
   protected readonly openSus = signal<{ s: SuspensionView; mode: SuspensionMode } | null>(null);
@@ -231,7 +237,7 @@ export class MerchantDetailPage {
 
   protected pendingText(s: SuspensionView) {
     if (s.status === 'active' && s.review.status === 'pending') return `Second Risk review: waiting · due ${s.review.dueAt ? this.dateTime(s.review.dueAt) : ''} · in Approvals`;
-    if (s.reactivation?.status === 'pending') return `Reactivation requested by ${s.reactivation.requestedBy}: waiting for a second Risk approval · in Approvals`;
+    if (s.reactivation?.status === 'pending') return `Reactivation requested by ${s.reactivation.requestedBy}: waiting for a second person (Risk or Customer Support) · in Approvals`;
     if (s.settlement.status === 'release_pending') return 'Settlement release: waiting for FinOps · in Approvals';
     return null;
   }
@@ -241,14 +247,95 @@ export class MerchantDetailPage {
     const role = this.roles.role();
     const me = this.auth.session()?.user.id;
     const out: { mode: SuspensionMode; label: string; primary?: boolean }[] = [];
-    if (role === 'risk' && s.status === 'active') {
-      if (s.review.status === 'pending' && s.createdById !== me) out.push({ mode: 'review', label: 'Review' });
+    // Risk and Customer Support have the same rights on suspensions.
+    if ((role === 'risk' || role === 'cs') && s.status === 'active' && !this.terminatedHere(s)) {
+      if (role === 'risk' && s.review.status === 'pending' && s.createdById !== me) out.push({ mode: 'review', label: 'Review' });
       if (s.reactivation?.status === 'pending') {
         if (s.reactivation.requestedById !== me) out.push({ mode: 'approve', label: 'Approve reactivation', primary: true });
       } else out.push({ mode: 'reactivate', label: 'Reactivate', primary: true });
     }
     if (role === 'finops' && s.settlement.status === 'release_pending') out.push({ mode: 'settlement', label: 'Release settlement', primary: true });
     return out;
+  }
+
+  // ------------------------------------------------------------ termination
+  protected readonly holdDays = HOLD_DAYS;
+  protected readonly lifecycleLabel: Record<string, string> = { suspended: 'Merchant suspended', reactivated: 'Merchant reactivated', terminated: 'Merchant terminated', closed: 'Merchant closed' };
+  /** The merchant has a live business in this country. */
+  protected liveIn(country: string) {
+    return (this.detail()?.applications ?? []).some((a) => a.country === country && a.status === 'operational');
+  }
+  protected readonly trmTypeLabel = TERMINATION_TYPE_LABEL;
+  /** The merchant as a whole is terminated or closed: nothing can change any more. */
+  protected readonly ended = computed(() => ['terminated', 'closed'].includes(this.detail()?.merchant.lifecycleStatus ?? ''));
+  protected readonly canTerminate = computed(() => (this.roles.role() === 'cs' || this.roles.role() === 'risk') && this.detail()?.merchant.globalStatus === 'active' && !this.ended());
+  /** Who may use the prototype-only "move to day 90" button (same as the server). */
+  protected readonly canSimulate = computed(() => ['risk', 'cs', 'finops'].includes(this.roles.role()));
+  protected readonly terminatePreset = signal<{ scope?: TerminationScope; country?: string | null; subMerchantId?: string | null } | null>(null);
+  protected readonly openTrm = signal<{ t: TerminationView; mode: TerminationMode } | null>(null);
+  /** Waiting, terminated (in the holding period) and closed terminations, newest first. */
+  protected readonly openTerminations = computed(() => (this.detail()?.terminations ?? []).filter((t) => t.status === 'pending' || t.status === 'terminated' || t.status === 'closed').sort((a, b) => b.createdAt - a.createdAt));
+
+  /** The suspension's level is covered by a termination (reactivation no longer applies). */
+  protected terminatedHere(s: SuspensionView) {
+    const d = this.detail();
+    if (!d) return false;
+    if (this.ended()) return true;
+    if (s.scope === 'country') return !!(s.country && d.terminationEffects.countries[s.country]?.terminated);
+    if (s.scope === 'sub_merchant') return !!(s.subMerchantId && d.terminationEffects.subMerchants[s.subMerchantId]?.terminated);
+    return false;
+  }
+
+  protected openTerminate(preset: { scope?: TerminationScope; country?: string | null; subMerchantId?: string | null } | null) {
+    this.terminatePreset.set(preset ?? {});
+  }
+
+  protected openTermination(t: TerminationView, mode: TerminationMode) {
+    this.openTrm.set({ t, mode });
+  }
+
+  protected closeTermination() {
+    this.openTrm.set(null);
+    this.clearTerminationLink();
+  }
+
+  protected async onTerminationDone(message: string) {
+    this.terminatePreset.set(null);
+    this.openTrm.set(null);
+    this.clearTerminationLink();
+    await this.load();
+    this.flash(message);
+  }
+
+  protected trmTitle(t: TerminationView) {
+    const what = t.scope === 'merchant' ? 'Merchant' : t.scope === 'country' ? t.countryName ?? t.country : t.subMerchantName ?? 'Sub-merchant';
+    if (t.status === 'pending') return `Termination waiting for approval · ${t.scopeText}`;
+    if (t.status === 'closed') return `${what} closed`;
+    return `${what} terminated · ${TERMINATION_TYPE_LABEL[t.type]}`;
+  }
+
+  /** The step this login can take on a termination. */
+  protected trmActions(t: TerminationView): { mode: TerminationMode; label: string; primary?: boolean }[] {
+    const role = this.roles.role();
+    const me = this.auth.session()?.user.id;
+    if (t.status === 'pending' && (role === 'risk' || role === 'cs') && t.createdById !== me) return [{ mode: 'approve', label: 'Review termination', primary: true }];
+    if (t.status === 'terminated' && role === 'finops') return [{ mode: 'final-payment', label: t.due ? 'Make final payment' : 'Pay early', primary: t.due }];
+    return [];
+  }
+
+  /** SIMULATED (prototype only): jump to day 90 so the final payment can be tried. */
+  protected async simulateDay90(t: TerminationView) {
+    try {
+      await this.api.terminationAction(t.id, 'simulate-day-90');
+      await this.load();
+      this.flash('Simulated: moved to day 90. FinOps can now make the final payment.');
+    } catch (e) {
+      this.flash(toMerchantError(e).message ?? "We couldn't move it to day 90.");
+    }
+  }
+
+  protected heldText(t: TerminationView) {
+    return t.held.length ? t.held.map((h) => fmtMoney(h.amount, h.currency)).join(' · ') : 'nothing';
   }
 
   protected readonly history = computed(() =>
@@ -275,6 +362,22 @@ export class MerchantDetailPage {
 
   constructor() {
     effect(() => void this.load(this.id()));
+    // Links from Approvals: open the termination step once the merchant has loaded.
+    effect(() => {
+      const d = this.detail();
+      const id = this.termination();
+      if (!id) this.openedTrmLink = null;
+      if (!d || !id) return;
+      const t = d.terminations.find((x) => x.id === id);
+      const mode: TerminationMode = this.action() === 'approve' ? 'approve' : this.action() === 'final-payment' ? 'final-payment' : 'view';
+      const key = `${id}:${mode}`;
+      untracked(() => {
+        if (t && !this.openTrm() && this.openedTrmLink !== key) {
+          this.openedTrmLink = key;
+          this.openTrm.set({ t, mode });
+        }
+      });
+    });
     // Links from Approvals: open the suspension step once the merchant has loaded.
     effect(() => {
       const d = this.detail();
@@ -296,6 +399,13 @@ export class MerchantDetailPage {
 
   private readonly router = inject(Router);
   private openedLink: string | null = null;
+  private openedTrmLink: string | null = null;
+
+  /** Drops `?termination=…&action=…` once the sheet it opened is closed. */
+  private clearTerminationLink() {
+    if (!this.termination()) return;
+    void this.router.navigate([], { queryParams: { termination: null, action: null }, queryParamsHandling: 'merge', replaceUrl: true });
+  }
 
   /** Drops `?suspension=…&action=…` once the sheet it opened is closed, so a refresh doesn't reopen it. */
   private clearSuspensionLink() {

@@ -12,10 +12,8 @@ export const SUSPENSION_TYPE_LABEL: Record<SuspensionType, string> = {
   merchant_request: 'Merchant request',
 };
 
-/** Fraud types: Risk only, need a second Risk review within 24 hours and a second Risk approval to reactivate. */
+/** Fraud types (all payment controls on by default). */
 export const isFraudType = (t: SuspensionType) => t === 'suspected_fraud' || t === 'confirmed_fraud';
-/** Types Customer Support may raise; Risk may raise any type. */
-export const SALES_SUSPENSION_TYPES: SuspensionType[] = ['commercial', 'merchant_request'];
 /** Types that need a case reference. */
 export const needsCaseRef = (t: SuspensionType) => isFraudType(t) || t === 'compliance';
 /** Merchant Portal is read only (no exports) under these types. */
@@ -51,14 +49,15 @@ export const DEFAULT_CONTROLS: Record<SuspensionType, PaymentControls> = {
 };
 
 export const DETECTED_BY = ['Transaction monitoring', 'Chargeback ratio', 'Scheme / bank alert', 'Law enforcement request', 'Internal review', 'Merchant request'] as const;
-export const REACTIVATION_OUTCOMES = ['No fraud found', 'Resolved with the merchant', 'Suspended in error'] as const;
+export const REACTIVATION_OUTCOMES = ['No issue found', 'Resolved with the merchant', 'Suspended in error'] as const;
 
 /** The neutral message merchants see (never mentions fraud or suspension). */
 export const MERCHANT_REVIEW_TITLE = 'Your account is under review';
 export const MERCHANT_REVIEW_MESSAGE = 'Some services are paused while we complete a routine review. Contact support@mobi.xyz if you have questions.';
+/** Merchant request: the merchant asked to pause its account. */
+export const MERCHANT_PAUSED_TITLE = 'Your account is paused';
+export const MERCHANT_PAUSED_MESSAGE = 'Your account is paused as you asked. Contact support@mobi.xyz to restart it.';
 
-/** Second Risk review window for fraud suspensions. */
-export const REVIEW_WINDOW_MS = 24 * 60 * 60_000;
 
 export type SettlementHoldStatus = 'not_held' | 'held' | 'release_pending' | 'released';
 
@@ -80,9 +79,9 @@ export interface Suspension {
   createdById: string;
   createdRole: string;
   createdAt: number;
-  /** Fraud only: a second Risk person confirms or lifts within 24 hours. */
+  /** Older fraud suspensions only: a second Risk person confirmed or lifted it. New suspensions have no second review. */
   review: { required: boolean; status: 'pending' | 'confirmed' | 'lifted' | 'not_required'; dueAt: number | null; by: string | null; byId: string | null; at: number | null; note: string | null };
-  /** Fraud: a second Risk person approves the reactivation; other types reactivate at once. */
+  /** A second person (Risk or Customer Support) approves every reactivation. */
   reactivation: {
     status: 'pending' | 'approved' | 'rejected';
     requestedBy: string;

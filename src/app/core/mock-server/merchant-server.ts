@@ -54,6 +54,10 @@ import { cancelDeactivation, cancelPricing, checkDeactivation, checkDeactivation
 import { ApiError, fail } from './server-errors';
 import { checkReactivation, checkReactivationDecision, checkReview, checkSettlementDecision, checkSuspend, decideReactivation, decideSettlement, effectFor, legacyReactivate, legacySuspend, merchantUnderReview, requestReactivation, requestSettlementRelease, review as reviewSuspension, suspend, SuspensionContext, suspensionsOf, transactionBlocks } from './suspensions';
 import type { Suspension } from '../merchants/suspensions';
+import type { Termination } from '../merchants/terminations';
+import type { BlockEntry } from '../merchants/block-list';
+import { BalanceSource, checkFinalPayment, checkTerminate, checkTerminationDecision, decideTermination, impactOf, makeFinalPayment, readTarget, requestTermination, simulateDay90, TerminationContext, terminationApprovals, terminationBlocks, terminationEffect, terminationsOf, withdrawTermination } from './terminations';
+import { blockApprovals, blockListView, checkBlockList, checkRemoval, checkRemovalDecision, decideRemoval, requestRemoval } from './block-list';
 import { simulateVerification } from './verification';
 
 // Simulated Merchant Management & Onboarding backend (Batch 2). Like the auth server it
@@ -86,7 +90,7 @@ export interface MerchantDb {
   version: number;
   /** Highest data upgrade applied (absent = before entities and MIDs). See merchant-migrations.ts. */
   schemaRevision?: number;
-  seq: { merchant: number; application: number; notification: number; entity?: number; mid?: number; mccRequest?: number; pricing?: number; pricingAudit?: number; changeRequest?: number; deactivation?: number; suspension?: number };
+  seq: { merchant: number; application: number; notification: number; entity?: number; mid?: number; mccRequest?: number; pricing?: number; pricingAudit?: number; changeRequest?: number; deactivation?: number; suspension?: number; termination?: number; blockEntry?: number };
   merchants: MerchantRecord[];
   applications: CountryApplication[];
   notifications: PortalNotification[];
@@ -107,6 +111,10 @@ export interface MerchantDb {
   profileEvents?: ProfileEvent[];
   /** Suspensions (fraud, compliance, commercial) of merchants, countries and sub-merchants. */
   suspensions?: Suspension[];
+  /** Terminations (two-person approval, 90-day hold, final payment). */
+  terminations?: Termination[];
+  /** Block list entries created by terminations. */
+  blockList?: BlockEntry[];
   /** Demo merchants added to this data after its original seed (each is added at most once). */
   seedAdditions?: string[];
   /** API key sets (sandbox and production); secrets are never stored, only their last 4 characters. */
@@ -122,6 +130,8 @@ export interface MerchantPortalProfile {
   settings: MerchantSettingsView;
   /** Under a fraud or compliance suspension: the portal is read only (no exports) and shows a neutral banner. */
   underReview: boolean;
+  /** Terminated: portal is view-only; holding period end and held balance. Closed: access removed. */
+  closure: { status: 'terminated' | 'closed'; holdEndsAt: number | null } | null;
 }
 
 /** A live MID, as the transaction service sees it (see transactionSources()). */
@@ -147,7 +157,9 @@ export interface TxnSource {
   deactivations: NonNullable<ProductConfig['deactivations']>;
   subMerchants: { id: string; name: string; mid: string; issuedAt: number; demo: boolean }[];
   /** Suspension windows: new pay-ins / payouts in [from, to) fail at Mobi; settlementHeld while held now. */
-  suspensionBlocks: { from: number; to: number | null; payins: boolean; payouts: boolean; subMerchantId: string; settlementHeld: boolean }[];
+  suspensionBlocks: { from: number; to: number | null; payins: boolean; payouts: boolean; subMerchantId: string; settlementHeld: boolean; kind?: 'suspended' | 'terminated' }[];
+  /** The merchant (or this country) is terminated. */
+  terminated?: boolean;
 }
 
 export interface MerchantDataReport {
@@ -198,6 +210,8 @@ export interface MerchantServerOptions {
   storageKey?: string;
   now?: () => number;
   auth: AuthBridge;
+  /** Unsettled and held money per currency from Transactions (SAMPLE data), for termination. */
+  balances?: BalanceSource;
   /** When false (guided mode), missing input is recorded but never blocks a step. Default: strict. */
   strictValidation?: () => boolean;
   /** Country Configuration; when present its stored rules are loaded before every request. */
@@ -265,7 +279,7 @@ export class MerchantServer {
   }
 
   static handles(path: string) {
-    return /^\/api\/(merchants|applications|notifications|changes|approvals|sub-merchants|pricing|suspensions)(\/|\?|$)/.test(path);
+    return /^\/api\/(merchants|applications|notifications|changes|approvals|sub-merchants|pricing|suspensions|terminations|block-list)(\/|\?|$)/.test(path);
   }
 
   async handle(method: string, path: string, body: any, token: string | null, roleHeader: string | null): Promise<ServerReply> {
@@ -292,6 +306,8 @@ export class MerchantServer {
       const m = method.toUpperCase();
       const [resource, id, sub, subId, action] = seg;
 
+      // After termination nothing about the merchant (or a terminated country's business) can change.
+      if (m !== 'GET' && id) this.requireNotTerminated(resource, id, sub);
       if (resource === 'merchants') {
         if (!id && m === 'GET') return ok(this.listMerchants());
         if (!id && m === 'POST') return ok(this.createMerchant(body, caller, role), 201);
@@ -306,6 +322,17 @@ export class MerchantServer {
           const denied = await this.stepUp(token, body?.code);
           if (denied) return denied;
           return ok(this.suspensionAction(caller, role, (ctx) => suspend(ctx, id, input)), 201);
+        }
+        if (id && sub === 'terminations' && !subId && m === 'POST') {
+          // All checks first, then the authenticator code, then the request.
+          const input = this.terminationAction(caller, role, (ctx) => checkTerminate(ctx, id, body), false);
+          const denied = await this.stepUp(token, body?.code);
+          if (denied) return denied;
+          return ok(this.terminationAction(caller, role, (ctx) => requestTermination(ctx, id, input)), 201);
+        }
+        if (id && sub === 'termination-impact' && m === 'GET') {
+          const target = { scope: query.get('scope'), country: query.get('country'), subMerchantId: query.get('subMerchantId') };
+          return ok(this.terminationAction(caller, role, (ctx) => impactOf(ctx, readTarget(ctx.db, id, target)), false));
         }
         if (id && sub === 'applications' && m === 'POST') return ok(this.createApplication(id, body, caller, role), 201);
         if (id && sub === 'api-keys' && !subId && m === 'GET') return ok(this.withDb((db) => { this.findMerchant(db, id); return listKeySets(db, id, this.now()); }));
@@ -337,6 +364,7 @@ export class MerchantServer {
         if (id && sub === 'review' && m === 'POST') return ok(await this.review(id, body, caller, role));
         if (id && sub === 'readiness' && m === 'POST') return ok(await this.readiness(id, body, caller, role));
         if (id && sub === 'ipn' && m === 'PUT') return ok(this.setIpn(id, body, caller, role));
+        if (id && sub === 'block-list-match' && m === 'POST') return ok(this.continueBlockReview(id, body, caller, role));
         if (id && sub === 'changes' && m === 'POST') return ok(this.changeAction(caller, role, (ctx) => requestCountryChange(ctx, id, body)), 201);
         if (id && sub === 'documents' && subId && action === 'access' && m === 'POST') {
           const db = this.load();
@@ -428,7 +456,44 @@ export class MerchantServer {
           return ok(this.suspensionAction(caller, role, step[1]));
         }
       }
-      if (resource === 'approvals' && !id && m === 'GET') return ok(approvalsFor(this.load(), role, this.opts.extraApprovals?.() ?? []));
+      if (resource === 'terminations' && id && m === 'POST') {
+        // Checks first, then the authenticator code, then the change. Withdraw and the simulated
+        // day-90 move need no code.
+        const steps: Record<string, [((ctx: TerminationContext) => unknown) | null, (ctx: TerminationContext) => unknown]> = {
+          decision: [(ctx) => checkTerminationDecision(ctx, id, body), (ctx) => decideTermination(ctx, id, body)],
+          'final-payment': [(ctx) => checkFinalPayment(ctx, id, body), (ctx) => makeFinalPayment(ctx, id, body)],
+          withdraw: [null, (ctx) => withdrawTermination(ctx, id)],
+          'simulate-day-90': [null, (ctx) => simulateDay90(ctx, id)],
+        };
+        const step = sub ? steps[sub] : undefined;
+        if (step) {
+          if (step[0]) {
+            this.terminationAction(caller, role, step[0], false);
+            const denied = await this.stepUp(token, body?.code);
+            if (denied) return denied;
+          }
+          return ok(this.terminationAction(caller, role, step[1]));
+        }
+      }
+      if (resource === 'block-list') {
+        if (!id && m === 'GET') return ok(blockListView(this.load(), role, query));
+        if (id && sub === 'removal' && !subId && m === 'POST') {
+          checkRemoval(this.load(), role, id, body);
+          const denied = await this.stepUp(token, body?.code);
+          if (denied) return denied;
+          return ok(this.withDb((db) => requestRemoval(db, caller, role, this.now(), id, body)));
+        }
+        if (id && sub === 'removal' && subId === 'decision' && m === 'POST') {
+          checkRemovalDecision(this.load(), caller, role, id, body);
+          const denied = await this.stepUp(token, body?.code);
+          if (denied) return denied;
+          return ok(this.withDb((db) => decideRemoval(db, caller, role, this.now(), id, body)));
+        }
+      }
+      if (resource === 'approvals' && !id && m === 'GET') {
+        const db = this.load();
+        return ok(approvalsFor(db, role, [...(this.opts.extraApprovals?.() ?? []), ...terminationApprovals(db, this.now()), ...blockApprovals(db)]));
+      }
       if (resource === 'pricing' && !sub && m === 'GET') {
         const country = str(query.get('country'), 2).toUpperCase() || null;
         const corridor = country && ONBOARDING_COUNTRIES[country] ? country : null;
@@ -484,6 +549,11 @@ export class MerchantServer {
       profileEvents: [...(db.profileEvents ?? []).filter((e) => e.merchantId === m.id), ...(db.mccEvents ?? []).filter((e) => e.merchantId === m.id).map(mccHistoryAsProfile)].sort((a, b) => b.at - a.at),
       subMerchants: subMerchantsOf(db, m.id, this.now()),
       suspensions: suspensionsOf(db, m.id),
+      terminations: terminationsOf({ db, balances: this.opts.balances ?? null, now: this.now() }, m.id),
+      terminationEffects: {
+        countries: Object.fromEntries(db.applications.filter((a) => a.merchantId === m.id && a.status === 'operational').map((a) => [a.country, terminationEffect(db, m.id, a.country, null)])),
+        subMerchants: Object.fromEntries((db.entities ?? []).filter((e) => e.gmid === m.id && e.kind === 'sub').map((e) => [e.id, terminationEffect(db, m.id, e.country ?? null, e.id)])),
+      },
       effects: {
         countries: Object.fromEntries(db.applications.filter((a) => a.merchantId === m.id && a.status === 'operational').map((a) => [a.country, effectFor(db, m.id, a.country, null)])),
         subMerchants: Object.fromEntries((db.entities ?? []).filter((e) => e.gmid === m.id && e.kind === 'sub' && e.country).map((e) => [e.id, effectFor(db, m.id, e.country!, e.id)])),
@@ -513,6 +583,44 @@ export class MerchantServer {
     return result;
   }
 
+  /** Runs a termination step with a context; `save` false for checks that must not write. One load, one save: all or nothing. */
+  private terminationAction<T>(caller: Caller, role: StaffRole, run: (ctx: TerminationContext) => T, save = true): T {
+    if (save && this.upgradePending) fail(503, 'MIGRATION_PENDING', { message: 'Merchant data could not be upgraded yet. Nothing has changed; try again shortly.' });
+    const db = this.load();
+    const result = run({
+      db,
+      caller,
+      role,
+      now: this.now(),
+      balances: this.opts.balances ?? null,
+      notify: (event, merchant, audience, title, body, extraTo = []) => {
+        db.notifications.unshift({
+          id: `NT-${db.seq.notification++}`, at: this.now(), event, title, body, applicationId: '', merchantId: merchant.id, audience,
+          email: { to: [...audience.filter((a): a is Exclude<StaffRole, 'finops'> => a !== 'finops').map((a) => TEAM_MAILBOX[a]), ...(audience.includes('finops') ? ['finops@mobi.xyz'] : []), ...extraTo], subject: `[Mobi Global Platform] ${title}`, status: 'simulated' },
+          readBy: [],
+        });
+        db.notifications = db.notifications.slice(0, 300);
+      },
+    });
+    if (save) this.save(db);
+    return result;
+  }
+
+  /** Risk: a director / owner ID matched the block list; Continue review (the Reject decision stays in Review). */
+  private continueBlockReview(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
+    this.requireRole(role, 'risk');
+    const db = this.load();
+    const app = this.findApplication(db, id);
+    if (!app.blockListMatch || app.blockListMatch.status !== 'open') fail(409, 'INVALID_TRANSITION', { message: 'There is no block list match to review.' });
+    if (body?.decision !== 'continue') fail(400, 'VALIDATION_FAILED', { message: 'Choose Continue review, or reject the application in the Review panel.' });
+    const note = str(body?.note, 500).trim();
+    if (note.length < 10) fail(400, 'VALIDATION_FAILED', { message: 'Say why the review can continue (at least 10 characters).' });
+    app.blockListMatch = { ...app.blockListMatch!, status: 'continued', by: caller.name, at: this.now(), note };
+    this.event(app, caller, role, 'Block list match reviewed: continue review', null, null, note);
+    this.save(db);
+    return app;
+  }
+
   /** The earlier one-step Suspend / Reactivate of a sub-merchant, kept for older screens and tests. */
   private legacySubLifecycle(id: string, body: any, caller: Caller, role: StaffRole) {
     const action = body?.action;
@@ -540,6 +648,8 @@ export class MerchantServer {
     const input = this.readMerchantInput(body);
     const db = this.load();
 
+    // Block list: a terminated company can't come back with the same registration number.
+    checkBlockList(db, { registrations: [input.registrationNumber], bankAccounts: [], personIds: [] });
     // Hard stop: the same registration number in the same country is the same organisation.
     const sameReg = input.registrationNumber ? db.merchants.find((x) => x.registrationCountry === input.registrationCountry && normReg(x.registrationNumber) === normReg(input.registrationNumber)) : undefined;
     if (sameReg) {
@@ -737,6 +847,7 @@ export class MerchantServer {
       mid: mid ? toMidView(mid) : null,
       midIssue: application.status === 'operational' && !mid ? (issue?.detail ?? 'No live MID has been assigned.') : null,
       mccChangeNeedsRisk: this.riskApproved(db, application.merchantId),
+      countryTerminated: terminationEffect(db, application.merchantId, application.country, null).terminated,
       productGaps: application.status === 'cs_configuration' ? onboardingGaps(db, application, this.now()) : null,
       ipnMethods: this.ipnMethods(db, application),
       changes: (db.changeRequests ?? []).filter((r) => r.applicationId === application.id).sort((a, b) => b.requestedAt - a.requestedAt).map(toChangeView),
@@ -969,10 +1080,19 @@ export class MerchantServer {
       this.save(db);
       fail(422, 'APPLICATION_INCOMPLETE', { errors, message: `${errors.length} item${errors.length === 1 ? '' : 's'} must be completed before submission.` });
     }
+    this.requireNotSuspended(merchant, 'submit an application', ['terminated', 'closed']);
+    // Block list: SSM number or bank account → refused (neutral message); director / owner ID → Risk review.
+    const personHits = checkBlockList(db, {
+      registrations: [company.registrationNumber, app.data.business.localRegistrationNumber],
+      bankAccounts: [app.data.bank?.['accountNumber']],
+      personIds: (app.data.directors ?? []).map((d) => d.idNumber),
+    });
     const resubmission = app.status === 'returned';
     const from = app.status;
     const now = this.now();
     app.status = 'pending_risk_review';
+    app.blockListMatch = personHits.length ? { matches: personHits, status: 'open', by: null, at: null, note: null } : null;
+    if (personHits.length) this.event(app, null, 'system', 'Block list match: director / owner ID – Risk review', null, null, personHits.map((h) => `${h.masked} (${h.sourceName})`).join(', '));
     app.submissionCount += 1;
     const mccNow = app.account?.mcc ?? merchant.mcc;
     app.submittedProfile = { legalName: company.legalName, registrationCountry: company.registrationCountry, registrationNumber: company.registrationNumber, mcc: mccNow ? { code: mccNow.code, description: mccNow.description } : null };
@@ -1014,6 +1134,7 @@ export class MerchantServer {
     }
     if (req.decision === 'return' && !req.sections?.length) errors.push({ section: 'business', field: 'sections', message: 'Select at least one section to correct.' });
     if (errors.length && (this.strict || errors.some((e) => e.field === 'decision'))) fail(422, 'VALIDATION_FAILED', { errors });
+    if (req.decision !== 'reject' && app.blockListMatch?.status === 'open') fail(409, 'BLOCK_LIST_REVIEW', { message: 'A director or owner ID matches the block list. Choose Continue review first, or reject the application.' });
     if (req.decision === 'return' && !req.sections?.length) {
       const open = [...new Set(validateApplication(app.country, app.data, companyOf(merchant, app)).map((e) => e.section))].filter((x): x is SectionKey => x !== 'pricing');
       req.sections = open.length ? open : ['documents'];
@@ -1186,6 +1307,10 @@ export class MerchantServer {
       const caller = auth.caller as Caller & { merchantId?: string | null };
       const gmid = caller.merchantId ?? fail(403, 'ROLE_NOT_PERMITTED', { message: 'This login has no merchant.' });
       const [res, id, act] = seg.slice(1);
+      // Termination: the portal is view-only; once Closed, access is removed.
+      const lifecycle = this.findMerchant(this.load(), gmid).lifecycleStatus ?? 'active';
+      if (lifecycle === 'closed') fail(403, 'ACCOUNT_CLOSED', { message: 'Your Mobi account is closed. Portal access has ended. Contact support@mobi.xyz if you have questions.' });
+      if (lifecycle === 'terminated' && m !== 'GET') fail(409, 'MERCHANT_TERMINATED', { message: 'Your Mobi account has been closed. The portal is view-only.' });
       const code = async () => {
         if (body?.code === undefined || body?.code === null || body?.code === '') fail(403, 'MFA_CODE_REQUIRED', { message: 'Enter a code from your authenticator app.' });
         if (!this.opts.auth.verifyCode) fail(503, 'SERVICE_UNAVAILABLE');
@@ -1316,8 +1441,15 @@ export class MerchantServer {
     const db = this.load();
     const merchant = this.findMerchant(db, gmid);
     const apps = db.applications.filter((a) => a.merchantId === gmid && a.status !== 'rejected');
+    const t = (db.terminations ?? []).find((x) => x.gmid === gmid && x.scope === 'merchant' && x.status === 'terminated');
+    // Businesses and sub-merchants closed on their own (the merchant itself is still open).
+    const closedParts = (db.terminations ?? [])
+      .filter((x) => x.gmid === gmid && x.scope !== 'merchant' && (x.status === 'terminated' || x.status === 'closed'))
+      .map((x) => ({ scope: x.scope, name: x.scope === 'country' ? (ONBOARDING_COUNTRIES[x.country ?? '']?.name ?? x.country ?? '') : ((db.entities ?? []).find((e) => e.id === x.subMerchantId)?.displayName ?? ''), holdEndsAt: x.holdEndsAt, closed: x.status === 'closed' }));
     return {
       merchant: { id: merchant.id, name: merchant.legalName },
+      closure: t ? { holdEndsAt: t.holdEndsAt } : null,
+      closedParts,
       live: apps.some((a) => a.status === 'operational'),
       countries: apps.map((a) => ({ code: a.country, applicationId: a.id, accountName: accountNameOf(a), name: ONBOARDING_COUNTRIES[a.country]?.name ?? a.country, status: a.status, label: APPLICATION_STATUS_LABEL[a.status], live: a.status === 'operational' })),
     };
@@ -1857,6 +1989,30 @@ export class MerchantServer {
     }
   }
 
+  /** Changes are allowed while Live or Suspended, never after termination (PRD CHG-11). */
+  private requireNotTerminated(resource: string, id: string, sub: string | undefined) {
+    // Reads the stored data as it is (no upgrade or save): a read-only check must not use up the
+    // request's one chance to write, and data from before termination existed has nothing to block.
+    const raw = this.opts.storage.getItem(this.storageKey);
+    if (!raw) return;
+    const db = JSON.parse(raw) as MerchantDb;
+    db.terminations ??= [];
+    let gmid: string | null = null;
+    let country: string | null = null;
+    if (resource === 'merchants' && sub !== 'terminations') gmid = id;
+    else if (resource === 'applications' && sub !== 'documents') {
+      const app = db.applications.find((a) => a.id === id);
+      if (app) [gmid, country] = [app.merchantId, app.country];
+    }
+    if (!gmid) return;
+    const merchant = db.merchants.find((x) => x.id === gmid);
+    if (!merchant) return;
+    const status = merchant.lifecycleStatus ?? 'active';
+    if (status === 'terminated' || status === 'closed' || (country && terminationEffect(db, gmid, country, null).terminated)) {
+      fail(409, 'MERCHANT_TERMINATED', { message: `${merchant.legalName}${country && status !== 'terminated' && status !== 'closed' ? ` in ${ONBOARDING_COUNTRIES[country]?.name ?? country}` : ''} is terminated. No details can be changed after termination.` });
+    }
+  }
+
   private requireRole(role: StaffRole, needed: StaffRole) {
     if (role !== needed) fail(403, 'ROLE_NOT_PERMITTED', { message: `Only ${needed === 'risk' ? 'Risk' : needed === 'finops' ? 'FinOps' : 'Customer Support'} can do this.` });
   }
@@ -1866,8 +2022,11 @@ export class MerchantServer {
    * reactivates the merchant. Existing applications continue their controlled review: drafts can be
    * edited and submitted, Risk can approve, return or reject, and CS can work through readiness.
    */
-  private requireNotSuspended(merchant: MerchantRecord, action: string) {
-    if (merchant.lifecycleStatus === 'suspended') fail(409, 'MERCHANT_SUSPENDED', { message: `${merchant.legalName} is suspended, so it can't ${action}. Risk must reactivate the merchant first.` });
+  private requireNotSuspended(merchant: MerchantRecord, action: string, only?: ('suspended' | 'terminated' | 'closed')[]) {
+    const status = merchant.lifecycleStatus ?? 'active';
+    if (only && !only.includes(status as 'suspended')) return;
+    if (status === 'terminated' || status === 'closed') fail(409, 'MERCHANT_TERMINATED', { message: `${merchant.legalName} is terminated, so it can't ${action}.` });
+    if (status === 'suspended') fail(409, 'MERCHANT_SUSPENDED', { message: `${merchant.legalName} is suspended, so it can't ${action}. Risk must reactivate the merchant first.` });
   }
 
   private findMerchant(db: MerchantDb, id: string): MerchantRecord {
@@ -2040,7 +2199,8 @@ export class MerchantServer {
           };
         }),
     };
-    return { id: merchant.id, legalName: merchant.legalName, countries, settings, underReview: merchantUnderReview(db, merchant.id) };
+    const t = (db.terminations ?? []).find((x) => x.gmid === merchant.id && x.scope === 'merchant' && (x.status === 'terminated' || x.status === 'closed'));
+    return { id: merchant.id, legalName: merchant.legalName, countries, settings, underReview: merchantUnderReview(db, merchant.id), closure: t ? { status: t.status as 'terminated' | 'closed', holdEndsAt: t.holdEndsAt } : null };
   }
 
   // ------------------------------------------------ transactions (read only)
@@ -2086,7 +2246,8 @@ export class MerchantServer {
         versions: state.versions,
         deactivations: state.config.deactivations ?? [],
         subMerchants,
-        suspensionBlocks: transactionBlocks(db, merchant.id, app.country),
+        suspensionBlocks: [...transactionBlocks(db, merchant.id, app.country), ...terminationBlocks(db, merchant.id, app.country)],
+        terminated: terminationEffect(db, merchant.id, app.country, null).terminated,
       });
     }
     return out;

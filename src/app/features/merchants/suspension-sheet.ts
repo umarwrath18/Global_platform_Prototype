@@ -4,7 +4,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { MerchantApi, toMerchantError } from '../../core/merchants/merchant-api.service';
 import { MerchantDetail } from '../../core/merchants/merchant-models';
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
-import { CONTROL_CHIP, CONTROL_KEYS, isFraudType, REACTIVATION_OUTCOMES, SUSPENSION_SCOPE_LABEL, SUSPENSION_TYPE_LABEL, SuspensionView, VIA_LABEL } from '../../core/merchants/suspensions';
+import { CONTROL_CHIP, CONTROL_KEYS, REACTIVATION_OUTCOMES, SUSPENSION_SCOPE_LABEL, SUSPENSION_TYPE_LABEL, SuspensionView, VIA_LABEL } from '../../core/merchants/suspensions';
 import { CurrencyAmount, fmtDateTime, fmtMoney } from '../../core/transactions/transactions';
 import { TransactionsApi } from '../../core/transactions/transactions-api.service';
 import { CodePrompt, codeProblem } from '../../shared/code-prompt';
@@ -15,8 +15,8 @@ export type SuspensionMode = 'view' | 'review' | 'reactivate' | 'approve' | 'set
 
 /**
  * One suspension in a side sheet: its details and activity, then the step the user can take:
- * the second Risk review (fraud), a reactivation (Risk; fraud needs another Risk person to approve),
- * approving that reactivation, or FinOps releasing held settlement. Each step asks for an
+ * the second Risk review (older fraud suspensions only), a reactivation (Risk or Customer Support;
+ * always approved by a different person), approving that reactivation, or FinOps releasing held settlement. Each step asks for an
  * authenticator code. The server enforces team, maker ≠ checker and state.
  */
 @Component({
@@ -106,7 +106,7 @@ export type SuspensionMode = 'view' | 'review' | 'reactivate' | 'approve' | 'set
               @for (x of ownSubSuspensions(); track x.id) {<tr><td>{{ x.name }}</td><td>Stays suspended ({{ x.why }})</td></tr>}
             </tbody></table></div>
           }
-          @if (fraud()) {<div class="alert warning compact" role="note"><app-icon name="info" /><div>Fraud suspension: another Risk reviewer must approve this reactivation. It stays suspended until then.</div></div>}
+          <div class="alert warning compact" role="note"><app-icon name="info" /><div>A different person (Risk or Customer Support) must approve this reactivation. It stays suspended until then.</div></div>
         </section>
       }
       @case ('approve') {
@@ -191,7 +191,6 @@ export class SuspensionSheet implements OnInit {
   protected readonly codeError = signal<string | null>(null);
   protected readonly held = signal<CurrencyAmount[]>([]);
 
-  protected readonly fraud = computed(() => isFraudType(this.suspension().type));
   private readonly what = computed(() => (this.suspension().scope === 'sub_merchant' ? 'sub-merchant' : this.suspension().scope === 'country' ? 'country' : 'merchant'));
   protected readonly heading = computed(() => {
     switch (this.mode()) {
@@ -207,7 +206,7 @@ export class SuspensionSheet implements OnInit {
         return this.suspension().status === 'active' ? `Suspended ${this.what()}` : `Suspension (lifted)`;
     }
   });
-  protected readonly eyebrow = computed(() => (this.mode() === 'settlement' ? 'FinOps action' : this.mode() === 'view' ? 'Suspension' : 'Risk action'));
+  protected readonly eyebrow = computed(() => (this.mode() === 'settlement' ? 'FinOps action' : this.mode() === 'view' ? 'Suspension' : this.mode() === 'review' ? 'Risk action' : 'Risk or Customer Support action'));
   protected readonly scopeText = computed(() => {
     const s = this.suspension();
     return s.scope === 'merchant' ? SUSPENSION_SCOPE_LABEL.merchant : s.scope === 'country' ? `One country · ${s.countryName}` : `One sub-merchant · ${s.subMerchantName}`;
@@ -234,7 +233,7 @@ export class SuspensionSheet implements OnInit {
     const me = this.auth.session()?.user.id;
     const s = this.suspension();
     if (this.mode() === 'review' && s.createdById === me) return 'You raised this suspension, so another Risk reviewer must review it. It stays in effect while it waits.';
-    if (this.mode() === 'approve' && s.reactivation?.requestedById === me) return 'You asked for this reactivation, so another Risk reviewer must approve it.';
+    if (this.mode() === 'approve' && s.reactivation?.requestedById === me) return 'You submitted this. A different person must approve it.';
     return null;
   });
   protected readonly confirmLabel = computed(() => {
@@ -242,7 +241,7 @@ export class SuspensionSheet implements OnInit {
       case 'review':
         return this.decision() === 'lift' ? 'Lift suspension' : 'Confirm suspension';
       case 'reactivate':
-        return this.fraud() ? 'Submit for approval' : `Reactivate ${this.what()}`;
+        return 'Submit for approval';
       case 'approve':
         return this.decision() === 'reject' ? 'Reject' : 'Approve';
       case 'settlement':
@@ -252,7 +251,7 @@ export class SuspensionSheet implements OnInit {
     }
   });
   protected readonly tone = computed<'primary' | 'danger'>(() => (this.decision() === 'reject' || this.decision() === 'keep' ? 'danger' : 'primary'));
-  protected readonly footNote = computed(() => (this.mode() === 'reactivate' && this.fraud() ? 'Goes to Approvals · Waiting for Risk' : ''));
+  protected readonly footNote = computed(() => (this.mode() === 'reactivate' ? 'Goes to Approvals · a different person approves' : ''));
 
   protected readonly activity = computed(() => {
     const s = this.suspension();
@@ -263,7 +262,7 @@ export class SuspensionSheet implements OnInit {
     const a = s.reactivation;
     if (a && r.status !== 'lifted') {
       out.push({ title: 'Reactivation requested', meta: `${a.requestedBy} · ${this.when(a.requestedAt)} · ${a.outcome}`, note: a.reason });
-      if (a.status === 'pending') out.push({ title: 'Waiting for a second Risk approval', meta: 'It stays suspended until then.', waiting: true });
+      if (a.status === 'pending') out.push({ title: 'Waiting for a second person to approve', meta: 'It stays suspended until then.', waiting: true });
       else if (a.decidedBy && a.decidedBy !== a.requestedBy) out.push({ title: a.status === 'approved' ? 'Reactivation approved' : 'Reactivation rejected', meta: `${a.decidedBy} · ${a.decidedAt ? this.when(a.decidedAt) : ''}`, note: a.note, bad: a.status === 'rejected' });
     }
     if (s.settlement.status === 'release_pending') out.push({ title: 'Settlement release', meta: 'Waiting for FinOps', waiting: true });
@@ -302,7 +301,7 @@ export class SuspensionSheet implements OnInit {
       m === 'review'
         ? (['review', { decision: this.decision(), note, ...c }, this.decision() === 'lift' ? 'Suspension lifted' : 'Suspension confirmed'] as const)
         : m === 'reactivate'
-          ? (['reactivation', { outcome: this.outcome(), reason: note, releaseSettlement: this.release(), ...c }, this.fraud() ? 'Reactivation sent for approval' : 'Reactivated'] as const)
+          ? (['reactivation', { outcome: this.outcome(), reason: note, releaseSettlement: this.release(), ...c }, 'Reactivation sent for approval'] as const)
           : m === 'approve'
             ? (['reactivation/decision', { decision: this.decision(), note, ...c }, this.decision() === 'approve' ? 'Reactivation approved' : 'Reactivation rejected'] as const)
             : (['settlement', { decision: this.decision(), note, ...c }, this.decision() === 'release' ? 'Settlement released' : 'Settlement kept on hold'] as const);

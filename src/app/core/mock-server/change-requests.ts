@@ -312,13 +312,15 @@ export function approvalsFor(db: MerchantDb, role: StaffRole, extra: ApprovalIte
   const recentOf = (keep: (i: ApprovalItem) => boolean) => items.filter((i) => i.status !== 'pending' && keep(i)).sort((a, b) => (b.decidedAt ?? 0) - (a.decidedAt ?? 0)).slice(0, 20);
   const all = [...items].sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || (a.status === 'pending' ? a.requestedAt - b.requestedAt : (b.decidedAt ?? 0) - (a.decidedAt ?? 0)));
   if (role === 'risk' || role === 'finops') {
-    const mine = (i: ApprovalItem) => i.approverTeam === role;
+    const mine = (i: ApprovalItem) => i.approverTeam === role || !!i.approverTeams?.includes(role);
     return { pending: pendingOf(mine), recent: recentOf(mine), heading: role === 'risk' ? 'Waiting for Risk' : 'Waiting for FinOps', canDecide: true, all };
   }
   if (role === 'cs') {
     // Customer Support (which took over Sales / Operations) follows its own requests, and merchant ones.
-    const ours = (i: ApprovalItem) => i.requestedRole === 'cs' || i.requestedRole === 'sales' || i.requestedRole === 'merchant';
-    return { pending: pendingOf(ours), recent: recentOf(ours), heading: 'Requests from Customer Support and merchants', canDecide: false, all };
+    // Plus what Customer Support decides itself (reactivations, terminations, block list removals).
+    const decides = (i: ApprovalItem) => !!i.approverTeams?.includes('cs');
+    const ours = (i: ApprovalItem) => decides(i) || i.requestedRole === 'cs' || i.requestedRole === 'sales' || i.requestedRole === 'merchant';
+    return { pending: pendingOf(ours), recent: recentOf(ours), heading: 'Requests from Customer Support and merchants, and approvals for Customer Support', canDecide: false, all };
   }
   return { pending: pendingOf(() => true), recent: recentOf(() => true), heading: 'All pending approvals', canDecide: false, all };
 }
