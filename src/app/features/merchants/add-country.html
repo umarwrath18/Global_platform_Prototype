@@ -39,7 +39,7 @@
           <p>{{ d.merchant.id }} · Registered in {{ countryName(d.merchant.registrationCountry) }} · {{ d.merchant.registrationNumber }}</p>
         </div>
         <div class="actions">
-          <app-status [globalStatus]="d.merchant.globalStatus" [suspended]="d.merchant.lifecycleStatus === 'suspended'" />
+          <app-status [globalStatus]="d.merchant.globalStatus" [suspended]="d.merchant.lifecycleStatus === 'suspended'" [lifecycle]="d.merchant.lifecycleStatus" />
           <button type="button" class="btn sm" (click)="change()">Change</button>
         </div>
       </div>

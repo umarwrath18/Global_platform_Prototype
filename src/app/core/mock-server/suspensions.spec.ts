@@ -54,14 +54,15 @@ describe('Suspension', () => {
   });
 
   describe('suspending', () => {
-    it('fraud is Risk only, needs an MFA code and a case reference', async () => {
-      expect((await call('123', 'sales', 'POST', '/api/merchants/GM-100101/suspensions', { ...fraud(), code: await code('123') })).body).toMatchObject({ code: 'ROLE_NOT_PERMITTED', message: 'Only Risk can suspend for fraud or compliance.' });
+    it('Risk or Customer Support can suspend for any reason, with an MFA code and a case reference', async () => {
       expect((await call('MOBI-RISK', 'risk', 'POST', '/api/merchants/GM-100101/suspensions', fraud())).body).toMatchObject({ code: 'MFA_CODE_REQUIRED' });
       expect((await suspendAs('MOBI-RISK', 'risk', fraud({ caseRef: '' }))).body).toMatchObject({ message: 'Enter a case reference.' });
       expect((await suspendAs('MOBI-RISK', 'risk', fraud({ reason: 'x' }))).body).toMatchObject({ message: 'Enter a reason with at least 5 characters.' });
-      const res = await suspendAs('MOBI-RISK', 'risk', fraud());
+      // Customer Support can suspend for fraud too (PRD: same rights as Risk).
+      const res = await suspendAs('123', 'cs', fraud());
       expect(res.status).toBe(201);
-      expect(res.body).toMatchObject({ status: 'active', scope: 'merchant', review: { required: true, status: 'pending' }, settlement: { status: 'held' } });
+      // No 24-hour second review any more.
+      expect(res.body).toMatchObject({ status: 'active', scope: 'merchant', review: { required: false, status: 'not_required' }, settlement: { status: 'held' } });
       expect(res.body.coverage).toContain('3 MIDs');
       expect((await suspendAs('MOBI-RISK', 'risk', fraud())).body).toMatchObject({ message: 'This merchant is already suspended.' });
     });
@@ -77,7 +78,7 @@ describe('Suspension', () => {
       expect(notes[0].body).not.toMatch(/fraud|suspend/i);
     });
 
-    it('Sales / Ops can suspend for commercial reasons only, with no second review', async () => {
+    it('Customer Support can suspend one country', async () => {
       const res = await suspendAs('123', 'sales', { type: 'commercial', scope: 'country', country: 'VN', controls: {}, reason: 'Unpaid platform fees for 3 months', detectedBy: 'Internal review' });
       expect(res.body).toMatchObject({ scope: 'country', country: 'VN', review: { required: false, status: 'not_required' } });
       const d = await detail();
@@ -98,23 +99,23 @@ describe('Suspension', () => {
     });
   });
 
-  describe('second review and reactivation (fraud)', () => {
-    it('another Risk person reviews within 24 hours; the raiser cannot', async () => {
-      const s = (await suspendAs('MOBI-RISK', 'risk', fraud())).body;
+  describe('reactivation (two people)', () => {
+    it('no suspension waits for a second review', async () => {
+      await suspendAs('MOBI-RISK', 'risk', fraud());
       const items = (await call<ApprovalsView>('123', 'risk', 'GET', '/api/approvals')).body.pending;
-      expect(items.some((i) => i.kind === 'suspension_review' && i.query?.['suspension'] === s.id)).toBe(true);
-      expect((await call('MOBI-RISK', 'risk', 'POST', `/api/suspensions/${s.id}/review`, { decision: 'confirm', note: 'Looks right', code: await code('MOBI-RISK') })).body).toMatchObject({ code: 'ROLE_NOT_PERMITTED' });
-      const r = await call<SuspensionView>('123', 'risk', 'POST', `/api/suspensions/${s.id}/review`, { decision: 'confirm', note: 'Pattern confirmed with provider', code: await code('123') });
-      expect(r.body.review).toMatchObject({ status: 'confirmed', note: 'Pattern confirmed with provider' });
-      expect(r.body.status).toBe('active');
+      expect(items.some((i) => i.kind === 'suspension_review')).toBe(false);
     });
 
-    it('reactivation needs a second Risk approval, keeps own sub-merchant suspensions, and sends settlement to FinOps', async () => {
+    it('needs a different Risk or Customer Support person, keeps own sub-merchant suspensions, and sends settlement to FinOps', async () => {
       const s = (await suspendAs('MOBI-RISK', 'risk', fraud())).body;
-      const req = await call<SuspensionView>('MOBI-RISK', 'risk', 'POST', `/api/suspensions/${s.id}/reactivation`, { outcome: 'No fraud found', reason: 'Compromised test key rotated', releaseSettlement: true, code: await code('MOBI-RISK') });
+      expect((await call('MOBI-RISK', 'risk', 'POST', `/api/suspensions/${s.id}/reactivation`, { reason: 'Compromised test key rotated', code: await code('MOBI-RISK') })).status).toBe(400);
+      const req = await call<SuspensionView>('MOBI-RISK', 'risk', 'POST', `/api/suspensions/${s.id}/reactivation`, { outcome: 'No issue found', reason: 'Compromised test key rotated', releaseSettlement: true, code: await code('MOBI-RISK') });
       expect(req.body).toMatchObject({ status: 'active', reactivation: { status: 'pending' } });
-      expect((await call('MOBI-RISK', 'risk', 'POST', `/api/suspensions/${s.id}/reactivation/decision`, { decision: 'approve', code: await code('MOBI-RISK') })).body).toMatchObject({ code: 'ROLE_NOT_PERMITTED' });
-      const ok = await call<SuspensionView>('123', 'risk', 'POST', `/api/suspensions/${s.id}/reactivation/decision`, { decision: 'approve', code: await code('123') });
+      // Customer Support sees it in Approvals.
+      const items = (await call<ApprovalsView>('123', 'cs', 'GET', '/api/approvals')).body.pending;
+      expect(items.some((i) => i.kind === 'reactivation' && i.query?.['suspension'] === s.id)).toBe(true);
+      expect((await call('MOBI-RISK', 'risk', 'POST', `/api/suspensions/${s.id}/reactivation/decision`, { decision: 'approve', code: await code('MOBI-RISK') })).body).toMatchObject({ code: 'SAME_PERSON', message: 'You submitted this. A different person must approve it.' });
+      const ok = await call<SuspensionView>('123', 'cs', 'POST', `/api/suspensions/${s.id}/reactivation/decision`, { decision: 'approve', code: await code('123') });
       expect(ok.body).toMatchObject({ status: 'lifted', settlement: { status: 'release_pending' } });
       expect((await detail()).merchant.lifecycleStatus).toBe('active');
       // Settlement stays held until FinOps releases it.
@@ -125,11 +126,13 @@ describe('Suspension', () => {
       expect((await detail()).effects.countries['MY'].controls.settlement).toBe(false);
     });
 
-    it('non-fraud reactivation is immediate (Risk only)', async () => {
-      const s = (await suspendAs('123', 'sales', { type: 'merchant_request', scope: 'merchant', controls: { payins: true, payouts: true }, reason: 'Merchant asked to pause trading' })).body;
-      expect((await call('123', 'sales', 'POST', `/api/suspensions/${s.id}/reactivation`, { outcome: 'Resolved with the merchant', reason: 'Merchant asked to resume', code: await code('123') })).status).toBe(403);
-      const r = await call<SuspensionView>('MOBI-RISK', 'risk', 'POST', `/api/suspensions/${s.id}/reactivation`, { outcome: 'Resolved with the merchant', reason: 'Merchant asked to resume', code: await code('MOBI-RISK') });
-      expect(r.body.status).toBe('lifted');
+    it('a merchant-request pause also needs a second person to reactivate', async () => {
+      const s = (await suspendAs('123', 'cs', { type: 'merchant_request', scope: 'merchant', controls: { payins: true, payouts: true }, reason: 'Merchant asked to pause trading' })).body;
+      expect(db().notifications.find((n) => n.title === 'Your account is paused')).toBeTruthy();
+      const r = await call<SuspensionView>('123', 'cs', 'POST', `/api/suspensions/${s.id}/reactivation`, { outcome: 'Resolved with the merchant', reason: 'Merchant asked to resume', code: await code('123') });
+      expect(r.body).toMatchObject({ status: 'active', reactivation: { status: 'pending' } });
+      const ok = await call<SuspensionView>('MOBI-RISK', 'risk', 'POST', `/api/suspensions/${s.id}/reactivation/decision`, { decision: 'approve', code: await code('MOBI-RISK') });
+      expect(ok.body.status).toBe('lifted');
     });
   });
 

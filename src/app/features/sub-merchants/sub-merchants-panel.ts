@@ -1,3 +1,4 @@
+import type { TerminationEffect } from '../../core/merchants/terminations';
 import { AuthService } from '../../core/auth/auth.service';
 import { SUSPENSION_TYPE_LABEL, SuspensionEffect, SuspensionView, VIA_LABEL } from '../../core/merchants/suspensions';
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, Injector, input, output, signal } from '@angular/core';
@@ -37,6 +38,12 @@ export class SubMerchantsPanel {
   readonly changed = output<string>();
   /** Opens the Suspend sheet with this sub-merchant pre-selected. */
   readonly suspendSub = output<string>();
+  /** Terminations covering each sub-merchant (by id). */
+  readonly terminations = input<Record<string, TerminationEffect>>({});
+  /** This login may submit a termination. */
+  readonly canTerminate = input(false);
+  /** Opens the Terminate sheet with this sub-merchant pre-selected. */
+  readonly terminateSub = output<string>();
   /** Opens a suspension step (view, review, reactivate, approve). */
   readonly openSuspension = output<{ id: string; mode: 'view' | 'review' | 'reactivate' | 'approve' }>();
   protected readonly viaLabel = VIA_LABEL;
@@ -75,6 +82,7 @@ export class SubMerchantsPanel {
   protected readonly blockedReason = computed(() => {
     const m = this.merchant();
     if (this.roles.role() !== 'cs') return 'Customer Support adds sub-merchants here. Switch "View as" to Customer Support to add one.';
+    if (m.lifecycleStatus === 'terminated' || m.lifecycleStatus === 'closed') return `${m.legalName} is terminated, so it can't add sub-merchants.`;
     if (m.lifecycleStatus === 'suspended') return `${m.legalName} is suspended, so it can't add sub-merchants. Risk must reactivate it first.`;
     if (this.countries().length) return null;
     const applied = [...new Set(this.applications().filter((a) => a.status !== 'rejected').map((a) => a.country))];

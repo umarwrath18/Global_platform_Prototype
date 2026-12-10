@@ -1,3 +1,4 @@
+import { BLOCK_TYPE_LABEL } from '../../core/merchants/terminations';
 import { accountName, regionalId } from '../../core/merchants/merchant-models';
 import { countryName } from '../../core/merchants/onboarding-config';
 import { SideSheet } from '../../shared/side-sheet';
@@ -89,10 +90,42 @@ export class ApplicationPage implements HasUnsavedChanges {
   protected readonly cfg = computed(() => (this.app() ? ONBOARDING_COUNTRIES[this.app()!.country] : null));
   protected readonly role = this.roles.role;
   protected readonly suspended = computed(() => this.detail()?.merchant.lifecycleStatus === 'suspended');
+  /** The merchant, or this application's country, is terminated or closed. */
+  protected readonly ended = computed(() => {
+    const d = this.detail();
+    if (!d) return false;
+    const m = d.merchant.lifecycleStatus;
+    return m === 'terminated' || m === 'closed' || !!this.terminatedCountry();
+  });
+  /** Set by the server when this application's country is terminated. */
+  protected readonly terminatedCountry = computed(() => this.detail()?.countryTerminated ?? false);
+  protected readonly blockLabel = BLOCK_TYPE_LABEL;
+  protected readonly blNote = signal('');
+  protected readonly blBusy = signal(false);
+  protected readonly blError = signal<string | null>(null);
+
+  /** Risk: a director / owner ID matched the block list; continue the normal review. */
+  protected async continueBlockReview() {
+    const a = this.app();
+    if (!a) return;
+    if (this.blNote().trim().length < 10) return this.blError.set('Enter a note of at least 10 characters.');
+    this.blBusy.set(true);
+    this.blError.set(null);
+    try {
+      await this.api.continueBlockReview(a.id, this.blNote().trim());
+      this.blNote.set('');
+      await this.load();
+      this.flash('Block list match reviewed. Continue the review as usual.');
+    } catch (e) {
+      this.blError.set(toMerchantError(e).message ?? "We couldn't save it.");
+    } finally {
+      this.blBusy.set(false);
+    }
+  }
   /** The only onboarding step a suspension stops for an existing application. */
   protected readonly goLiveOnHold = computed(() => this.suspended() && this.app()?.status === 'go_live_verification');
-  protected readonly editable = computed(() => this.role() === 'cs' && ['draft', 'returned'].includes(this.app()?.status ?? ''));
-  protected readonly reviewing = computed(() => this.role() === 'risk' && this.app()?.status === 'pending_risk_review');
+  protected readonly editable = computed(() => this.role() === 'cs' && !this.ended() && ['draft', 'returned'].includes(this.app()?.status ?? ''));
+  protected readonly reviewing = computed(() => this.role() === 'risk' && !this.ended() && this.app()?.status === 'pending_risk_review');
   protected readonly inReadiness = computed(() => READINESS_STATUSES.includes(this.app()?.status as ApplicationStatus));
   protected readonly next = computed(() => NEXT_OWNER[this.app()?.status as ApplicationStatus] ?? null);
   protected readonly history = computed(() => [...(this.app()?.history ?? [])].reverse());

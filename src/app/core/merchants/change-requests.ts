@@ -186,7 +186,7 @@ export function describeChange(section: ChangeSection, before: SectionValue, aft
 
 /** An item on the shared Approvals page. Decisions happen on the linked page. */
 export interface ApprovalItem {
-  kind: 'change' | 'mcc' | 'pricing' | 'sub_merchant' | 'suspension_review' | 'reactivation' | 'settlement_release' | 'cost_pricing';
+  kind: 'change' | 'mcc' | 'pricing' | 'sub_merchant' | 'suspension_review' | 'reactivation' | 'settlement_release' | 'cost_pricing' | 'termination' | 'final_payment' | 'block_removal';
   id: string;
   title: string;
   merchantId: string;
@@ -199,6 +199,8 @@ export interface ApprovalItem {
   requestedAt: number;
   status: 'pending' | 'approved' | 'rejected' | 'withdrawn';
   approverTeam: StaffRole;
+  /** Teams that may decide it when more than one can (e.g. Risk and Customer Support). Default: approverTeam only. */
+  approverTeams?: StaffRole[];
   decidedAt: number | null;
   link: string[];
   /** Query parameters for the link (e.g. which sub-merchant to open). */

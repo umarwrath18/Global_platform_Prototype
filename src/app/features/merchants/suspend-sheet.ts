@@ -10,13 +10,13 @@ import {
   CONTROL_LABEL,
   DEFAULT_CONTROLS,
   DETECTED_BY,
-  isFraudType,
+  MERCHANT_PAUSED_MESSAGE,
+  MERCHANT_PAUSED_TITLE,
   MERCHANT_REVIEW_MESSAGE,
   MERCHANT_REVIEW_TITLE,
   needsCaseRef,
   PaymentControls,
   portalReadOnly,
-  SALES_SUSPENSION_TYPES,
   SuspensionScope,
   SuspensionType,
   SUSPENSION_TYPE_LABEL,
@@ -53,9 +53,9 @@ import { SideSheet } from '../../shared/side-sheet';
     <div>
       <label class="f-label" for="sus-type">Suspension type <span class="req">*</span></label>
       <select id="sus-type" class="f-input" (change)="setType($any($event.target).value)">
-        @for (t of types(); track t) {<option [value]="t" [selected]="t === type()">{{ typeLabel[t] }}</option>}
+        @for (t of types; track t) {<option [value]="t" [selected]="t === type()">{{ typeLabel[t] }}</option>}
       </select>
-      <p class="f-hint">{{ roles.role() === 'risk' ? 'Fraud types take effect at once and need a second Risk review within 24 hours.' : 'Customer Support can suspend for commercial reasons or at the merchant’s request. Risk handles fraud and compliance.' }}</p>
+      <p class="f-hint">Takes effect at once. It stays until a reactivation is approved by a second person (Risk or Customer Support).</p>
     </div>
 
     <section class="sheet-section">
@@ -150,8 +150,8 @@ import { SideSheet } from '../../shared/side-sheet';
     @if (anyControl()) {
       <section class="sheet-section">
         <h3>Message to the merchant</h3>
-        <div class="sus-msg"><strong>{{ reviewTitle }}</strong><p>{{ reviewMessage }}</p></div>
-        <p class="f-hint">The same neutral message for every type. It never mentions fraud.</p>
+        <div class="sus-msg"><strong>{{ message().title }}</strong><p>{{ message().text }}</p></div>
+        <p class="f-hint">A neutral message. It never mentions the reason, fraud or the case.</p>
       </section>
     }
 
@@ -207,13 +207,13 @@ export class SuspendSheet implements OnInit {
   protected readonly controlLabel = CONTROL_LABEL;
   protected readonly controlHint = CONTROL_HINT;
   protected readonly detected = DETECTED_BY;
-  protected readonly reviewTitle = MERCHANT_REVIEW_TITLE;
-  protected readonly reviewMessage = MERCHANT_REVIEW_MESSAGE;
   protected readonly money = fmtMoney;
   protected readonly when = (t: number) => fmtDateTime(t);
   protected readonly countryName = (c: string | null | undefined) => (c ? (ONBOARDING_COUNTRIES[c]?.name ?? c) : '');
 
-  protected readonly types = computed<SuspensionType[]>(() => (this.roles.role() === 'risk' ? SUSPENSION_TYPES : SALES_SUSPENSION_TYPES));
+  /** Risk and Customer Support can suspend for any reason. */
+  protected readonly types = SUSPENSION_TYPES;
+  protected readonly message = computed(() => (this.type() === 'merchant_request' ? { title: MERCHANT_PAUSED_TITLE, text: MERCHANT_PAUSED_MESSAGE } : { title: MERCHANT_REVIEW_TITLE, text: MERCHANT_REVIEW_MESSAGE }));
   protected readonly type = signal<SuspensionType>('suspected_fraud');
   protected readonly scope = signal<SuspensionScope>('merchant');
   protected readonly country = signal('');
@@ -255,12 +255,11 @@ export class SuspendSheet implements OnInit {
     out.push(chips.length ? chips.join(' · ') : 'No payment controls: transactions and settlement continue');
     if (this.readOnly()) out.push('Merchant Portal: read only, no exports');
     out.push('Risk, Customer Support and FinOps notified');
-    if (isFraudType(this.type())) out.push('Second Risk review due within 24 hours');
+    out.push('Stays until a second person approves a reactivation');
     return out;
   });
 
   ngOnInit() {
-    if (this.roles.role() !== 'risk') this.setType('commercial');
     const p = this.preset();
     this.country.set(p?.country ?? this.liveCountries()[0] ?? '');
     this.subId.set(p?.subMerchantId ?? this.subs()[0]?.id ?? '');

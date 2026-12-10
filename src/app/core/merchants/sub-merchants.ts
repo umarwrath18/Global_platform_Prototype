@@ -63,7 +63,7 @@ export interface SubMerchantView {
   createdVia: 'ops' | 'parent';
   createdBy: string;
   createdAt: number;
-  lifecycleStatus: 'active' | 'suspended';
+  lifecycleStatus: 'active' | 'suspended' | 'terminated' | 'closed';
   lifecycleReason: string | null;
   goLiveChecks: ChecklistItem[];
   history: SubMerchantEvent[];

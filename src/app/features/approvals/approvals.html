@@ -4,9 +4,9 @@
       <h1>Approvals</h1>
       <p class="sub">
         @switch (roles.role()) {
-          @case ('risk') { Profile, bank, MCC and sub-merchant decisions waiting for Risk. }
-          @case ('finops') { Pricing changes waiting for FinOps. Approve or reject them here. }
-          @case ('cs') { Your requests, merchant requests, and where they stand. }
+          @case ('risk') { Profile, bank, MCC, sub-merchant, reactivation, termination and block list decisions waiting for Risk. }
+          @case ('finops') { Pricing changes, settlement releases and final payments waiting for FinOps. }
+          @case ('cs') { Reactivations, terminations and block list removals to approve, and your own requests. }
           @default { Everything waiting for a decision, view only. }
         }
       </p>

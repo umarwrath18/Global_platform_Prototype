@@ -1,3 +1,4 @@
+import { PortalClosure } from './portal-closure';
 import { ChangeDetectionStrategy, Component, inject, signal, viewChild } from '@angular/core';
 import { IpnMethodView, WebhookSetting } from '@gp/core/merchants/merchant-models';
 import { MerchantSelfApi } from '@gp/core/merchants/merchant-self-api.service';
@@ -62,8 +63,10 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
                   <p class="wh-test muted">Required before go-live.</p>
                 }
                 <div class="wh-actions">
+                  @if (!closure.readOnly()) {
                   <button type="button" class="btn" (click)="edit(w)">{{ w.url ? 'Change' : 'Set callback URL' }}</button>
                   @if (w.url) {<button type="button" class="btn" (click)="test(w)" [disabled]="busy()"><app-icon name="send" [size]="14" />Send test notification</button>}
+                  }
                 </div>
               }
               @if (w.methods.length) {
@@ -99,10 +102,11 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
                             }
                           }
                           <div class="wh-actions">
-                            <button type="button" class="btn sm" (click)="edit(w, m)">{{ m.url ? 'Change' : 'Use a different URL' }}</button>
+                            @if (!closure.readOnly()) {<button type="button" class="btn sm" (click)="edit(w, m)">{{ m.url ? 'Change' : 'Use a different URL' }}</button>
                             @if (m.url) {
                               <button type="button" class="btn sm" (click)="test(w, m)" [disabled]="busy()"><app-icon name="send" [size]="14" />Test</button>
                               <button type="button" class="btn sm" (click)="useDefault(w, m)" [disabled]="busy()">Use default</button>
+                            }
                             }
                           </div>
                         }
@@ -143,6 +147,7 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
 })
 export class WebhooksPanel {
   private readonly api = inject(MerchantSelfApi);
+  protected readonly closure = inject(PortalClosure);
   private readonly account = inject(PortalAccountService);
   protected readonly dateTime = fmtDateTime;
   protected readonly items = signal<WebhookSetting[]>([]);

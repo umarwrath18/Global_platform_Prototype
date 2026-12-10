@@ -88,6 +88,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/approvals/approvals').then((m) => m.Approvals),
       },
       {
+        path: 'block-list',
+        title: 'Block list · Mobi Global Platform',
+        loadComponent: () => import('./features/block-list/block-list').then((m) => m.BlockListPage),
+      },
+      {
         path: 'merchant-pricing',
         title: 'Merchant Pricing · Mobi Global Platform',
         loadComponent: () => import('./features/pricing/merchant-pricing').then((m) => m.MerchantPricing),

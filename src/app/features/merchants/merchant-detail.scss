@@ -366,3 +366,36 @@ tr.grp th .rid { display: inline-block; padding: 1px 8px; border-radius: 999px; 
 .biz-existing ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
 .biz-existing li { display: flex; gap: 8px; align-items: center; }
 .biz-country { margin: 6px 0 16px; }
+
+// Termination
+.trm-banner.waiting {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+.trm-banner.closed {
+  border-color: var(--border-strong);
+  background: var(--surface-muted, #f5f7fa);
+}
+.sim-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.btn.sim-btn {
+  border-style: dashed;
+}
+.danger-link {
+  color: var(--danger);
+}
+.trm-banner.waiting h2 {
+  color: var(--warning);
+}
+.trm-banner.closed h2 {
+  color: var(--text);
+}

@@ -6,14 +6,14 @@ import {
   CONTROL_KEYS,
   DETECTED_BY,
   isFraudType,
+  MERCHANT_PAUSED_MESSAGE,
+  MERCHANT_PAUSED_TITLE,
   MERCHANT_REVIEW_MESSAGE,
   MERCHANT_REVIEW_TITLE,
   needsCaseRef,
   NO_CONTROLS,
   PaymentControls,
   REACTIVATION_OUTCOMES,
-  REVIEW_WINDOW_MS,
-  SALES_SUSPENSION_TYPES,
   Suspension,
   SuspensionEffect,
   SuspensionScope,
@@ -25,12 +25,14 @@ import {
 } from '../merchants/suspensions';
 import type { Caller, MerchantDb, MerchantRecord } from './merchant-server';
 import { fail } from './server-errors';
+import { terminatedCovers } from './terminations';
 
 // Merchant and sub-merchant suspension (docs/merchant-suspension.md). Scope: the whole merchant
 // (all countries and sub-merchants), one country MID (with its sub-merchants) or one sub-merchant.
-// Payment controls block new pay-ins, payouts and refunds, and hold settlement. Fraud types are Risk
-// only, take effect at once, and need a second Risk person to review within 24 hours and to approve
-// a reactivation. Held settlement is released only by FinOps.
+// Payment controls block new pay-ins, payouts and refunds, and hold settlement. Risk and Customer
+// Support have the same rights: either can suspend for any reason (one person, authenticator code),
+// and a reactivation always needs a second person (Risk or Customer Support). Held settlement is
+// released only by FinOps.
 
 export type SuspensionEvent = 'merchant_suspended' | 'suspension_reviewed' | 'merchant_reactivated' | 'reactivation_requested' | 'settlement_release_requested' | 'settlement_released';
 
@@ -135,7 +137,7 @@ export function checkSuspend(ctx: SuspensionContext, gmid: string, body: any): S
   const type = body?.type as SuspensionType;
   if (!SUSPENSION_TYPES.includes(type)) fail(400, 'VALIDATION_FAILED', { message: 'Choose a suspension type.' });
   if (role !== 'risk' && role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support or Risk can suspend a merchant.' });
-  if (role === 'cs' && !SALES_SUSPENSION_TYPES.includes(type)) fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can suspend for fraud or compliance.' });
+  if (merchant.lifecycleStatus === 'terminated' || merchant.lifecycleStatus === 'closed') fail(409, 'MERCHANT_TERMINATED', { message: `${merchant.legalName} is terminated, so it can't be suspended.` });
   const scope = body?.scope as SuspensionScope;
   if (!['merchant', 'country', 'sub_merchant'].includes(scope)) fail(400, 'VALIDATION_FAILED', { message: 'Choose a scope.' });
   let country: string | null = null;
@@ -175,7 +177,6 @@ export function suspend(ctx: SuspensionContext, gmid: string, input: SuspendInpu
   const { db, caller, role, now } = ctx;
   const merchant = merchantOf(db, gmid);
   db.seq.suspension = (db.seq.suspension ?? 0) + 1;
-  const fraud = isFraudType(input.type);
   const s: Suspension = {
     id: `SUS-${String(db.seq.suspension).padStart(4, '0')}`,
     gmid,
@@ -185,7 +186,8 @@ export function suspend(ctx: SuspensionContext, gmid: string, input: SuspendInpu
     createdById: caller.userId,
     createdRole: role,
     createdAt: now,
-    review: { required: fraud, status: fraud ? 'pending' : 'not_required', dueAt: fraud ? now + REVIEW_WINDOW_MS : null, by: null, byId: null, at: null, note: null },
+    // No second review: the suspension stands until a two-person reactivation.
+    review: { required: false, status: 'not_required', dueAt: null, by: null, byId: null, at: null, note: null },
     reactivation: null,
     settlement: { status: input.controls.settlement ? 'held' : 'not_held', requestedBy: null, requestedAt: null, decidedBy: null, decidedAt: null, note: null },
     liftedAt: null,
@@ -201,11 +203,14 @@ export function suspend(ctx: SuspensionContext, gmid: string, input: SuspendInpu
     merchant,
     ['risk', 'cs', 'finops'],
     `${s.scope === 'sub_merchant' ? 'Sub-merchant' : 'Merchant'} suspended: ${s.scope === 'sub_merchant' ? subName(db, s.subMerchantId) : merchant.legalName}`,
-    `${SUSPENSION_TYPE_LABEL[s.type]} · ${scopeText}${s.caseRef ? ` · Case ${s.caseRef}` : ''}. ${chips.length ? `${chips.join(', ')}.` : 'New onboarding is on hold.'}${fraud ? ' A second Risk review is due within 24 hours.' : ''}`,
+    `${SUSPENSION_TYPE_LABEL[s.type]} · ${scopeText}${s.caseRef ? ` · Case ${s.caseRef}` : ''}. ${chips.length ? `${chips.join(', ')}.` : 'New onboarding is on hold.'}`,
     ['support@mobi.xyz'],
   );
   // The merchant gets the same neutral message whatever the reason (never "fraud" or "suspended").
-  if (chips.length) ctx.notify('merchant_suspended', merchant, [], MERCHANT_REVIEW_TITLE, MERCHANT_REVIEW_MESSAGE, merchant.primaryContact?.email ? [merchant.primaryContact.email] : []);
+  if (chips.length) {
+    const [title, message] = s.type === 'merchant_request' ? [MERCHANT_PAUSED_TITLE, MERCHANT_PAUSED_MESSAGE] : [MERCHANT_REVIEW_TITLE, MERCHANT_REVIEW_MESSAGE];
+    ctx.notify('merchant_suspended', merchant, [], title, message, merchant.primaryContact?.email ? [merchant.primaryContact.email] : []);
+  }
   return toSuspensionView(db, s);
 }
 
@@ -293,10 +298,11 @@ export function review(ctx: SuspensionContext, id: string, body: any): Suspensio
 
 export function checkReactivation(ctx: SuspensionContext, id: string, body: any) {
   const s = findSuspension(ctx.db, id);
-  if (ctx.role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: s.scope === 'sub_merchant' ? 'Only Risk can reactivate a suspended sub-merchant.' : 'Only Risk can reactivate a suspended merchant.' });
+  if (ctx.role !== 'risk' && ctx.role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: s.scope === 'sub_merchant' ? 'Only Risk or Customer Support can reactivate a suspended sub-merchant.' : 'Only Risk or Customer Support can reactivate a suspended merchant.' });
+  if (terminatedCovers(ctx.db, s)) fail(409, 'MERCHANT_TERMINATED', { message: 'This is terminated, so it cannot be reactivated.' });
   if (s.status !== 'active') fail(409, 'INVALID_TRANSITION', { message: s.scope === 'sub_merchant' ? 'Only a suspended sub-merchant can be reactivated.' : 'Only a suspended merchant can be reactivated.' });
   if (s.reactivation?.status === 'pending') fail(409, 'INVALID_TRANSITION', { message: 'A reactivation is already waiting for approval.' });
-  const outcome = str(body?.outcome, 60) || (isFraudType(s.type) ? '' : 'Resolved with the merchant');
+  const outcome = str(body?.outcome, 60);
   if (!(REACTIVATION_OUTCOMES as readonly string[]).includes(outcome)) fail(400, 'VALIDATION_FAILED', { message: 'Choose an outcome.' });
   const reason = str(body?.reason);
   if (reason.length < 5) fail(400, 'VALIDATION_FAILED', { message: 'Enter a reason with at least 5 characters.' });
@@ -307,22 +313,17 @@ export function requestReactivation(ctx: SuspensionContext, id: string, body: an
   const { s, outcome, reason, releaseSettlement } = checkReactivation(ctx, id, body);
   const { caller, now, db } = ctx;
   s.reactivation = { status: 'pending', requestedBy: caller.name, requestedById: caller.userId, requestedAt: now, outcome, reason, releaseSettlement, decidedBy: null, decidedAt: null, note: null };
-  if (isFraudType(s.type)) {
-    const merchant = merchantOf(db, s.gmid);
-    ctx.notify('reactivation_requested', merchant, ['risk'], `Reactivation waiting for Risk: ${merchant.legalName}`, `${caller.name} asked to reactivate (${outcome}). Another Risk reviewer must approve it.`);
-  } else {
-    // Non-fraud: reactivates at once.
-    s.reactivation = { ...s.reactivation, status: 'approved', decidedBy: caller.name, decidedAt: now };
-    lift(ctx, s);
-  }
+  // Every reactivation needs a second person (Risk or Customer Support). The suspension stays until then.
+  const merchant = merchantOf(db, s.gmid);
+  ctx.notify('reactivation_requested', merchant, ['risk', 'cs'], `Reactivation waiting for approval: ${merchant.legalName}`, `${caller.name} asked to reactivate (${outcome}). A different Risk or Customer Support person must approve it.`);
   return toSuspensionView(db, s);
 }
 
 export function checkReactivationDecision(ctx: SuspensionContext, id: string, body: any) {
   const s = findSuspension(ctx.db, id);
-  if (ctx.role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can approve a reactivation.' });
+  if (ctx.role !== 'risk' && ctx.role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk or Customer Support can approve a reactivation.' });
   if (s.reactivation?.status !== 'pending') fail(409, 'INVALID_TRANSITION', { message: 'No reactivation is waiting for approval.' });
-  if (s.reactivation!.requestedById === ctx.caller.userId) fail(403, 'ROLE_NOT_PERMITTED', { message: 'You asked for this reactivation, so another Risk reviewer must approve it.' });
+  if (s.reactivation!.requestedById === ctx.caller.userId) fail(403, 'SAME_PERSON', { message: 'You submitted this. A different person must approve it.' });
   const decision = body?.decision;
   if (decision !== 'approve' && decision !== 'reject') fail(400, 'VALIDATION_FAILED', { message: 'Choose Approve or Reject.' });
   const note = str(body?.note);
@@ -337,7 +338,7 @@ export function decideReactivation(ctx: SuspensionContext, id: string, body: any
   if (decision === 'approve') lift(ctx, s);
   else {
     const merchant = merchantOf(db, s.gmid);
-    ctx.notify('reactivation_requested', merchant, ['risk'], `Reactivation rejected: ${merchant.legalName}`, `${caller.name} rejected the reactivation: ${note}`);
+    ctx.notify('reactivation_requested', merchant, ['risk', 'cs'], `Reactivation rejected: ${merchant.legalName}`, `${caller.name} rejected the reactivation: ${note}`);
   }
   return toSuspensionView(db, s);
 }
@@ -368,7 +369,7 @@ function requestRelease(ctx: SuspensionContext, s: Suspension) {
 /** Risk asks FinOps to release settlement that stayed on hold after reactivation. */
 export function requestSettlementRelease(ctx: SuspensionContext, id: string): SuspensionView {
   const s = findSuspension(ctx.db, id);
-  if (ctx.role !== 'risk') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk can ask for a settlement release.' });
+  if (ctx.role !== 'risk' && ctx.role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Risk or Customer Support can ask for a settlement release.' });
   if (s.status !== 'lifted' || s.settlement.status !== 'held') fail(409, 'INVALID_TRANSITION', { message: 'Settlement can be released once the suspension is lifted.' });
   requestRelease(ctx, s);
   return toSuspensionView(ctx.db, s);
@@ -426,11 +427,11 @@ export function suspensionApprovals(db: MerchantDb): ApprovalItem[] {
         requestedBy: s.createdBy, requestedRole: s.createdRole, requestedAt: s.createdAt, status: s.review.status === 'pending' ? 'pending' : s.review.status === 'not_required' ? 'withdrawn' : 'approved', approverTeam: 'risk', decidedAt: s.review.at ?? s.liftedAt, query: { suspension: s.id, action: 'review' },
       });
     }
-    if (s.reactivation && isFraudType(s.type)) {
+    if (s.reactivation && !s.legacy) {
       const r = s.reactivation;
       out.push({
         ...base, kind: 'reactivation', id: `${s.id}-reactivation`, title: 'Reactivation', summary: `${r.outcome} · ${scope}${s.caseRef ? ` · Case ${s.caseRef}` : ''}`,
-        requestedBy: r.requestedBy, requestedRole: 'risk', requestedAt: r.requestedAt, status: r.status === 'pending' ? 'pending' : r.status === 'approved' ? 'approved' : 'rejected', approverTeam: 'risk', decidedAt: r.decidedAt, query: { suspension: s.id, action: 'reactivation' },
+        requestedBy: r.requestedBy, requestedRole: 'risk', requestedAt: r.requestedAt, status: r.status === 'pending' ? 'pending' : r.status === 'approved' ? 'approved' : 'rejected', approverTeam: 'risk', approverTeams: ['risk', 'cs'], decidedAt: r.decidedAt, query: { suspension: s.id, action: 'reactivation' },
       });
     }
     if (s.settlement.requestedAt) {

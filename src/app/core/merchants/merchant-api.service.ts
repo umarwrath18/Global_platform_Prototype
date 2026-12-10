@@ -1,6 +1,8 @@
 import type { KeySetView } from './api-keys';
 import type { MerchantAccess } from '../mock-server/auth-server';
 import type { SuspensionView } from './suspensions';
+import type { TerminationImpact, TerminationView } from './terminations';
+import type { BlockEntryView } from './block-list';
 import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom, Observable } from 'rxjs';
@@ -87,6 +89,37 @@ export class MerchantApi {
   /** review · reactivation · reactivation/decision · settlement · settlement/request */
   suspensionAction(id: string, step: 'review' | 'reactivation' | 'reactivation/decision' | 'settlement' | 'settlement/request', body: Record<string, unknown> = {}) {
     return this.run(this.http.post<SuspensionView>(`/api/suspensions/${encodeURIComponent(id)}/${step}`, body, { headers: this.headers }), true);
+  }
+
+  /** Submit a termination for a second person's approval (MFA code after MFA_CODE_REQUIRED). */
+  terminate(gmid: string, body: Record<string, unknown>) {
+    return this.run(this.http.post<TerminationView>(`/api/merchants/${encodeURIComponent(gmid)}/terminations`, body, { headers: this.headers }), true);
+  }
+
+  /** What terminating this level would do (counts, unsettled SAMPLE money, block list entries). */
+  terminationImpact(gmid: string, target: { scope: string; country?: string | null; subMerchantId?: string | null }) {
+    const q = new URLSearchParams({ scope: target.scope, country: target.country ?? '', subMerchantId: target.subMerchantId ?? '' });
+    return this.run(this.http.get<TerminationImpact>(`/api/merchants/${encodeURIComponent(gmid)}/termination-impact?${q}`, { headers: this.headers }));
+  }
+
+  /** decision · final-payment (code) · withdraw · simulate-day-90 */
+  terminationAction(id: string, step: 'decision' | 'final-payment' | 'withdraw' | 'simulate-day-90', body: Record<string, unknown> = {}) {
+    return this.run(this.http.post<TerminationView>(`/api/terminations/${encodeURIComponent(id)}/${step}`, body, { headers: this.headers }), true);
+  }
+
+  blockList(q: { q?: string; type?: string } = {}) {
+    const p = new URLSearchParams({ q: q.q ?? '', type: q.type ?? '' });
+    return this.run(this.http.get<BlockEntryView[]>(`/api/block-list?${p}`, { headers: this.headers }));
+  }
+
+  /** removal (reason) · removal/decision (decision, note); both with a code. */
+  blockAction(id: string, step: 'removal' | 'removal/decision', body: Record<string, unknown>) {
+    return this.run(this.http.post<BlockEntryView>(`/api/block-list/${encodeURIComponent(id)}/${step}`, body, { headers: this.headers }), true);
+  }
+
+  /** Risk: a director / owner ID matched the block list; continue the review with a note. */
+  continueBlockReview(applicationId: string, note: string) {
+    return this.run(this.http.post<unknown>(`/api/applications/${encodeURIComponent(applicationId)}/block-list-match`, { decision: 'continue', note }, { headers: this.headers }));
   }
 
   updateLifecycle(id: string, action: 'suspend' | 'reactivate', reason: string) {

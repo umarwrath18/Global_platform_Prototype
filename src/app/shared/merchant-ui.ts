@@ -39,14 +39,20 @@ export class StatusBadge {
   readonly globalStatus = input<GlobalMerchantStatus | null>(null);
   /** A suspended merchant shows as Suspended instead of its derived Global status. */
   readonly suspended = input(false);
+  /** Terminated / Closed override everything else. */
+  readonly lifecycle = input<string | null>(null);
   readonly prefix = input<string>('');
 
   protected readonly label = computed(() => {
+    if (this.lifecycle() === 'terminated') return 'Terminated';
+    if (this.lifecycle() === 'closed') return 'Closed';
     if (this.suspended()) return 'Suspended';
     const g = this.globalStatus();
     return g ? GLOBAL_STATUS_LABEL[g] : APPLICATION_STATUS_LABEL[this.status() ?? 'draft'];
   });
   protected readonly tone = computed(() => {
+    if (this.lifecycle() === 'terminated') return 'status danger';
+    if (this.lifecycle() === 'closed') return 'status';
     if (this.suspended()) return 'status danger';
     const g = this.globalStatus();
     return 'status ' + (g ? GLOBAL_TONE[g] : APPLICATION_TONE[this.status() ?? 'draft']);

@@ -789,6 +789,28 @@ export class TransactionServer {
       });
   }
 
+  /**
+   * Termination: money of the merchant's successful pay-ins per currency, SAMPLE data. `unsettled`:
+   * not yet settled (due or on hold); `held`: on hold. Optionally one country or one sub-merchant.
+   */
+  balances(merchantId: string, f: { countries: string[] | null; subMerchantId: string | null }): { currency: string; unsettled: number; held: number }[] {
+    const now = this.now();
+    const out = new Map<string, { currency: string; unsettled: number; held: number }>();
+    for (const t of this.rows('payin')) {
+      if (t.gmid !== merchantId || (f.countries && !f.countries.includes(t.country)) || (f.subMerchantId && t.subMerchantId !== f.subMerchantId)) continue;
+      const status = statusAt(t, now);
+      if (status !== 'successful' || t.fee === null) continue;
+      const s = settlementView(t, status, now);
+      if (!s || s.state === 'settled') continue;
+      const row = out.get(t.currency) ?? { currency: t.currency, unsettled: 0, held: 0 };
+      const net = netOf(t);
+      row.unsettled += net;
+      if (s.state === 'on_hold') row.held += net;
+      out.set(t.currency, row);
+    }
+    return [...out.values()].map((r) => ({ currency: r.currency, unsettled: Math.round(r.unsettled * 100) / 100, held: Math.round(r.held * 100) / 100 }));
+  }
+
   merchantList(merchantId: string, flow: TxnFlow, q: URLSearchParams): MerchantTxnListResponse {
     // Merchant Portal account switcher: one merchant account (application) or all of them.
     const account = q.get('account');

@@ -161,11 +161,13 @@ export function goLiveBlocker(ctx: GoLiveContext, entityId: string, country: str
   if (!entity) return { code: 'NOT_FOUND', message: 'The merchant entity for this go-live does not exist.' };
   const merchant = ctx.merchants.find((m) => m.id === entity.gmid);
   if (!merchant) return { code: 'NOT_FOUND', message: `No Global Merchant ${entity.gmid}.` };
+  if (merchant.lifecycleStatus === 'terminated' || merchant.lifecycleStatus === 'closed') return { code: 'MERCHANT_TERMINATED', message: `${merchant.legalName} is terminated, so it can't go live.` };
   if (merchant.lifecycleStatus === 'suspended') {
     return { code: 'MERCHANT_SUSPENDED', message: `${merchant.legalName} is suspended, so it can't go live. Risk must reactivate the merchant first.` };
   }
   if (entity.kind === 'sub') {
     const name = entity.displayName ?? entity.legalEntity?.legalName ?? 'This sub-merchant';
+    if (entity.lifecycleStatus === 'terminated' || entity.lifecycleStatus === 'closed') return { code: 'MERCHANT_TERMINATED', message: `${name} is terminated, so it can't go live.` };
     if (entity.lifecycleStatus === 'suspended') return { code: 'MERCHANT_SUSPENDED', message: `${name} is suspended, so it can't go live.` };
     const parent = ctx.entities.find((e) => e.id === entity.parentEntityId);
     const parentLive = !!parent && ctx.applications.some((a) => a.country === country && a.status === 'operational' && entityOfApplication(ctx.entities, a)?.id === parent.id);

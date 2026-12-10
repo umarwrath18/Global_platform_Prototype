@@ -8,6 +8,7 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
 import { SideSheet } from '@gp/shared/side-sheet';
 import { SecretReveal } from './secret-reveal';
 import { WebhooksPanel } from './webhooks-panel';
+import { PortalClosure } from './portal-closure';
 
 const TONE: Record<KeySetStatus, string> = { ready: 'info', active: 'success', expiring: 'warning', revoked: 'danger' };
 type Mode = 'collect' | 'roll' | 'revoke';
@@ -61,9 +62,11 @@ type Mode = 'collect' | 'roll' | 'revoke';
                         @if (k.share && !k.share.openedAt) {<div class="sub-line">Secure link sent {{ dateTime(k.share.sentAt) }}</div>}
                       </td>
                       <td><div class="ak-actions">
+                        @if (closure.readOnly()) {<span class="muted">View-only</span>} @else {
                         @if (k.status === 'ready') {<button type="button" class="btn primary" (click)="open('collect', k)"><app-icon name="key" [size]="14" />Collect keys</button>}
                         @if (k.status === 'active') {<button type="button" class="btn" (click)="open('roll', k)"><app-icon name="rotate" [size]="14" />Roll</button>}
                         @if (k.status !== 'revoked') {<button type="button" class="btn danger-outline" (click)="open('revoke', k)">Revoke</button>}
+                        }
                       </div></td>
                     </tr>
                   }
@@ -142,6 +145,7 @@ type Mode = 'collect' | 'roll' | 'revoke';
 export class MerchantApiKeys {
   private readonly api = inject(MerchantSelfApi);
   private readonly account = inject(PortalAccountService);
+  protected readonly closure = inject(PortalClosure);
   protected readonly statusLabel = KEY_STATUS_LABEL;
   protected readonly tone = TONE;
   protected readonly dateTime = fmtDateTime;

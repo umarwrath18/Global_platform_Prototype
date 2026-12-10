@@ -100,8 +100,14 @@ export interface TxnRecord {
   settlementCycle: string | null;
   /** A provider success that arrived after the transaction expired (not applied; flagged). */
   lateSuccessAt: number | null;
-  /** The MID or sub-merchant has settlement on hold (suspension) right now. */
+  /** The MID or sub-merchant has settlement on hold (suspension or termination) right now. */
   settlementHeld: boolean;
+}
+
+/** Would a pay-in made at `at` with settlement cycle T+n still be unsettled at `when`? (Business days, roughly.) */
+function unsettledAt(at: number, cycle: string | null, when: number): boolean {
+  const days = Number((cycle ?? 'T+1').replace('T+', '')) || 0;
+  return at + (days + 2) * 86_400_000 >= when;
 }
 
 /** Detail tables, one per payment type (fields only that type has). */
@@ -258,7 +264,7 @@ function makeTxn(src: TxnSource, flow: TxnFlow, at: number, seq: number, ymd: st
     sentAt = null;
     finalAt = at + 1000;
     expiresAt = null;
-    reason = ['MOBI-SUSPENDED', 'Merchant suspended', 'Payments are paused.'];
+    reason = block.kind === 'terminated' ? ['MERCHANT_TERMINATED', 'Merchant terminated', 'This merchant can no longer accept payments.'] : ['MOBI-SUSPENDED', 'Merchant suspended', 'Payments are paused.'];
   }
   if (!reason && outcome === 'failed') reason = pick(rand, failureReasons(type, flow, failStage!));
   if (!reason && outcome === 'expired') reason = ['EXPIRED', 'No payment within the validity window', "The customer didn't pay in time."];
@@ -368,7 +374,10 @@ function makeTxn(src: TxnSource, flow: TxnFlow, at: number, seq: number, ymd: st
     bankResponse,
     settlementCycle: flow === 'payin' ? (src.settlement[method.methodCode] ?? null) : null,
     lateSuccessAt,
-    settlementHeld: flow === 'payin' && (src.suspensionBlocks ?? []).some((b) => b.settlementHeld && (b.subMerchantId === '*' || b.subMerchantId === sub?.id)),
+    // Suspension: everything is on hold. Termination: pay-ins not yet settled when it was approved.
+    settlementHeld:
+      flow === 'payin' &&
+      (src.suspensionBlocks ?? []).some((b) => b.settlementHeld && (b.subMerchantId === '*' || b.subMerchantId === sub?.id) && (b.kind !== 'terminated' || unsettledAt(at, src.settlement[method.methodCode] ?? null, b.from))),
   };
   return { row, detail };
 }

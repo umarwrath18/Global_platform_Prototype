@@ -117,7 +117,7 @@
                     }
                   </ul>
                 </td>
-                <td><app-status [globalStatus]="m.globalStatus" [suspended]="m.lifecycleStatus === 'suspended'" /></td>
+                <td><app-status [globalStatus]="m.globalStatus" [suspended]="m.lifecycleStatus === 'suspended'" [lifecycle]="m.lifecycleStatus" /></td>
                 <td class="muted">{{ date(m.createdAt) }}</td>
                 <td class="muted" [title]="date(m.lastUpdatedAt)">{{ rel(m.lastUpdatedAt) }}</td>
                 @if (roles.role() === 'cs') {

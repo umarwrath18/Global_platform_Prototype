@@ -1,3 +1,5 @@
+import type { BlockListMatch } from './block-list';
+import type { TerminationEffect, TerminationView } from './terminations';
 import type { DocumentExtraction } from './document-prefill';
 import type { SuspensionEffect, SuspensionView } from './suspensions';
 // API contract for Merchant Management & Onboarding (Batch 2).
@@ -34,8 +36,9 @@ export const STAFF_ROLE_LABEL: Record<StaffRole, string> = {
 /** Derived from the merchant's country applications, never set by hand. */
 export type GlobalMerchantStatus = 'onboarding' | 'active' | 'no_active_applications';
 
-export type MerchantLifecycleStatus = 'active' | 'suspended';
-export interface MerchantLifecycleEvent { at: number; action: 'suspended' | 'reactivated'; by: string; role: StaffRole; reason: string; fromStatus: MerchantLifecycleStatus; toStatus: MerchantLifecycleStatus; merchantId?: string; /** What was suspended or reactivated, its type, case and controls (suspensions). */ detail?: string; }
+/** Terminated: ended for good, money held for 90 days. Closed: final payment made, portal access removed. */
+export type MerchantLifecycleStatus = 'active' | 'suspended' | 'terminated' | 'closed';
+export interface MerchantLifecycleEvent { at: number; action: 'suspended' | 'reactivated' | 'terminated' | 'closed'; by: string; role: StaffRole; reason: string; fromStatus: MerchantLifecycleStatus; toStatus: MerchantLifecycleStatus; merchantId?: string; /** What was suspended or reactivated, its type, case and controls (suspensions). */ detail?: string; }
 
 export interface PrimaryContact {
   name: string;
@@ -372,6 +375,8 @@ export interface AccountContext {
 }
 
 export interface CountryApplication {
+  /** A director / owner ID matched the block list: Risk chooses Continue review or Reject. */
+  blockListMatch?: BlockListMatch | null;
   /** Account name, company and MCC (several accounts per country). */
   account?: MerchantAccountInfo | null;
   /** The merchant's last test notification (Merchant Portal → API keys → Webhooks). */
@@ -447,6 +452,8 @@ export interface RegionalMidView {
 }
 
 export interface MerchantDetail {
+  /** Terminations of the merchant, a country or a sub-merchant (newest first). */
+  terminations: TerminationView[];
   merchant: GlobalMerchant;
   applications: CountryApplication[];
   lifecycleEvents: MerchantLifecycleEvent[];
@@ -468,6 +475,8 @@ export interface MerchantDetail {
   suspensions: SuspensionView[];
   /** What each live country MID and each sub-merchant is under right now. */
   effects: { countries: Record<string, SuspensionEffect>; subMerchants: Record<string, SuspensionEffect> };
+  /** What each live country MID and sub-merchant is terminated by, if anything. */
+  terminationEffects: { countries: Record<string, TerminationEffect>; subMerchants: Record<string, TerminationEffect> };
 }
 
 export interface ApplicationDetail {
@@ -479,6 +488,8 @@ export interface ApplicationDetail {
   midIssue: string | null;
   /** True once the merchant has been approved by Risk: MCC changes then need Risk approval. */
   mccChangeNeedsRisk: boolean;
+  /** This application's country is terminated (nothing can change). */
+  countryTerminated?: boolean;
   /** During Product & Payment Config: what still stops "Confirm onboarding". Null at other stages. */
   productGaps: ProductGap[] | null;
   /** Switched-on payment methods and their callback URLs (default or their own). */
@@ -511,6 +522,11 @@ export type ReadinessAction =
 // ------------------------------------------------------------------- notifications
 
 export type NotificationEvent =
+  | 'termination_requested'
+  | 'termination_decided'
+  | 'merchant_terminated'
+  | 'final_payment_due'
+  | 'merchant_closed'
   | 'submitted'
   | 'resubmitted'
   | 'returned'
@@ -556,6 +572,10 @@ export interface PortalNotification {
 
 export type MerchantApiErrorCode =
   | 'SAME_PERSON'
+  | 'MERCHANT_TERMINATED'
+  | 'ACCOUNT_CLOSED'
+  | 'BLOCK_LIST_MATCH'
+  | 'BLOCK_LIST_REVIEW'
   | 'ACCOUNT_EXISTS'
   | 'KEY_ALREADY_COLLECTED'
   | 'SHARE_INVALID'
