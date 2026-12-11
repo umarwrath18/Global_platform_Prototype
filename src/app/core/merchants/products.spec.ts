@@ -17,7 +17,16 @@ import {
   runStatusJob,
   validateDates,
   validatePrimary,
-  validateSecondary,
+  validateCharge,
+  ChargeDraft,
+  closingDateFor,
+  usdRateFor,
+  simulatedClosingRate,
+  localDay,
+  evaluationPeriodStart,
+  chargeInEffect,
+  SecondaryCharge,
+  techniqueLabel,
   validateTiers,
   vaBanksIntersect,
   pricingHeadline,
@@ -35,8 +44,6 @@ const draft = (over: Partial<PricingDraft> = {}): PricingDraft => ({
   volumePeriod: null,
   tiers: null,
   historical: null,
-  subscription: null,
-  promotion: null,
   startDate: '2026-11-10',
   endDate: null,
   ...over,
@@ -80,7 +87,10 @@ describe('fee engine (§5.2)', () => {
     expect(fee({ technique: 'fixed_fee', fixedFee: 1.25, mdrPct: null }, 500).fee).toBe(1.25);
     const usd = fee({ technique: 'fixed_fee', currency: 'USD', fixedFee: 0.5, mdrPct: null, usd: { fixedFeeUsd: 0.5, usdExchangeRate: 16000, localEquivalent: 8000, localEquivalentCurrency: 'IDR' } }, 100_000, {}, 'IDR');
     expect(usd.fee).toBe(8000);
-    expect(usd.breakdown.map((r) => r[0])).toEqual(['Fixed Fee (USD)', 'Exchange Rate', 'IDR Equivalent', 'Transaction Amount', 'Fee']);
+    expect(usd.breakdown.map((r) => r[0])).toEqual(['Fixed Fee (USD)', 'Exchange Rate', 'Rate Source', 'Transaction Amount', 'Fee']);
+    const daily = fee({ technique: 'fixed_fee', currency: 'USD', fixedFee: 0.5, mdrPct: null, usd: { fixedFeeUsd: 0.5, usdExchangeRate: 16000, localEquivalent: 8000, localEquivalentCurrency: 'IDR' } }, 100_000, { usdRate: { rate: 16_123.45, rateDate: '2026-11-06', expectedDate: '2026-11-06', fallback: false, source: 'Simulated (XE not connected)' } }, 'IDR');
+    expect(daily.fee).toBe(8062); // 8061.725 rounded half up to the whole rupiah
+    expect(daily.usd).toMatchObject({ fixedFeeUsd: 0.5, rate: 16_123.45, rateDate: '2026-11-06', fallback: false, localFee: 8062 });
   });
 
   it('Percentage + Fixed and Higher of (with the winner)', () => {
@@ -104,7 +114,7 @@ describe('fee engine (§5.2)', () => {
     expect(fee({ ...v, tiers: [tiers[1]] }, 100, { periodVolume: 10 })).toMatchObject({ fee: 0, warning: 'No matching tier found for the given volume.' });
   });
 
-  it('Historical Volume in both directions, and the default MDR with no history', () => {
+  it('Historical Volume (retired, shown in history only) in both directions, and the default MDR with no history', () => {
     const h = { referencePeriod: 'previous_month' as const, evaluationMetric: 'gmv' as const, volumeThreshold: 10_000_000, thresholdDirection: '>=' as const, resultingMdr: 1, resultingFixedFee: 0 as const, defaultMdr: 2, defaultFixedFee: 0 as const, targetPeriod: 'current_month' as const };
     const v = { technique: 'historical_volume' as const, mdrPct: null, historical: h };
     expect(fee(v, 100, { previousPeriodVolume: 10_000_000 }).fee).toBe(1);
@@ -121,25 +131,46 @@ describe('fee engine (§5.2)', () => {
     expect(money(1500, 'MYR')).toBe('MYR 1,500.00');
   });
 
-  it('subscription only charges no per-transaction fee', () => {
-    expect(fee({ technique: null, mdrPct: null, subscription: { monthlyFee: 100, currency: 'MYR' } }, 1000).fee).toBe(0);
+  it('no primary pricing charges nothing and warns', () => {
+    expect(fee({ technique: null, mdrPct: null }, 1000)).toMatchObject({ fee: 0, warning: 'No pricing applies.' });
   });
 });
 
-describe('secondary charges', () => {
-  it('unconditional promotion replaces the primary pricing during its dates only', () => {
-    const p = { type: 'unconditional' as const, mdrPct: 0.5, startDate: '2026-11-01', endDate: '2026-11-30' };
-    expect(promoMdr(p, '2026-11-15', 0)).toBe(0.5);
-    expect(promoMdr(p, '2026-12-01', 0)).toBeNull();
-    expect(fee({ mdrPct: 1.5, promotion: p }, 1000, { date: '2026-11-15' }).fee).toBe(5);
+const charge = (over: Partial<ChargeDraft> = {}): ChargeDraft => ({
+  kind: 'promotion', flow: 'payin', methodCode: 'fpx', subMerchantId: null, enabled: true, subscription: null,
+  promotion: { type: 'unconditional', mdrPct: 0.5 }, startDate: '2026-11-10', endDate: '2026-12-31', ...over,
+});
+let cseq = 0;
+const stored = (over: Partial<SecondaryCharge> = {}): SecondaryCharge => ({
+  ...charge(), id: `SC-${++cseq}`, applicationId: 'APP-1', version: 1, status: 'active', vaBanks: [], source: 'onboarding', editOf: null,
+  createdBy: 'x', createdById: 'u', createdRole: 'cs', createdAt: 0, approvedBy: null, approvedAt: null, rejectedBy: null, rejectedAt: null,
+  rejectionReason: null, cancelledBy: null, cancelledAt: null, ...over,
+});
+
+describe('secondary charges (PRD Feature 4)', () => {
+  it('unconditional promotion replaces the primary pricing, and applies with no primary pricing', () => {
+    const p = { type: 'unconditional' as const, mdrPct: 0.5 };
+    expect(promoMdr(p, 0)).toBe(0.5);
+    expect(fee({ mdrPct: 1.5 }, 1000, {}, 'MYR').fee).toBe(15);
+    expect(calculateFee({ ...version({ mdrPct: 1.5 }), localCurrency: 'MYR' }, { amount: 1000 }, p)).toMatchObject({ fee: 5, promotionApplied: true });
+    expect(calculateFee({ localCurrency: 'MYR', technique: null }, { amount: 1000 }, p).fee).toBe(5);
   });
 
-  it('conditional promotion: after the condition is met, the highest matching threshold wins', () => {
-    const p = { type: 'conditional' as const, mdrPct: 1, startDate: '2026-11-01', endDate: null, conditions: [{ op: '>=' as const, value: 1000, mdrPct: 1.2 }, { op: '>' as const, value: 5000, mdrPct: 0.8 }] };
-    expect(promoMdr(p, '2026-11-02', 999)).toBeNull();
-    expect(promoMdr(p, '2026-11-02', 1000)).toBe(1.2);
-    expect(promoMdr(p, '2026-11-02', 5000)).toBe(1.2);
-    expect(promoMdr(p, '2026-11-02', 5001)).toBe(0.8);
+  it('conditional promotion applies forward only; the highest threshold met wins', () => {
+    const p = { type: 'conditional' as const, mdrPct: 0, evaluationPeriod: 'monthly' as const, metric: 'gpv' as const, conditions: [{ op: '>=' as const, value: 1000, mdrPct: 1.2 }, { op: '>' as const, value: 5000, mdrPct: 0.8 }] };
+    expect(promoMdr(p, 999)).toBeNull();
+    expect(promoMdr(p, 1000)).toBe(1.2);
+    expect(promoMdr(p, 5000)).toBe(1.2);
+    expect(promoMdr(p, 5001)).toBe(0.8);
+    // Volume before this transaction is 999: this transaction pays the primary rate even though it crosses the threshold.
+    expect(calculateFee({ ...version({ mdrPct: 1.5 }), localCurrency: 'MYR' }, { amount: 100, promoVolume: 999 }, p).fee).toBe(1.5);
+    expect(calculateFee({ localCurrency: 'MYR', technique: null }, { amount: 100, promoVolume: 999 }, p)).toMatchObject({ fee: 0, warning: 'The promotion condition is not met and no primary pricing is set, so no fee applies.' });
+  });
+
+  it('evaluation periods are calendar months or quarters', () => {
+    expect(evaluationPeriodStart('2026-11-20', 'monthly')).toBe('2026-11-01');
+    expect(evaluationPeriodStart('2026-11-20', 'quarterly')).toBe('2026-10-01');
+    expect(evaluationPeriodStart('2026-03-31', 'quarterly')).toBe('2026-01-01');
   });
 
   it('subscription is charged on the 1st for the previous month', () => {
@@ -147,10 +178,62 @@ describe('secondary charges', () => {
     expect(nextSubscriptionCharge({ subscription: { monthlyFee: 100, currency: 'MYR' }, startDate: '2026-12-05', endDate: null }, '2026-11-10')).toBeNull();
   });
 
-  it('validates the secondary charges and subscription-only pricing', () => {
-    expect(validateSecondary(draft({ subscription: { monthlyFee: -1, currency: 'MYR' } })).map((i) => i.message)).toEqual(['Subscription fee cannot be negative']);
-    expect(validateSecondary(draft({ technique: null })).map((i) => i.message)).toEqual(['If the Primary Pricing Method is not configured, Subscription Fees must be configured.']);
-    expect(validateSecondary(draft({ promotion: { type: 'unconditional', mdrPct: -1, startDate: '2026-11-10', endDate: null } })).map((i) => i.message)).toEqual(['Promotional MDR cannot be negative']);
+  it('validates charges: fees, MDR, conditions and the promotion end date', () => {
+    const msgs = (d: ChargeDraft) => validateCharge(d).map((i) => i.message);
+    expect(msgs(charge({ kind: 'subscription', promotion: null, subscription: { monthlyFee: -1, currency: 'MYR' }, endDate: null }))).toEqual(['Subscription fee cannot be negative']);
+    expect(msgs(charge({ promotion: { type: 'unconditional', mdrPct: -1 } }))).toEqual(['Promotional MDR cannot be negative']);
+    expect(msgs(charge({ endDate: null }))).toEqual(['A promotion needs an end date']);
+    expect(msgs(charge({ promotion: { type: 'conditional', mdrPct: 0, conditions: [] } }))).toEqual(['Add at least one condition']);
+    expect(msgs(charge({ enabled: false, promotion: null, endDate: null }))).toEqual([]);
+  });
+
+  it('the sub-merchant charge wins over the merchant charge; a turned-off charge means none', () => {
+    const merchant = stored({ startDate: '2026-11-01' });
+    const sub = stored({ subMerchantId: 'SUB-1', promotion: { type: 'unconditional', mdrPct: 0.2 }, startDate: '2026-11-01' });
+    expect(chargeInEffect([merchant, sub], 'promotion', 'fpx', 'payin', '2026-11-15', 'SUB-1')?.id).toBe(sub.id);
+    expect(chargeInEffect([merchant, sub], 'promotion', 'fpx', 'payin', '2026-11-15', 'SUB-2')?.id).toBe(merchant.id);
+    expect(chargeInEffect([merchant, sub], 'promotion', 'fpx', 'payin', '2027-01-15', null)).toBeNull();
+    const off = stored({ enabled: false, promotion: null, startDate: '2026-11-01', endDate: null });
+    expect(chargeInEffect([off], 'promotion', 'fpx', 'payin', '2026-11-15', null)).toBeNull();
+  });
+});
+
+describe('USD closing rates (simulated)', () => {
+  it('uses the previous close; Saturday, Sunday and Monday use Friday', () => {
+    expect(closingDateFor('2026-11-11')).toBe('2026-11-10'); // Wed → Tue
+    expect(closingDateFor('2026-11-14')).toBe('2026-11-13'); // Sat → Fri
+    expect(closingDateFor('2026-11-15')).toBe('2026-11-13'); // Sun → Fri
+    expect(closingDateFor('2026-11-16')).toBe('2026-11-13'); // Mon → Fri
+  });
+
+  it('uses the corridor local date', () => {
+    const at = Date.UTC(2026, 10, 10, 17); // 17:00 UTC
+    expect(localDay(at, 'MY')).toBe('2026-11-11'); // 01:00 MYT
+    expect(localDay(at, 'ID')).toBe('2026-11-11'); // 00:00 WIB
+    expect(localDay(Date.UTC(2026, 10, 10, 16, 59), 'VN')).toBe('2026-11-10');
+  });
+
+  it('falls back to the latest available close and flags it', () => {
+    let gap: string | null = null;
+    for (let d = '2026-01-05', n = 0; n < 400 && !gap; n++) {
+      const day = new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+      const dow = new Date(`${day}T00:00:00Z`).getUTCDay();
+      if (dow >= 1 && dow <= 5 && simulatedClosingRate('MYR', day) === null) gap = day;
+    }
+    expect(gap).not.toBeNull();
+    const next = new Date(Date.parse(`${gap}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const dow = new Date(`${next}T00:00:00Z`).getUTCDay();
+    const usedDay = dow === 6 ? new Date(Date.parse(`${gap}T00:00:00Z`) + 3 * 86_400_000).toISOString().slice(0, 10) : next;
+    const r = usdRateFor('MYR', usedDay)!;
+    expect(r.expectedDate).toBe(gap);
+    expect(r.fallback).toBe(true);
+    expect(r.rateDate < gap!).toBe(true);
+    expect(r.source).toBe('Simulated (XE not connected)');
+  });
+
+  it('retired techniques are labelled as such', () => {
+    expect(techniqueLabel('historical_volume')).toBe('Historical Volume (retired)');
+    expect(techniqueLabel(null)).toBe('No primary pricing (retired)');
   });
 });
 
@@ -169,6 +252,8 @@ describe('validation (§4.2, §7.4, §7.5)', () => {
     expect(validatePrimary(draft({ technique: 'fixed_fee', fixedFee: 0 }), false).map((i) => i.message)).toEqual(['Fixed fee must be greater than 0']);
     expect(validatePrimary(draft({ technique: 'fixed_fee', currency: 'USD', fixedFee: 0 }), false).map((i) => i.message)).toEqual(['Fixed fee in USD must be greater than 0']);
     expect(validatePrimary(draft({ technique: 'variable_plus_fixed', fixedFee: -1 }), false).map((i) => i.message)).toEqual(['Fixed fee cannot be negative']);
+    expect(validatePrimary(draft({ technique: 'historical_volume', mdrPct: null }), false).map((i) => i.message)).toEqual(['Historical Volume pricing is no longer offered. Choose another pricing method.']);
+    expect(validatePrimary(draft({ technique: null, mdrPct: null }), false).map((i) => i.message)).toEqual(['Choose a pricing method. Subscription fees and promotions are set separately under Secondary charges.']);
   });
 
   it('warns above the usual maximum for the method', () => {
@@ -295,7 +380,7 @@ describe('pricingHeadline (summary block)', () => {
   it('shows the rate itself, with one line of context', () => {
     expect(pricingHeadline({ ...base, technique: 'variable_plus_fixed', mdrPct: 1.8, fixedFee: 0.5 })).toEqual({ value: '1.8% + MYR 0.5', sub: 'Per transaction' });
     expect(pricingHeadline({ ...base, technique: 'variable_rate', mdrPct: 1.5, minimumFee: 1 }).sub).toBe('Minimum fee MYR 1');
-    expect(pricingHeadline({ ...base, technique: null }).value).toBe('Subscription only');
+    expect(pricingHeadline({ ...base, technique: null }).value).toBe('No primary pricing');
   });
   it('gives volume tiers as a range', () => {
     const tiers = [

@@ -59,7 +59,7 @@ export class MerchantPricingTabs {
       const country = this.corridor.code();
       this.roles.role();
       void this.api.pricingApprovals(country).then(
-        (v) => this.waiting.set(v.items.filter((i) => i.version.status === 'pending_approval').length),
+        (v) => this.waiting.set(v.items.filter((i) => i.version.status === 'pending_approval').length + (v.charges ?? []).filter((c) => c.charge.status === 'pending_approval').length),
         () => this.waiting.set(0),
       );
     });

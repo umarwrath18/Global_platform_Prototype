@@ -86,6 +86,9 @@
   @if (open(); as o) {
     <app-pricing-decision-sheet [item]="o.item" [canDecide]="roles.role() === 'finops'" [startWith]="o.start" (decided)="onDecided($event.text)" (failed)="onFailed($event)" (closed)="open.set(null)" />
   }
+  @if (openCharge(); as o) {
+    <app-charge-decision-sheet [item]="o.item" [canDecide]="roles.role() === 'finops'" [startWith]="o.start" (decided)="onDecided($event.text)" (failed)="onFailed($event)" (closed)="openCharge.set(null)" />
+  }
 
   @if (toast(); as t) {
     <div class="p-toast" [class.danger]="t.tone === 'danger'" role="status"><app-icon [name]="t.tone === 'success' ? 'check-circle' : 'alert-circle'" [size]="18" />{{ t.text }}</div>

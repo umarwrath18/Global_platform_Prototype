@@ -127,7 +127,7 @@ type Call = (method: string, path: string, body?: unknown, role?: StaffRole) => 
 
 /** A Percentage pricing draft for tests (today, open-ended). */
 export function percentageDraft(methodCode: string, mdrPct: number, startDate: string, flow: 'payin' | 'payout' = 'payin', over: Partial<PricingDraft> = {}): PricingDraft {
-  return { flow, methodCode, vaBanks: [], technique: 'variable_rate', currency: '', mdrPct, fixedFee: null, minimumFee: 0, volumePeriod: null, tiers: null, historical: null, subscription: null, promotion: null, startDate, endDate: null, ...over };
+  return { flow, methodCode, vaBanks: [], technique: 'variable_rate', currency: '', mdrPct, fixedFee: null, minimumFee: 0, volumePeriod: null, tiers: null, historical: null, startDate, endDate: null, ...over };
 }
 
 /**

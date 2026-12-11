@@ -9,9 +9,7 @@ import {
   DraftIssue,
   FLOW_LABEL,
   fmtSlash,
-  HistoricalConfig,
   mdrWarnings,
-  METRIC_LABEL,
   money,
   overlapMessage,
   periodText,
@@ -22,17 +20,11 @@ import {
   PricingVersion,
   ProductFlow,
   ProductPricingView,
-  PromoCondition,
-  Promotion,
-  REFERENCE_PERIOD_LABEL,
-  ReferencePeriod,
   techniqueLabel,
   TECHNIQUES,
   usesVaBanks,
   VA_BANKS,
   validatePrimary,
-  validateSecondary,
-  VolumeMetric,
   VOLUME_PERIOD_LABEL,
   VolumePeriod,
   VolumeTier,
@@ -63,9 +55,10 @@ const DEFAULT_TIERS: VolumeTier[] = [
 const n = (v: string): number | null => (v.trim() === '' ? null : Number(v.replace(/,/g, '')));
 
 /**
- * The MID pricing editor (Pricing Engine §7.4 with the §8.5 differences): inline under the pricing
- * table, Scope → Technique → Configure Rules → Summary, then Secondary Charges. Editing keeps the
- * scope and technique of the version it replaces. The server re-checks everything.
+ * The MID primary pricing editor (Pricing Engine §7.4 with the §8.5 differences): Scope → Technique →
+ * Configure Rules → Summary, then save (onboarding) or submit for FinOps approval. Subscription fees
+ * and promotions are set separately (Secondary charges). Editing keeps the scope and technique of the
+ * version it replaces. The server re-checks everything.
  */
 @Component({
   selector: 'app-pricing-editor',
@@ -97,14 +90,10 @@ export class PricingEditor implements OnInit, AfterViewInit {
   protected readonly flowLabel = FLOW_LABEL;
   protected readonly vaBankList = VA_BANKS;
   protected readonly volumePeriods = Object.entries(VOLUME_PERIOD_LABEL) as [VolumePeriod, string][];
-  protected readonly referencePeriods = Object.entries(REFERENCE_PERIOD_LABEL) as [ReferencePeriod, string][];
-  protected readonly metrics = Object.entries(METRIC_LABEL) as [VolumeMetric, string][];
-  protected readonly promoMetrics: [VolumeMetric, string][] = [['gpv', 'GPV'], ['gmv', 'GMV'], ['transaction_count', 'Transaction Count']];
   protected readonly techniqueLabel = techniqueLabel;
   protected readonly slash = fmtSlash;
   protected readonly money = money;
 
-  protected readonly phase = signal<'primary' | 'secondary'>('primary');
   protected readonly step = signal(0);
   protected readonly errors = signal<string[]>([]);
   protected readonly overlap = signal<string | null>(null);
@@ -130,7 +119,7 @@ export class PricingEditor implements OnInit, AfterViewInit {
   protected readonly subMerchantId = signal('');
   protected readonly vaBanks = signal<string[]>([]);
   protected readonly vaOpen = signal(false);
-  // Technique (null = no primary pricing: subscription only)
+  // Technique
   protected readonly technique = signal<PricingTechnique | null>('variable_rate');
   // Rules (as typed)
   protected readonly mdr = signal('1.5');
@@ -139,30 +128,12 @@ export class PricingEditor implements OnInit, AfterViewInit {
   protected readonly currency = signal('');
   protected readonly volumePeriod = signal<VolumePeriod>('monthly');
   protected readonly tiers = signal<{ min: string; max: string; mdr: string; fee: string }[]>([]);
-  protected readonly refPeriod = signal<ReferencePeriod>('previous_month');
-  protected readonly metric = signal<VolumeMetric>('gmv');
-  protected readonly threshold = signal('10000000');
-  protected readonly direction = signal<'>=' | '<'>('>=');
-  protected readonly resultingMdr = signal('1.5');
-  protected readonly defaultMdr = signal('1.5');
   protected readonly startDate = signal('');
   protected readonly endChecked = signal(false);
   protected readonly endDate = signal('');
   // Calculator
   protected readonly calcAmount = signal('100000');
   protected readonly calcVolume = signal('500000');
-  // Secondary charges
-  protected readonly subOn = signal(false);
-  protected readonly subFee = signal('0');
-  protected readonly promoOn = signal(false);
-  protected readonly promoType = signal<Promotion['type']>('unconditional');
-  protected readonly promoMdr = signal('1.0');
-  protected readonly promoStart = signal('');
-  protected readonly promoEnd = signal('');
-  protected readonly promoPeriod = signal<'monthly' | 'weekly'>('monthly');
-  protected readonly promoMetric = signal<VolumeMetric>('gpv');
-  protected readonly conditions = signal<{ op: '>=' | '>'; value: string; mdr: string }[]>([{ op: '>=', value: '10000000', mdr: '1.0' }]);
-
   protected readonly editing = computed<PricingVersion | null>(() => {
     const id = this.preset().editOf;
     return id ? (this.view().versions.find((v) => v.id === id) ?? null) : null;
@@ -188,7 +159,7 @@ export class PricingEditor implements OnInit, AfterViewInit {
   protected readonly title = computed(() =>
     this.cost()
       ? this.editing() ? `Change cost pricing (new version of v${this.editing()!.version})` : 'Set cost pricing'
-      : this.phase() === 'secondary' ? 'Configure Secondary Charges' : this.editing() ? `Edit Pricing (new version of v${this.editing()!.version})` : 'Configure Primary Pricing',
+      : this.editing() ? `Edit Pricing (new version of v${this.editing()!.version})` : 'Configure Primary Pricing',
   );
   protected readonly settlement = computed(() => (this.flow() === 'payin' ? (this.view().config.settlement[this.methodCode()] ?? null) : null));
   protected readonly usd = computed(() => this.technique() === 'fixed_fee' && this.currency() === 'USD');
@@ -197,10 +168,6 @@ export class PricingEditor implements OnInit, AfterViewInit {
   /** The draft as the server will receive it. */
   protected readonly draft = computed<PricingDraft>(() => {
     const t = this.technique();
-    const historical: HistoricalConfig | null =
-      t === 'historical_volume'
-        ? { referencePeriod: this.refPeriod(), evaluationMetric: this.metric(), volumeThreshold: n(this.threshold()) ?? NaN, thresholdDirection: this.direction(), resultingMdr: n(this.resultingMdr()) ?? NaN, resultingFixedFee: 0, defaultMdr: n(this.defaultMdr()) ?? NaN, defaultFixedFee: 0, targetPeriod: 'current_month' }
-        : null;
     return {
       flow: this.flow(),
       methodCode: this.methodCode(),
@@ -213,17 +180,7 @@ export class PricingEditor implements OnInit, AfterViewInit {
       minimumFee: t === 'variable_rate' || t === 'higher_of' ? (n(this.minimumFee()) ?? 0) : null,
       volumePeriod: t === 'volume_based' ? this.volumePeriod() : null,
       tiers: t === 'volume_based' ? this.tiers().map((x) => ({ minVolume: n(x.min) ?? NaN, maxVolume: n(x.max), mdrPct: n(x.mdr) ?? NaN, fixedFee: n(x.fee) ?? 0 })) : null,
-      historical,
-      subscription: this.subOn() ? { monthlyFee: n(this.subFee()) ?? NaN, currency: this.local() } : null,
-      promotion: this.promoOn()
-        ? {
-            type: this.promoType(),
-            mdrPct: n(this.promoMdr()) ?? NaN,
-            startDate: this.promoStart(),
-            endDate: this.promoEnd() || null,
-            ...(this.promoType() === 'conditional' ? { evaluationPeriod: this.promoPeriod(), metric: this.promoMetric(), conditions: this.conditions().map((c): PromoCondition => ({ op: c.op, value: n(c.value) ?? NaN, mdrPct: n(c.mdr) ?? NaN })) } : {}),
-          }
-        : null,
+      historical: null,
       startDate: this.startDate(),
       endDate: this.endChecked() ? this.endDate() || null : null,
     };
@@ -239,21 +196,20 @@ export class PricingEditor implements OnInit, AfterViewInit {
     return c.kind === 'supersession' ? c.message : null;
   });
   protected readonly warnings = computed(() => mdrWarnings(this.draft(), this.method() ?? undefined));
-  protected readonly summary = computed(() => pricingSummary({ ...this.draft(), usd: this.usd() ? { fixedFeeUsd: n(this.fixedFee()) ?? 0, usdExchangeRate: this.view().usdRate, localEquivalent: this.localEquivalent(), localEquivalentCurrency: this.local() } : null }));
+  protected readonly summary = computed(() => pricingSummary({ ...this.draft(), usd: this.usdInfo() }));
   protected readonly period = computed(() => periodText(this.draft()).replace('Ongoing', 'Present'));
-  protected readonly needsVolume = computed(() => this.technique() === 'volume_based' || this.technique() === 'historical_volume' || (this.promoOn() && this.promoType() === 'conditional'));
+  protected readonly needsVolume = computed(() => this.technique() === 'volume_based');
   protected readonly calc = computed(() => {
     const d = this.draft();
     const amount = n(this.calcAmount()) ?? 0;
     const volume = n(this.calcVolume()) ?? 0;
-    return calculateFee(
-      { ...d, usd: this.usd() ? { fixedFeeUsd: d.fixedFee ?? 0, usdExchangeRate: this.view().usdRate, localEquivalent: this.localEquivalent(), localEquivalentCurrency: this.local() } : null, localCurrency: this.local(), promotion: this.phase() === 'secondary' ? d.promotion : null },
-      { amount, periodVolume: volume, previousPeriodVolume: volume, date: this.startDate() || this.view().today },
-    );
+    return calculateFee({ ...d, usd: this.usdInfo(), localCurrency: this.local() }, { amount, periodVolume: volume, date: this.startDate() || this.view().today, usdRate: this.view().usdRateInfo });
   });
 
   // ------------------------------------------------- summary step (same patterns as the detail sheets)
-  private readonly usdInfo = computed(() => (this.usd() ? { fixedFeeUsd: n(this.fixedFee()) ?? 0, usdExchangeRate: this.view().usdRate, localEquivalent: this.localEquivalent(), localEquivalentCurrency: this.local() } : null));
+  private readonly usdInfo = computed(() =>
+    this.usd() ? { fixedFeeUsd: n(this.fixedFee()) ?? 0, usdExchangeRate: this.view().usdRate, localEquivalent: this.localEquivalent(), localEquivalentCurrency: this.local(), rateDate: this.view().usdRateInfo?.rateDate, rateSource: this.view().usdRateInfo?.source } : null,
+  );
   /** The rate itself and one line of context, for the summary block. */
   protected readonly headline = computed(() => pricingHeadline({ ...this.draft(), usd: this.usdInfo() }));
   /** The version being edited, as a summary block (it stays in effect until the new one starts). */
@@ -303,7 +259,6 @@ export class PricingEditor implements OnInit, AfterViewInit {
     this.currency.set(this.local());
     this.tiers.set(DEFAULT_TIERS.map((t) => ({ min: String(t.minVolume), max: t.maxVolume === null ? '' : String(t.maxVolume), mdr: String(t.mdrPct), fee: String(t.fixedFee) })));
     this.startDate.set(this.view().today);
-    this.promoStart.set(this.view().today);
     this.flow.set(p.flow);
     const e = this.editing();
     if (e) {
@@ -334,31 +289,9 @@ export class PricingEditor implements OnInit, AfterViewInit {
     if (e.minimumFee !== null) this.minimumFee.set(String(e.minimumFee));
     if (e.volumePeriod) this.volumePeriod.set(e.volumePeriod);
     if (e.tiers) this.tiers.set(e.tiers.map((t) => ({ min: String(t.minVolume), max: t.maxVolume === null ? '' : String(t.maxVolume), mdr: String(t.mdrPct), fee: String(t.fixedFee) })));
-    if (e.historical) {
-      this.refPeriod.set(e.historical.referencePeriod);
-      this.metric.set(e.historical.evaluationMetric);
-      this.threshold.set(String(e.historical.volumeThreshold));
-      this.direction.set(e.historical.thresholdDirection);
-      this.resultingMdr.set(String(e.historical.resultingMdr));
-      this.defaultMdr.set(String(e.historical.defaultMdr));
-    }
     if (e.endDate) {
       this.endChecked.set(true);
       this.endDate.set(e.endDate);
-    }
-    if (e.subscription) {
-      this.subOn.set(true);
-      this.subFee.set(String(e.subscription.monthlyFee));
-    }
-    if (e.promotion) {
-      this.promoOn.set(true);
-      this.promoType.set(e.promotion.type);
-      this.promoMdr.set(String(e.promotion.mdrPct));
-      this.promoStart.set(e.promotion.startDate);
-      this.promoEnd.set(e.promotion.endDate ?? '');
-      if (e.promotion.evaluationPeriod) this.promoPeriod.set(e.promotion.evaluationPeriod);
-      if (e.promotion.metric) this.promoMetric.set(e.promotion.metric);
-      if (e.promotion.conditions) this.conditions.set(e.promotion.conditions.map((c) => ({ op: c.op, value: String(c.value), mdr: String(c.mdrPct) })));
     }
   }
 
@@ -371,9 +304,9 @@ export class PricingEditor implements OnInit, AfterViewInit {
     this.cancel();
   }
 
-  /** True once past step 1 or in Phase 2, so closing it would lose work. */
+  /** True once past step 1, so closing it would lose work. */
   hasProgress() {
-    return !this.done() && (this.step() > 0 || this.phase() === 'secondary');
+    return !this.done() && this.step() > 0;
   }
 
   // ------------------------------------------------------------ scope
@@ -428,20 +361,6 @@ export class PricingEditor implements OnInit, AfterViewInit {
     return !last || last.max.trim() !== '';
   });
 
-  // ------------------------------------------------------------ secondary
-
-  protected setCondition(i: number, key: 'op' | 'value' | 'mdr', value: string) {
-    this.conditions.update((list) => list.map((c, j) => (j === i ? { ...c, [key]: value } : c)) as typeof list);
-  }
-
-  protected addCondition() {
-    this.conditions.update((list) => [...list, { op: '>=', value: '', mdr: '1.0' }]);
-  }
-
-  protected removeCondition(i: number) {
-    this.conditions.update((list) => list.filter((_, j) => j !== i));
-  }
-
   // ------------------------------------------------------------ navigation
 
   protected readonly canNext = computed(() => (this.step() === 0 ? !!this.method() : true));
@@ -483,32 +402,14 @@ export class PricingEditor implements OnInit, AfterViewInit {
     queueMicrotask(() => this.host.nativeElement.querySelector<HTMLElement>('#pe-start')?.focus());
   }
 
-  protected toSecondary() {
-    this.errors.set([]);
-    this.phase.set('secondary');
-    queueMicrotask(() => this.host.nativeElement.querySelector<HTMLElement>('.editor-body input')?.focus());
-  }
-
-  protected backToPrimary() {
-    this.errors.set([]);
-    this.phase.set('primary');
-    this.step.set(2);
-  }
-
   protected cancel() {
     if (this.hasProgress()) this.askDiscard.set(true);
     else this.closed.emit();
   }
 
-  /** "Skip – No Secondary Charges" submits without them; the main button submits what's configured. */
-  protected async submit(skipSecondary = false) {
-    if (skipSecondary) {
-      this.subOn.set(false);
-      this.promoOn.set(false);
-    }
-    const issues = validateSecondary(this.draft());
-    this.errors.set([...new Set(issues.map((i) => i.message))]);
-    if (issues.length) return;
+  /** Saves (onboarding) or submits for FinOps approval from the Summary step. */
+  protected async submit() {
+    this.errors.set([]);
     await this.send();
   }
 

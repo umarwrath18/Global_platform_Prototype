@@ -1,4 +1,4 @@
-import { calculateFee, deactivationFor, PricingVersion, resolvePricing, roundFee, todayIso } from '../merchants/products';
+import { calculateFee, chargeInEffect, chargeSummary, deactivationFor, evaluationPeriodStart, FeeResult, localDay, PricingVersion, resolvePricing, roundFee, todayIso, usdRateFor } from '../merchants/products';
 import { PaymentType, paymentTypeOf, TxnFlow, TxnStatus } from '../transactions/transactions';
 import type { TxnSource } from './merchant-server';
 
@@ -76,7 +76,20 @@ export interface TxnRecord {
   amount: number;
   /** Fee charged once Successful (null when no pricing applies). */
   fee: number | null;
-  pricing: { versionId: string; version: number; level: 'merchant' | 'sub_merchant'; technique: PricingVersion['technique']; summary: PricingVersion; feeText: string } | null;
+  /**
+   * What priced it. `versionId`/`summary` are null when only a promotion applied (no primary pricing).
+   * `promotion`: the promotional MDR that replaced the primary pricing. `usd`: USD fixed fee traceability (FR-05).
+   */
+  pricing: {
+    versionId: string | null;
+    version: number | null;
+    level: 'merchant' | 'sub_merchant';
+    technique: PricingVersion['technique'];
+    summary: PricingVersion | null;
+    feeText: string;
+    promotion?: { chargeId: string; version: number; text: string } | null;
+    usd?: FeeResult['usd'];
+  } | null;
   channel: string;
   description: string | null;
   customer: { name?: string; email?: string; phone?: string; reference?: string; ip?: string; device?: string };
@@ -154,6 +167,7 @@ export function generateTables(sources: TxnSource[], now: number): TxnTables {
   for (const src of sources) {
     const invoiceStyle = hash(src.gmid) % 2 === 0 ? 'INV' : 'ORD';
     const volume = new Map<string, number>(); // month-to-date successful volume per method
+    const promoVolume = new Map<string, number>(); // promotion metric per scope and evaluation period
     let seq = 0;
     for (let d = HISTORY_DAYS - 1; d >= 0; d--) {
       const dayStart = new Date(todayStart);
@@ -169,7 +183,7 @@ export function generateTables(sources: TxnSource[], now: number): TxnTables {
         for (const at of times) {
           if (!src.midDemo && at < src.midIssuedAt) continue;
           seq++;
-          const made = makeTxn(src, flow, at, seq, ymd, invoiceStyle, rand, volume, tables);
+          const made = makeTxn(src, flow, at, seq, ymd, invoiceStyle, rand, volume, tables, promoVolume);
           if (!made) continue;
           tables[flow].push(made.row);
           tables.details[made.detail.type].set(made.row.id, made.detail);
@@ -183,7 +197,7 @@ export function generateTables(sources: TxnSource[], now: number): TxnTables {
   return tables;
 }
 
-function makeTxn(src: TxnSource, flow: TxnFlow, at: number, seq: number, ymd: string, invoiceStyle: string, rand: () => number, volume: Map<string, number>, tables: TxnTables): { row: TxnRecord; detail: TxnDetailRecord } | null {
+function makeTxn(src: TxnSource, flow: TxnFlow, at: number, seq: number, ymd: string, invoiceStyle: string, rand: () => number, volume: Map<string, number>, tables: TxnTables, promoVolume = new Map<string, number>()): { row: TxnRecord; detail: TxnDetailRecord } | null {
   const day = todayIso(at);
   // Sub-merchants take pay-ins; payouts are made by the MID (sub-merchants settle into the parent's account).
   const subs = flow === 'payin' ? src.subMerchants.filter((s) => s.demo || s.issuedAt <= at) : [];
@@ -230,8 +244,10 @@ function makeTxn(src: TxnSource, flow: TxnFlow, at: number, seq: number, ymd: st
 
   // Pricing in effect on the day (§7.9); none → stopped by Mobi (decision Q9: block the transaction).
   const resolved = resolvePricing(src.versions, method.methodCode, day, flow, sub?.id ?? null);
+  // An approved promotion in effect can price a transaction even with no primary pricing (PRD F4 FR-10).
+  const promo = chargeInEffect(src.charges ?? [], 'promotion', method.methodCode, flow, day, sub?.id ?? null);
   let reason: [string, string, string] | null = null;
-  if (!resolved) {
+  if (!resolved && !promo) {
     outcome = 'failed';
     failStage = 'mobi';
     reason = ['MOBI-PRICING', 'No pricing in effect', 'This payment method is not available.'];
@@ -272,12 +288,38 @@ function makeTxn(src: TxnSource, flow: TxnFlow, at: number, seq: number, ymd: st
   // Fee from the pricing version in effect that day (fee engine contract, §9).
   let fee: number | null = null;
   let pricing: TxnRecord['pricing'] = null;
-  if (resolved) {
+  if (resolved || promo) {
     const key = method.methodCode;
-    const res = calculateFee({ ...resolved.version, localCurrency: cur }, { amount, date: day, periodVolume: volume.get(key) ?? 0, previousPeriodVolume: null });
+    // Promotion volume so far in its month or quarter, before this transaction (forward only).
+    const p = promo?.promotion ?? null;
+    const promoKeys = p ? [`${flow}:${key}:${promo!.subMerchantId ?? '*'}`] : [];
+    const periodKey = (k: string, period = p?.evaluationPeriod ?? 'monthly', count = p?.metric === 'transaction_count') => `${k}|${evaluationPeriodStart(day, period)}|${count ? 'count' : 'value'}`;
+    const soFar = promoKeys.length ? (promoVolume.get(periodKey(promoKeys[0])) ?? 0) : 0;
+    const usdRate = resolved?.version.usd ? usdRateFor(cur, localDay(at, src.country)) : null;
+    const res = calculateFee(resolved ? { ...resolved.version, localCurrency: cur } : { localCurrency: cur, technique: null }, { amount, date: day, periodVolume: volume.get(key) ?? 0, promoVolume: soFar, previousPeriodVolume: null, usdRate }, p);
     fee = roundFee(res.fee, cur);
-    pricing = { versionId: resolved.version.id, version: resolved.version.version, level: resolved.level, technique: resolved.version.technique, summary: resolved.version, feeText: res.explanation };
-    if (outcome === 'successful') volume.set(key, (volume.get(key) ?? 0) + amount);
+    pricing = {
+      versionId: resolved?.version.id ?? null,
+      version: resolved?.version.version ?? null,
+      level: resolved?.level ?? (promo!.subMerchantId ? 'sub_merchant' : 'merchant'),
+      technique: resolved?.version.technique ?? null,
+      summary: resolved?.version ?? null,
+      feeText: res.explanation,
+      promotion: res.promotionApplied && promo ? { chargeId: promo.id, version: promo.version, text: chargeSummary(promo) } : null,
+      usd: res.usd ?? null,
+    };
+    if (outcome === 'successful') {
+      volume.set(key, (volume.get(key) ?? 0) + amount);
+      // Every scope the promotion could be measured at: the sub-merchant's own and the whole MID.
+      for (const k of new Set([`${flow}:${key}:${sub?.id ?? '*'}`, `${flow}:${key}:*`])) {
+        for (const period of ['monthly', 'quarterly'] as const) {
+          for (const count of [false, true]) {
+            const pk = periodKey(k, period, count);
+            promoVolume.set(pk, (promoVolume.get(pk) ?? 0) + (count ? 1 : amount));
+          }
+        }
+      }
+    }
   }
 
   const names = NAMES[src.country] ?? NAMES['MY'];

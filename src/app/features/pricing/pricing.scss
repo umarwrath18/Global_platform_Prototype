@@ -577,3 +577,8 @@
     text-decoration: underline;
   }
 }
+
+/* MDR History: the configuration in effect today. */
+.current-row td:first-child {
+  box-shadow: inset 3px 0 0 var(--success, #16a34a);
+}

@@ -4,12 +4,13 @@ import { ApprovalItem, ApprovalsView } from '../../core/merchants/change-request
 import { MerchantApi, MerchantClientError, toMerchantError } from '../../core/merchants/merchant-api.service';
 import { STAFF_ROLE_LABEL } from '../../core/merchants/merchant-models';
 import { ONBOARDING_COUNTRIES } from '../../core/merchants/onboarding-config';
-import { PricingApprovalItem } from '../../core/merchants/products';
+import { ChargeApprovalItem, PricingApprovalItem } from '../../core/merchants/products';
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
 import { Icon } from '../../shared/icon';
 import { fmtDateTime } from '../../shared/merchant-ui';
 import { Pager, pageOf } from '../../shared/pager';
 import { PricingDecisionSheet } from '../pricing/pricing-decision-sheet';
+import { ChargeDecisionSheet } from '../pricing/charge-decision-sheet';
 
 type Kind = ApprovalItem['kind'];
 type View = 'mine' | 'open' | 'decided';
@@ -30,7 +31,7 @@ const STATUS: Record<ApprovalItem['status'], { label: string; tone: string }> = 
 @Component({
   selector: 'app-approvals',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Icon, Pager, PricingDecisionSheet],
+  imports: [RouterLink, Icon, Pager, PricingDecisionSheet, ChargeDecisionSheet],
   templateUrl: './approvals.html',
   styleUrl: './approvals.scss',
 })
@@ -48,6 +49,9 @@ export class Approvals {
   protected readonly page = signal(0);
   protected readonly pageSize = signal(25);
   protected readonly open = signal<{ item: PricingApprovalItem; start: 'approve' | 'reject' | null } | null>(null);
+  /** Subscription fee and promotion changes (decided in their own sheet). */
+  protected readonly charges = signal<ChargeApprovalItem[]>([]);
+  protected readonly openCharge = signal<{ item: ChargeApprovalItem; start: 'approve' | 'reject' | null } | null>(null);
   protected readonly toast = signal<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
   protected readonly kindLabel = KIND_LABEL;
@@ -92,9 +96,12 @@ export class Approvals {
       const [view, pricing] = await Promise.all([this.api.getApprovals(), this.api.pricingApprovals()]);
       this.view.set(view);
       this.pricing.set(pricing.items);
+      this.charges.set(pricing.charges ?? []);
       if (openPricing) {
         const item = pricing.items.find((p) => p.version.id === openPricing);
+        const charge = (pricing.charges ?? []).find((c) => c.charge.id === openPricing);
         if (item) this.open.set({ item, start: null });
+        else if (charge) this.openCharge.set({ item: charge, start: null });
       }
     } catch (e) {
       this.error.set(toMerchantError(e));
@@ -120,7 +127,9 @@ export class Approvals {
   protected review(i: ApprovalItem, start: 'approve' | 'reject' | null = null) {
     if (i.kind === 'pricing') {
       const item = this.pricing().find((p) => p.version.id === i.id);
+      const charge = this.charges().find((c) => c.charge.id === i.id);
       if (item) this.open.set({ item, start });
+      else if (charge) this.openCharge.set({ item: charge, start });
       return;
     }
     void this.router.navigate(i.link, { queryParams: i.query ?? undefined });
@@ -128,12 +137,14 @@ export class Approvals {
 
   protected async onDecided(text: string) {
     this.open.set(null);
+    this.openCharge.set(null);
     this.flash('success', text);
     await this.load();
   }
 
   protected onFailed(text: string) {
     this.open.set(null);
+    this.openCharge.set(null);
     this.flash('danger', text);
   }
 

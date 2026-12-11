@@ -418,8 +418,8 @@ export class PartnerPage {
       applicationId: `${x.host.id}:${country}`, merchantId: x.host.id, merchantName: x.host.name, mid: null, country, countryName: cfg.name, currency: cfg.currency,
       status: 'operational', mode: 'change', suspended: false, notice: '', inferred: false, methods,
       config: { applicationId: `${x.host.id}:${country}`, products: methods.map((m) => ({ methodCode: m.code, flow: m.flow, enabled: true })), settlement: {}, revision: 0, savedAt: null, savedBy: null },
-      versions, subMerchants: [], gaps: [], gapCount: 0, can: { editProducts: false, editPricing: true, decidePricing: false, deactivate: false }, productsMessage: null, pricingMessage: null,
-      usdRate: 1, today: x.today, now: Date.now(),
+      versions, charges: [], subMerchants: [], gaps: [], gapCount: 0, can: { editProducts: false, editPricing: true, decidePricing: false, deactivate: false }, productsMessage: null, pricingMessage: null,
+      usdRate: 1, usdRateInfo: null, today: x.today, now: Date.now(),
     };
     this.costFor.set({
       view,

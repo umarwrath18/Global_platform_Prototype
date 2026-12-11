@@ -35,7 +35,8 @@ import {
   StaffRole,
 } from '../merchants/merchant-models';
 import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } from '../merchants/onboarding-config';
-import { fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, secondarySummary, todayIso } from '../merchants/products';
+import { chargeInEffect, chargeSummary, fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, SecondaryCharge, todayIso } from '../merchants/products';
+import { cancelCharge, chargesOf, checkChargeDecision, decideCharge, setCharge } from './secondary-charges';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
 import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, seesNotification } from '../merchants/merchant-models';
 import type { DemoEmail, MerchantAccess } from './auth-server';
@@ -90,7 +91,7 @@ export interface MerchantDb {
   version: number;
   /** Highest data upgrade applied (absent = before entities and MIDs). See merchant-migrations.ts. */
   schemaRevision?: number;
-  seq: { merchant: number; application: number; notification: number; entity?: number; mid?: number; mccRequest?: number; pricing?: number; pricingAudit?: number; changeRequest?: number; deactivation?: number; suspension?: number; termination?: number; blockEntry?: number };
+  seq: { merchant: number; application: number; notification: number; entity?: number; mid?: number; mccRequest?: number; pricing?: number; pricingAudit?: number; changeRequest?: number; deactivation?: number; charge?: number; suspension?: number; termination?: number; blockEntry?: number };
   merchants: MerchantRecord[];
   applications: CountryApplication[];
   notifications: PortalNotification[];
@@ -104,6 +105,10 @@ export interface MerchantDb {
   /** Product & Payment Config per application; absent until products are first saved. */
   productConfigs?: ProductConfig[];
   pricingVersions?: PricingVersion[];
+  /** Subscription fees and promotions (PRD Features 3, 4), set separately from primary pricing. */
+  secondaryCharges?: SecondaryCharge[];
+  /** Keys of pricing alerts already sent (one per scope per day). */
+  pricingAlerts?: string[];
   /** Append-only MDR audit log (Pricing Engine §7.10). */
   pricingAudit?: PricingAuditEvent[];
   /** Change requests after Risk approval (profile identity and country details). */
@@ -154,6 +159,8 @@ export interface TxnSource {
   products: { methodCode: string; methodName: string; flow: 'payin' | 'payout' }[];
   settlement: Record<string, string>;
   versions: PricingVersion[];
+  /** Subscription fees and promotions (only approved ones are ever in effect). */
+  charges?: SecondaryCharge[];
   deactivations: NonNullable<ProductConfig['deactivations']>;
   subMerchants: { id: string; name: string; mid: string; issuedAt: number; demo: boolean }[];
   /** Suspension windows: new pay-ins / payouts in [from, to) fail at Mobi; settlementHeld while held now. */
@@ -406,6 +413,21 @@ export class MerchantServer {
           return ok(this.productAction(id, caller, role, (ctx) => ({ deactivation: action === 'cancel' ? cancelDeactivation(ctx, subId) : reactivateMethod(ctx, subId) })));
         }
         if (id && sub === 'pricing' && subId && action === 'cancel' && m === 'POST') return ok(this.productAction(id, caller, role, (ctx) => ({ version: cancelPricing(ctx, subId, body) })));
+        if (id && sub === 'charges' && !subId && m === 'POST') return ok(this.productAction(id, caller, role, (ctx) => ({ charge: setCharge(ctx, body) })), 201);
+        if (id && sub === 'charges' && subId && action === 'cancel' && m === 'POST') return ok(this.productAction(id, caller, role, (ctx) => ({ charge: cancelCharge(ctx, subId, body) })));
+        if (id && sub === 'charges' && subId && action === 'decision' && m === 'POST') {
+          // Same order as pricing decisions: checks, then the approver's own MFA code, then the decision.
+          const db = this.load();
+          checkChargeDecision(this.productContext(db, this.findApplication(db, id), caller, role), subId, body);
+          if (!this.opts.auth.verifyCode) fail(503, 'SERVICE_UNAVAILABLE', { message: 'Re-authentication is not available.' });
+          try {
+            await this.opts.auth.verifyCode!(token, body?.code);
+          } catch (e: any) {
+            if (e && typeof e.status === 'number' && e.body) return { status: e.status, body: e.body };
+            throw e;
+          }
+          return ok(this.productAction(id, caller, role, (ctx) => ({ charge: decideCharge(ctx, subId, body) })));
+        }
         if (id && sub === 'pricing' && subId && action === 'decision' && m === 'POST') {
           // Checks first, then re-authentication with the approver's own MFA code, then the decision.
           const db = this.load();
@@ -501,7 +523,7 @@ export class MerchantServer {
         if (!corridor && (id === 'merchants' || id === 'sub-merchants' || id === 'history')) fail(422, 'COUNTRY_NOT_SUPPORTED', { message: 'Choose a corridor: Malaysia, Indonesia or Vietnam.' });
         if (id === 'merchants') return ok(merchantPricingList(this.load(), role, corridor!, this.now()));
         if (id === 'sub-merchants') return ok(subMerchantPricing(this.load(), corridor!, this.now()));
-        if (id === 'history') return ok(mdrHistory(this.load(), corridor!));
+        if (id === 'history') return ok(mdrHistory(this.load(), corridor!, this.now()));
       }
       if (resource === 'pricing' && id === 'audit' && !sub && m === 'GET') return ok(pricingAuditLog(this.load()));
       if (resource === 'notifications') {
@@ -2192,7 +2214,7 @@ export class MerchantServer {
                   settlement: p.flow === 'payin' ? (state.config.settlement[p.methodCode] ?? null) : null,
                   pricing: v ? pricingSummary(v) : null,
                   effective: v ? periodText(v) : null,
-                  extras: v ? secondarySummary(v) || null : null,
+                  extras: [chargeInEffect(chargesOf(db, app.id), 'subscription', p.methodCode, p.flow, today, null), chargeInEffect(chargesOf(db, app.id), 'promotion', p.methodCode, p.flow, today, null)].filter((c): c is SecondaryCharge => !!c).map(chargeSummary).join(' · ') || null,
                   upcoming: next ? `${pricingSummary(next)} from ${fmtDay(next.startDate)}` : null,
                 };
               }),
@@ -2244,6 +2266,7 @@ export class MerchantServer {
           .map((p) => ({ methodCode: p.methodCode, methodName: state.methods.find((m) => m.code === p.methodCode)?.name ?? p.methodCode, flow: p.flow })),
         settlement: { ...state.config.settlement },
         versions: state.versions,
+        charges: chargesOf(db, app.id),
         deactivations: state.config.deactivations ?? [],
         subMerchants,
         suspensionBlocks: [...transactionBlocks(db, merchant.id, app.country), ...terminationBlocks(db, merchant.id, app.country)],

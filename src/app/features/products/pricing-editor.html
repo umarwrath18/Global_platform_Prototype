@@ -38,23 +38,18 @@
         </div>
         <button type="button" class="sheet-close" (click)="cancel()" aria-label="Close"><app-icon name="x" [size]="18" /></button>
       </div>
-      @if (phase() === 'primary') {
-        <ol class="sheet-steps" aria-label="Pricing steps">
-          @for (s of steps; track s; let i = $index) {
-            <li [class.current]="i === step()" [class.done]="i < step()" [attr.aria-current]="i === step() ? 'step' : null">
-              <span class="bar" aria-hidden="true"></span>
-              <span class="lbl">@if (i < step()) {<app-icon name="check" [size]="12" />}{{ s }}</span>
-            </li>
-          }
-        </ol>
-      } @else {
-        <p class="sheet-phase">Secondary Charges</p>
-      }
+      <ol class="sheet-steps" aria-label="Pricing steps">
+        @for (s of steps; track s; let i = $index) {
+          <li [class.current]="i === step()" [class.done]="i < step()" [attr.aria-current]="i === step() ? 'step' : null">
+            <span class="bar" aria-hidden="true"></span>
+            <span class="lbl">@if (i < step()) {<app-icon name="check" [size]="12" />}{{ s }}</span>
+          </li>
+        }
+      </ol>
     </header>
 
     <div class="sheet-body editor-body">
       @if (editing(); as e) {
-        @if (phase() === 'primary') {
           @let ch = currentHeadline()!;
           <div class="sheet-hero">
             <div>
@@ -73,7 +68,6 @@
             <app-icon name="info" />
             <div>Editing pricing for {{ method()?.name }} … Changes will create v{{ e.version + 1 }} effective from the new date. The pricing method ({{ techniqueLabel(e.technique) }}) cannot be changed.</div>
           </div>
-        }
       }
 
       @if (errors().length) {
@@ -86,7 +80,6 @@
         </div>
       }
 
-      @if (phase() === 'primary') {
         @switch (step()) {
           @case (0) {
             <p class="scope-strip">Corridor: {{ flag() }} {{ cname() }} | Currency: {{ local() }}</p>
@@ -164,13 +157,7 @@
               }
             </div>
             @if (!cost()) {
-            <label class="check-line">
-              <input type="checkbox" [checked]="technique() === null" (change)="setTechnique($any($event.target).checked ? null : 'variable_rate')" />
-              No primary pricing method – charge a subscription fee only
-            </label>
-            }
-            @if (technique() === null) {
-              <p class="f-hint">If the Primary Pricing Method is not configured, Subscription Fees must be configured.</p>
+              <p class="f-hint">Subscription fees and promotions are set separately, under Secondary charges.</p>
             }
           }
 
@@ -200,15 +187,16 @@
                     <option value="USD" [selected]="currency() === 'USD'">USD</option>
                   </select>
                 </div>
-              } @else if (t !== null && t !== 'volume_based' && t !== 'historical_volume') {
+              } @else if (t !== null && t !== 'volume_based') {
                 <div class="f-field"><span class="f-label">Currency</span><p class="f-static">{{ local() }} <span class="muted">({{ cname() }}'s local currency)</span></p></div>
               }
             </div>
 
             @if (usd()) {
               <div class="f-row">
-                <div class="f-field"><span class="f-label">{{ local() }} Equivalent</span><p class="f-static">{{ localEquivalent() | number: '1.2-2' }} {{ local() }}</p><p class="f-hint">Auto-calculated: USD × {{ view().usdRate | number }} {{ local() }}/USD</p></div>
-                <div class="f-field"><span class="f-label">Exchange Rate Used</span><p class="f-static">{{ view().usdRate | number }} {{ local() }}/USD</p><p class="f-hint">Indicative. Each day uses the previous day's closing rate.</p></div>
+                <div class="f-field"><span class="f-label">{{ local() }} Equivalent (indicative)</span><p class="f-static">{{ localEquivalent() | number: (local() === 'MYR' ? '1.2-2' : '1.0-0') }} {{ local() }}</p><p class="f-hint">USD × {{ view().usdRate | number: '1.0-4' }} {{ local() }}/USD, rounded half up to the {{ local() }} minor unit.</p></div>
+                <div class="f-field"><span class="f-label">Indicative Exchange Rate</span><p class="f-static">{{ view().usdRate | number: '1.0-4' }} {{ local() }}/USD</p>
+                  <p class="f-hint">@if (view().usdRateInfo; as r) {Close of {{ day(r.rateDate) }} · {{ r.source }}.@if (r.fallback) { Expected close missing; latest available used.}} Each transaction uses the previous day's close in {{ cname() }} time (Saturday–Monday use Friday's).</p></div>
               </div>
             }
 
@@ -236,28 +224,6 @@
                 }
                 <button type="button" class="btn sm" (click)="addTier()" [disabled]="!canAddTier()"><app-icon name="plus" [size]="13" />Add Tier</button>
               </fieldset>
-            }
-
-            @if (t === 'historical_volume') {
-              <div class="alert info compact" role="note"><app-icon name="info" /><div>Pricing is determined by the previous period's transaction volume. If the threshold is met, the configured MDR applies; otherwise, the default MDR applies.</div></div>
-              <div class="f-row">
-                <div class="f-field"><label for="pe-ref">Reference Period</label><select id="pe-ref" class="f-input" (change)="refPeriod.set($any($event.target).value)">@for (p of referencePeriods; track p[0]) {<option [value]="p[0]" [selected]="p[0] === refPeriod()">{{ p[1] }}</option>}</select></div>
-                <div class="f-field"><label for="pe-metric">Evaluation Metric</label><select id="pe-metric" class="f-input" (change)="metric.set($any($event.target).value)">@for (p of metrics; track p[0]) {<option [value]="p[0]" [selected]="p[0] === metric()">{{ p[1] }}</option>}</select></div>
-                <div class="f-field"><label for="pe-thr">Volume Threshold ({{ local() }})</label><input id="pe-thr" class="f-input" type="number" step="1" min="0" [value]="threshold()" (input)="threshold.set($any($event.target).value)" /></div>
-                <div class="f-field"><label for="pe-dir">When Threshold Met</label>
-                  <select id="pe-dir" class="f-input" (change)="direction.set($any($event.target).value)">
-                    <option value=">=" [selected]="direction() === '>='">Volume &gt;= Threshold → Resulting MDR</option>
-                    <option value="<" [selected]="direction() === '<'">Volume &lt; Threshold → Default MDR</option>
-                  </select>
-                </div>
-                <div class="f-field"><label for="pe-res">Resulting MDR % (when met)</label><input id="pe-res" class="f-input" type="number" step="0.01" min="0" [value]="resultingMdr()" (input)="resultingMdr.set($any($event.target).value)" /></div>
-                <div class="f-field"><label for="pe-def">Default MDR % (when not met)</label><input id="pe-def" class="f-input" type="number" step="0.01" min="0" [value]="defaultMdr()" (input)="defaultMdr.set($any($event.target).value)" /><p class="f-hint">Also applies when there is no previous-period data.</p></div>
-                <div class="f-field"><span class="f-label">Currency</span><p class="f-static">{{ local() }}</p></div>
-              </div>
-            }
-
-            @if (t === null) {
-              <p class="f-hint">No per-transaction fee. Set the subscription fee under Secondary Charges.</p>
             }
 
             <div class="f-row dates">
@@ -339,7 +305,7 @@
                 <div class="f-row">
                   <div class="f-field"><label for="calc-amt">Transaction Amount</label><span class="f-affix"><span class="prefix" aria-hidden="true">{{ local() }}</span><input id="calc-amt" class="f-input" type="text" inputmode="decimal" [value]="grouped(calcAmount())" (input)="setCalc('amount', $any($event.target).value)" /></span></div>
                   @if (needsVolume()) {
-                    <div class="f-field"><label for="calc-vol">{{ technique() === 'historical_volume' ? 'Previous Period Volume' : 'Monthly Transaction Volume' }}</label><span class="f-affix"><span class="prefix" aria-hidden="true">{{ local() }}</span><input id="calc-vol" class="f-input" type="text" inputmode="decimal" [value]="grouped(calcVolume())" (input)="setCalc('volume', $any($event.target).value)" /></span></div>
+                    <div class="f-field"><label for="calc-vol">{{ volumePeriodLabel(volumePeriod()) }} Transaction Volume</label><span class="f-affix"><span class="prefix" aria-hidden="true">{{ local() }}</span><input id="calc-vol" class="f-input" type="text" inputmode="decimal" [value]="grouped(calcVolume())" (input)="setCalc('volume', $any($event.target).value)" /></span></div>
                   }
                 </div>
                 @let c = calc();
@@ -356,72 +322,6 @@
             </section>
           }
         }
-      } @else {
-        @let h = headline();
-        <div class="sheet-hero">
-          <div>
-            <span class="hero-label">Primary pricing · {{ method()?.name }} · {{ flowLabel[flow()] }}</span>
-            <p class="hero-value">{{ h.value }}</p>
-            <p class="hero-sub">{{ h.sub }} · {{ period() }} · {{ appliesTo() }}</p>
-          </div>
-        </div>
-        <section class="sheet-section">
-        <h3>Secondary charges</h3>
-        <p class="f-hint">Secondary charges are applied in addition to, or as an override to, the primary pricing. You can skip this step if no secondary charges are needed.</p>
-
-        <section class="sec-card">
-          <label class="toggle-line big"><input type="checkbox" role="switch" [checked]="subOn()" (change)="subOn.set($any($event.target).checked)" /><span><strong>Subscription Fee</strong><span class="muted">Recurring monthly fee for this payment method</span></span></label>
-          @if (subOn()) {
-            <div class="f-row">
-              <div class="f-field"><label for="pe-sub">Monthly Subscription Fee ({{ local() }})</label><span class="f-affix"><span class="prefix" aria-hidden="true">{{ local() }}</span><input id="pe-sub" class="f-input" type="number" step="0.01" min="0" [value]="subFee()" (input)="subFee.set($any($event.target).value)" /></span></div>
-            </div>
-            <p class="f-hint">Charged on the 1st of each month for the previous month.</p>
-          }
-        </section>
-
-        <section class="sec-card">
-          <label class="toggle-line big"><input type="checkbox" role="switch" [checked]="promoOn()" (change)="promoOn.set($any($event.target).checked)" [disabled]="technique() === null" /><span><strong>Promotional Pricing</strong><span class="muted">Override primary pricing during promotional period</span></span></label>
-          @if (promoOn()) {
-            <div class="f-row">
-              <div class="f-field wide">
-                <label for="pe-ptype">Promotion Type</label>
-                <select id="pe-ptype" class="f-input" (change)="promoType.set($any($event.target).value)">
-                  <option value="unconditional" [selected]="promoType() === 'unconditional'">Unconditional – flat promotional MDR for a period</option>
-                  <option value="conditional" [selected]="promoType() === 'conditional'">Conditional – promotional MDR when volume condition is met</option>
-                </select>
-              </div>
-              @if (promoType() === 'unconditional') {
-                <div class="f-field"><label for="pe-pmdr">Promotional MDR %</label><span class="f-affix"><input id="pe-pmdr" class="f-input" type="number" step="0.01" min="0" [value]="promoMdr()" (input)="promoMdr.set($any($event.target).value)" /><span class="suffix" aria-hidden="true">%</span></span></div>
-              }
-              <div class="f-field"><label for="pe-pstart">Start Date</label><app-date-field inputId="pe-pstart" [value]="promoStart()" (changed)="promoStart.set($event)" /></div>
-              <div class="f-field"><label for="pe-pend">End Date</label><app-date-field inputId="pe-pend" [value]="promoEnd()" (changed)="promoEnd.set($event)" /><p class="f-hint">Optional; empty = no end.</p></div>
-            </div>
-            @if (promoType() === 'conditional') {
-              <div class="f-row">
-                <div class="f-field"><label for="pe-pper">Evaluation Period</label><select id="pe-pper" class="f-input" (change)="promoPeriod.set($any($event.target).value)"><option value="monthly" [selected]="promoPeriod() === 'monthly'">Monthly</option><option value="weekly" [selected]="promoPeriod() === 'weekly'">Weekly</option></select></div>
-                <div class="f-field"><label for="pe-pmet">Volume Metric</label><select id="pe-pmet" class="f-input" (change)="promoMetric.set($any($event.target).value)">@for (m of promoMetrics; track m[0]) {<option [value]="m[0]" [selected]="m[0] === promoMetric()">{{ m[1] }}</option>}</select></div>
-              </div>
-              <fieldset class="tiers">
-                <legend>Conditions</legend>
-                @for (c of conditions(); track $index; let i = $index) {
-                  <div class="tier cond">
-                    <span class="tier-n">IF</span>
-                    <select class="f-input sm" [attr.aria-label]="'Condition ' + (i + 1) + ' operator'" (change)="setCondition(i, 'op', $any($event.target).value)"><option value=">=" [selected]="c.op === '>='">&gt;=</option><option value=">" [selected]="c.op === '>'">&gt;</option></select>
-                    <input class="f-input" type="number" min="0" [attr.aria-label]="'Condition ' + (i + 1) + ' value'" [value]="c.value" (input)="setCondition(i, 'value', $any($event.target).value)" />
-                    <span class="tier-n">THEN MDR</span>
-                    <input class="f-input" type="number" step="0.01" min="0" [attr.aria-label]="'Condition ' + (i + 1) + ' MDR'" [value]="c.mdr" (input)="setCondition(i, 'mdr', $any($event.target).value)" />
-                    <span>%</span>
-                    @if (conditions().length > 1) {<button type="button" class="btn sm ghost" (click)="removeCondition(i)" [attr.aria-label]="'Remove condition ' + (i + 1)"><app-icon name="trash" [size]="14" /></button>}
-                  </div>
-                }
-                <button type="button" class="btn sm" (click)="addCondition()"><app-icon name="plus" [size]="13" />Add condition</button>
-                <p class="f-hint">Applies to transactions after the condition is met in the evaluation period; the highest matching threshold wins.</p>
-              </fieldset>
-            }
-          }
-        </section>
-        </section>
-      }
 
       @if (serverError(); as e) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>}
     </div>
@@ -447,22 +347,13 @@
       />
     } @else {
     <footer class="sheet-foot">
-      @if (phase() === 'primary') {
-        <span class="sheet-foot-note">Step {{ step() + 1 }} of {{ steps.length }}</span>
-        @if (step() > (editing() ? 2 : 0)) {<button type="button" class="btn" (click)="back()">Back</button>}
-        @if (step() < 3) {
-          <button type="button" class="btn primary" (click)="next()" [disabled]="!canNext()">Next</button>
-        } @else if (cost()) {
-          <button type="button" class="btn primary" (click)="submit(true)" [disabled]="saving()">@if (saving()) {<span class="spinner" aria-hidden="true"></span>}Submit for FinOps approval</button>
-        } @else {
-          <button type="button" class="btn primary" (click)="toSecondary()">Next: Secondary Charges</button>
-        }
+      <span class="sheet-foot-note">Step {{ step() + 1 }} of {{ steps.length }}</span>
+      @if (step() > (editing() ? 2 : 0)) {<button type="button" class="btn" (click)="back()" [disabled]="saving()">Back</button>}
+      @if (step() < 3) {
+        <button type="button" class="btn primary" (click)="next()" [disabled]="!canNext()">Next</button>
       } @else {
-        <button type="button" class="btn" (click)="backToPrimary()" [disabled]="saving()">Back to Primary</button>
-        <span class="sheet-foot-note"></span>
-        @if (technique() !== null) {<button type="button" class="btn" (click)="submit(true)" [disabled]="saving()">Skip – No Secondary Charges</button>}
         <button type="button" class="btn primary" (click)="submit()" [disabled]="saving()">
-          @if (saving()) {<span class="spinner" aria-hidden="true"></span>}{{ onboarding() ? 'Save Pricing' : 'Submit for Approval' }}
+          @if (saving()) {<span class="spinner" aria-hidden="true"></span>}{{ cost() ? 'Submit for FinOps approval' : onboarding() ? 'Save Pricing' : 'Submit for Approval' }}
         </button>
       }
     </footer>

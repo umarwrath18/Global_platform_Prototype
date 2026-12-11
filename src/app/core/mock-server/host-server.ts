@@ -606,7 +606,7 @@ export class HostServer {
     const draft = readDraft(body?.draft, cfg.currency);
     // Cost pricing has no sub-merchants, VA bank splits or secondary charges.
     // Partner costs are in the country's currency.
-    Object.assign(draft, { subMerchantId: null, vaBanks: [], subscription: null, promotion: null, currency: cfg.currency });
+    Object.assign(draft, { subMerchantId: null, vaBanks: [], currency: cfg.currency });
     if (draft.technique === null) fail(422, 'VALIDATION_FAILED', 'Choose a pricing model.');
     const cap = db.capabilities.find((c) => c.hostId === host.id && c.countryCode === country && c.paymentMethodCode === draft.methodCode) ?? fail(422, 'VALIDATION_FAILED', `${host.name} isn't registered for that payment method in ${cfg.name}.`);
     draft.flow = cap.paymentFlow;
@@ -880,7 +880,7 @@ function seed(now: number): HostDb {
     const costVersion = (country: string, method: string, pct: number | null, fee: number | null, extra: Partial<CostVersion>): CostVersion => ({
       flow: hostMethods(country).find((x) => x.code === method)!.flow, methodCode: method, subMerchantId: null, vaBanks: [],
       technique: pct !== null ? 'variable_rate' : 'fixed_fee', currency: ONBOARDING_COUNTRIES[country].currency, mdrPct: pct, fixedFee: fee, minimumFee: null,
-      volumePeriod: null, tiers: null, historical: null, subscription: null, promotion: null, startDate: costStart, endDate: null,
+      volumePeriod: null, tiers: null, historical: null, startDate: costStart, endDate: null,
       id: id('CST'), hostId, country, applicationId: `${hostId}:${country}`, version: 1, status: 'active', usd: null, source: 'change', settlementSnapshot: null, editOf: null,
       createdBy: TECH, createdById: 'U-18', createdRole: 'techops', createdAt: created + 2 * DAY, approvedBy: 'Nurul Huda (FinOps)', approvedAt: created + 3 * DAY,
       rejectedBy: null, rejectedAt: null, rejectionReason: null, cancelledBy: null, cancelledAt: null, ...extra,
