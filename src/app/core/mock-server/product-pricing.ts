@@ -483,7 +483,7 @@ export function setPricing(ctx: ProductContext, body: any): PricingVersion {
  * USD fixed fee at configuration time (FR-05): the USD amount, the indicative rate today's
  * transactions use and its closing date. Without a rate the fee is refused rather than guessed (FR-04.3).
  */
-function usdFeeOf(fixedFeeUsd: number, currency: string, today: string) {
+export function usdFeeOf(fixedFeeUsd: number, currency: string, today: string) {
   const rate = usdRateFor(currency, today);
   if (!rate) fail(503, 'SERVICE_UNAVAILABLE', { message: `No USD/${currency} rate is available, so a USD fee can't be set right now.` });
   return { fixedFeeUsd, usdExchangeRate: rate!.rate, localEquivalent: roundFee(fixedFeeUsd * rate!.rate, currency), localEquivalentCurrency: currency, rateDate: rate!.rateDate, rateSource: rate!.source };

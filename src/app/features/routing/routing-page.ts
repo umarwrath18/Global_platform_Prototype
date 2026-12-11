@@ -34,7 +34,7 @@ const TABS: { id: Tab; label: string }[] = [
 <main class="page host-page">
   <div class="host-head">
     <div>
-      <h1>Routing <span class="sample-tag" title="No live payments are routed in this prototype.">Sample data</span> @if (data() && !data()!.can.manage) {<span class="view-only-tag" title="Only Tech Ops can change routing. You can see everything here.">View only</span>}</h1>
+      <h1>Routing <span class="sample-tag" title="No live payments are routed in this prototype.">Sample data</span> @if (data() && !data()!.can.manage) {<span class="view-only-tag" title="Only Tech Ops or Customer Support can change routing. You can see everything here.">View only</span>}</h1>
       <p>Decide which partner each payment goes to: by priority, by percentage split, or Smart (simulated performance).</p>
     </div>
     @if (data()?.can?.manage && tab() === 'overrides') {

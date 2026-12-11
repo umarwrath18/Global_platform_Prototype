@@ -21,6 +21,7 @@ import {
   HostDetailResponse,
   HostEnvironment,
   HostFieldError,
+  HostStatus,
   HostIntegration,
   HostIntegrationView,
   HostListResponse,
@@ -34,9 +35,26 @@ import {
   registrationCountries,
   statusOf,
 } from '../hosts/hosts';
+import {
+  cashbackSummary,
+  CASHBACK_TYPE_LABEL,
+  CashbackDraft,
+  costSummary,
+  HostApprovalItem,
+  HostAuditAction,
+  HostAuditEvent,
+  HostAuditItem,
+  HostCashback,
+  HostHistoryRow,
+  HostPricingOverview,
+  TierBasis,
+  validateCashback,
+  validateHostTiers,
+} from '../hosts/host-pricing';
 import { countryName, ONBOARDING_COUNTRIES } from '../merchants/onboarding-config';
-import { activateVersion, classifyPeriod, inEffect, pricingSummary, runStatusJob, techniqueLabel, todayIso, validatePrimary } from '../merchants/products';
-import { readDraft } from './product-pricing';
+import { activateVersion, addDays, classifyPeriod, fmtDay, inEffect, PricingStatus, runStatusJob, techniqueLabel, todayIso, validatePrimary } from '../merchants/products';
+import { readDraft, usdFeeOf } from './product-pricing';
+import type { ErrorHostSnapshot } from './error-server';
 
 /**
  * Host Management, simulated backend. Hosts, capabilities, integrations and activity are stored
@@ -49,10 +67,11 @@ import { readDraft } from './product-pricing';
 
 const KEY = 'mobi.gp.hostdb';
 /**
+ * 4: Pricing Engine PRD v1.0: cashback, host pricing audit log, turn-off versions, tier basis.
  * 3: Partner Management: contacts, write-only secrets (last 4 only), cost pricing versions.
  * 2: one status, setup checklist; partners, credential references, validation and health removed.
  */
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 interface HostDb {
   version: number;
@@ -61,8 +80,12 @@ interface HostDb {
   capabilities: HostCapability[];
   integrations: HostIntegration[];
   activity: HostActivity[];
-  /** Cost pricing (what partners charge Mobi), versioned like merchant pricing. */
+  /** Host pricing (what hosts charge Mobi), versioned like merchant pricing. */
   costVersions: CostVersion[];
+  /** Cashback hosts give Mobi, versioned and approved separately from host pricing. */
+  cashbacks: HostCashback[];
+  /** Host pricing and cashback audit trail (append-only). */
+  audit: HostAuditEvent[];
 }
 
 export interface HostCaller {
@@ -83,6 +106,8 @@ export interface HostServerOptions {
   auth: {
     authenticate(token: string | null, portal?: 'internal' | 'merchant'): Promise<{ ok: true; caller: HostCaller } | { ok: false; response: Reply }>;
     stepUp?(token: string | null, code: unknown): Promise<void>;
+    /** The approver's own current authenticator code (FinOps decisions). */
+    verifyCode?(token: string | null, code: unknown): Promise<void>;
   };
   now?: () => number;
 }
@@ -100,10 +125,23 @@ const fail = (status: number, code: string, message?: string, errors?: HostField
 interface Who {
   name: string;
   userId: string;
+  /** Tech Ops or Customer Support: host setup, credentials, availability, status. */
   manage: boolean;
-  /** FinOps decides cost pricing (never the Tech Ops user who set it). */
+  /** Customer Support submits host pricing and cashback (the maker). */
+  pricing: boolean;
+  /** FinOps decides host pricing and cashback (never the person who submitted it). */
   finops: boolean;
+  /** Audit role name. */
+  role: string;
   label: string;
+}
+
+/** Read-only host data for transactions, routing and the error taxonomy (approved pricing only). */
+export interface HostSnapshot extends ErrorHostSnapshot {
+  hosts: { id: string; name: string; hostCode: string; status: HostStatus }[];
+  capabilities: Pick<HostCapability, 'hostId' | 'countryCode' | 'paymentMethodCode' | 'paymentFlow' | 'availabilityStatus'>[];
+  costVersions: CostVersion[];
+  cashbacks: HostCashback[];
 }
 
 const AUTH_KEYS: (keyof HostAuthConfig)[] = ['keyHeader', 'signature', 'tokenUrl', 'clientId', 'scope', 'description'];
@@ -129,6 +167,9 @@ export class HostServer {
       const [, , id, sub, subId] = rawPath.split('/').filter(Boolean);
       const m = method.toUpperCase();
       if (m === 'GET' && !id) return ok(this.list(who));
+      if (m === 'GET' && id === 'pricing' && !sub) return ok(this.pricingOverview(who));
+      if (m === 'GET' && id === 'pricing' && sub === 'history') return ok(this.history());
+      if (m === 'GET' && id === 'pricing' && sub === 'audit') return ok(this.auditLog());
       if (m === 'GET' && id === 'activity' && !sub) return ok(this.allActivity(q));
       if (m === 'POST' && !id) return ok(this.save(who, null, body), 201);
       if (m === 'GET' && id && !sub) return ok(this.detail(who, id));
@@ -143,8 +184,17 @@ export class HostServer {
         return ok(this.setSecret(who, id, kind, String(body.value)));
       }
       if (m === 'POST' && id && sub === 'cost-pricing' && !subId) return ok(this.setCost(who, id, body), 201);
-      if (m === 'POST' && id && sub === 'cost-pricing' && subId && rawPath.endsWith('/decision')) return ok(this.decideCost(who, id, subId, body));
+      if (m === 'POST' && id && (sub === 'cost-pricing' || sub === 'cashbacks') && subId && rawPath.endsWith('/decision')) {
+        // Same order as merchant pricing: checks, then the approver's own current code, then the decision.
+        const item: HostAuditItem = sub === 'cashbacks' ? 'cashback' : 'pricing';
+        this.checkDecision(who, id, item, subId, body);
+        const denied = await this.verifyCode(token, body?.code);
+        if (denied) return denied;
+        return ok(item === 'cashback' ? this.decideCashback(who, id, subId, body) : this.decideCost(who, id, subId, body));
+      }
       if (m === 'POST' && id && sub === 'cost-pricing' && subId && rawPath.endsWith('/cancel')) return ok(this.cancelCost(who, id, subId));
+      if (m === 'POST' && id && sub === 'cashbacks' && !subId) return ok(this.setCashback(who, id, body), 201);
+      if (m === 'POST' && id && sub === 'cashbacks' && subId && rawPath.endsWith('/cancel')) return ok(this.cancelCashback(who, id, subId));
       if (m === 'POST' && id && sub === 'status') {
         this.requireManage(who);
         this.checkStatusChange(id, body);
@@ -159,23 +209,38 @@ export class HostServer {
     }
   }
 
-  /** Cost pricing waiting for FinOps, for the shared Approvals inbox (server-side use only). */
-  costApprovals(): { id: string; hostId: string; hostName: string; country: string; methodCode: string; summary: string; requestedBy: string; requestedRole: string; requestedAt: number; status: 'pending' | 'approved' | 'rejected' | 'withdrawn'; decidedAt: number | null }[] {
+  /** Host pricing and cashback changes for the shared Approvals inbox (server-side use only). */
+  costApprovals(): HostApprovalItem[] {
     const db = this.load();
-    return db.costVersions.map((v) => ({
-      id: v.id, hostId: v.hostId, hostName: db.hosts.find((h) => h.id === v.hostId)?.name ?? v.hostId, country: v.country, methodCode: v.methodCode,
-      summary: `${methodName(v.country, v.methodCode)}: ${pricingSummary(v)} from ${v.startDate}`, requestedBy: v.createdBy, requestedRole: 'techops', requestedAt: v.createdAt,
-      status: v.status === 'pending_approval' ? 'pending' : v.status === 'rejected' ? 'rejected' : v.status === 'cancelled' ? 'withdrawn' : 'approved',
-      decidedAt: v.approvedAt ?? v.rejectedAt ?? v.cancelledAt,
-    }));
+    const name = (id: string) => db.hosts.find((h) => h.id === id)?.name ?? id;
+    const state = (st: PricingStatus): HostApprovalItem['status'] => (st === 'pending_approval' ? 'pending' : st === 'rejected' ? 'rejected' : 'approved');
+    const decided = ['pending_approval', 'active', 'scheduled', 'expired', 'rejected'];
+    const costs = db.costVersions
+      .filter((v) => v.source === 'change' && decided.includes(v.status))
+      .map((v) => ({
+        item: 'pricing' as const, id: v.id, hostId: v.hostId, hostName: name(v.hostId), country: v.country, methodCode: v.methodCode,
+        summary: `${methodName(v.country, v.methodCode)}: ${costSummary(v)} from ${fmtDay(v.startDate)}`, requestedBy: v.createdBy, requestedRole: v.createdRole, requestedAt: v.createdAt,
+        status: state(v.status), decidedAt: v.approvedAt ?? v.rejectedAt ?? null,
+      }));
+    const cashbacks = db.cashbacks
+      .filter((c) => decided.includes(c.status))
+      .map((c) => ({
+        item: 'cashback' as const, id: c.id, hostId: c.hostId, hostName: name(c.hostId), country: c.country, methodCode: c.methodCode,
+        summary: `${methodName(c.country, c.methodCode)} cashback: ${cashbackSummary(c)} from ${fmtDay(c.startDate)}`, requestedBy: c.createdBy, requestedRole: c.createdRole, requestedAt: c.createdAt,
+        status: state(c.status), decidedAt: c.approvedAt ?? c.rejectedAt ?? null,
+      }));
+    return [...costs, ...cashbacks];
   }
 
-  /** Read-only view for Routing: each host's status and its payment methods (no access check: server-side use only). */
-  snapshot(): { hosts: { id: string; name: string; hostCode: string; status: HostView['status'] }[]; capabilities: Pick<HostCapability, 'hostId' | 'countryCode' | 'paymentMethodCode' | 'paymentFlow' | 'availabilityStatus'>[] } {
+  /** Read-only data for transactions and the error taxonomy. Only approved pricing and cashback. */
+  snapshot(): HostSnapshot {
     const db = this.load();
+    const live = (st: PricingStatus) => st === 'active' || st === 'scheduled' || st === 'expired';
     return {
       hosts: db.hosts.map((h) => ({ id: h.id, name: h.name, hostCode: h.hostCode, status: statusOf(h) })),
       capabilities: db.capabilities.map(({ hostId, countryCode, paymentMethodCode, paymentFlow, availabilityStatus }) => ({ hostId, countryCode, paymentMethodCode, paymentFlow, availabilityStatus })),
+      costVersions: db.costVersions.filter((v) => live(v.status)),
+      cashbacks: db.cashbacks.filter((c) => live(c.status)),
     };
   }
 
@@ -187,15 +252,33 @@ export class HostServer {
   // ------------------------------------------------------------- access
 
   private who(caller: HostCaller, roleHeader: string | null): Who {
-    if (caller.merchantId) fail(403, 'ROLE_NOT_PERMITTED', 'Merchant users have no access to Partner Management.');
+    if (caller.merchantId) fail(403, 'ROLE_NOT_PERMITTED', 'Merchant users have no access to Hosts.');
     const team = caller.team ?? null;
     const techOps = team === 'techops' || (team === 'admin' && roleHeader === 'techops');
+    const cs = team === 'cs' || team === 'sales' || (team === 'admin' && (roleHeader === 'cs' || roleHeader === 'sales'));
     const finops = team === 'finops' || (team === 'admin' && roleHeader === 'finops');
-    return { name: caller.name, userId: caller.userId, manage: techOps && !caller.readOnly, finops: finops && !caller.readOnly, label: `${caller.name} (${techOps ? 'Tech Ops' : finops ? 'FinOps' : TEAM_LABEL[team ?? ''] ?? 'Mobi'})` };
+    const role = techOps ? 'Tech Ops' : cs ? 'Customer Support' : finops ? 'FinOps' : (TEAM_LABEL[team ?? ''] ?? 'Mobi');
+    const writable = !caller.readOnly;
+    return { name: caller.name, userId: caller.userId, manage: (techOps || cs) && writable, pricing: cs && writable, finops: finops && writable, role, label: `${caller.name} (${role})` };
   }
 
   private requireManage(who: Who) {
-    if (!who.manage) fail(403, 'ROLE_NOT_PERMITTED', 'Only Tech Ops can change partners.');
+    if (!who.manage) fail(403, 'ROLE_NOT_PERMITTED', 'Only Tech Ops or Customer Support can change hosts.');
+  }
+
+  private requirePricing(who: Who) {
+    if (!who.pricing) fail(403, 'ROLE_NOT_PERMITTED', 'Only Customer Support can submit host pricing and cashback. FinOps approves them.');
+  }
+
+  private async verifyCode(token: string | null, code: unknown): Promise<Reply | null> {
+    if (!this.opts.auth.verifyCode) return fail(503, 'SERVICE_UNAVAILABLE', 'Re-authentication is not available.');
+    try {
+      await this.opts.auth.verifyCode(token, code);
+      return null;
+    } catch (e: any) {
+      if (e && typeof e.status === 'number' && e.body) return { status: e.status, body: e.body };
+      throw e;
+    }
   }
 
   private async stepUp(token: string | null, code: unknown): Promise<Reply | null> {
@@ -239,8 +322,9 @@ export class HostServer {
       activity: db.activity.filter((a) => a.hostId === host.id).sort((a, b) => b.timestamp - a.timestamp || b.id.localeCompare(a.id)),
       enableBlockers: enableBlockers(view.checklist),
       costVersions: db.costVersions.filter((v) => v.hostId === host.id).sort((a, b) => b.createdAt - a.createdAt),
+      cashbacks: db.cashbacks.filter((c) => c.hostId === host.id).sort((a, b) => b.createdAt - a.createdAt),
       methodCosts: caps.map((c) => this.methodCost(db, host.id, c.countryCode, c.paymentMethodCode)),
-      can: { manage: who.manage, decidePricing: who.finops },
+      can: { manage: who.manage, editPricing: who.pricing, decidePricing: who.finops },
       today: todayIso(this.now()),
       sampleData: true,
     };
@@ -310,16 +394,16 @@ export class HostServer {
         sample: false,
       };
       db.hosts.push(host);
-      this.log(db, host, who, draft ? 'Partner saved as draft' : 'Partner created', `${host.name} (${host.hostCode}) · ${hostTypeName(host.hostType)}`);
+      this.log(db, host, who, draft ? 'Host saved as draft' : 'Host created', `${host.name} (${host.hostCode}) · ${hostTypeName(host.hostType)}`);
     } else {
       host = existing;
       const changed = (Object.keys(basic) as (keyof typeof basic)[]).filter((k) => (host[k] ?? '') !== (basic[k] ?? ''));
       Object.assign(host, basic, { updatedAt: now, updatedBy: who.label });
       if (host.draft && !draft) {
         host.draft = false;
-        this.log(db, host, who, 'Partner set up', 'Draft completed and saved.');
+        this.log(db, host, who, 'Host set up', 'Draft completed and saved.');
       } else if (changed.length) {
-        this.log(db, host, who, 'Partner details updated', changed.map((k) => FIELD_LABEL[k] ?? k).join(', '));
+        this.log(db, host, who, 'Host details updated', changed.map((k) => FIELD_LABEL[k] ?? k).join(', '));
       }
     }
 
@@ -374,14 +458,14 @@ export class HostServer {
     const ownerTeam = s(b.ownerTeam, 80);
     const contactEmail = s(b.contactEmail, 120);
     const contactPhone = s(b.contactPhone, 30);
-    if (!name) errors.push({ field: 'basic.name', message: 'Enter the partner name.' });
-    if (!hostCode) errors.push({ field: 'basic.hostCode', message: 'Enter a partner code.' });
+    if (!name) errors.push({ field: 'basic.name', message: 'Enter the host name.' });
+    if (!hostCode) errors.push({ field: 'basic.hostCode', message: 'Enter a host code.' });
     if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) errors.push({ field: 'basic.contactEmail', message: 'Enter a valid email address.' });
     if (contactPhone && !/^\+?[0-9 ()-]{7,20}$/.test(contactPhone)) errors.push({ field: 'basic.contactPhone', message: 'Enter a phone number with country code, e.g. +84 24 3974 8888.' });
     else if (!HOST_CODE_RE.test(hostCode)) errors.push({ field: 'basic.hostCode', message: 'Use 2–20 letters, numbers, dashes or underscores, starting with a letter or number.' });
-    else if (db.hosts.some((h) => h.hostCode === hostCode && h.id !== existing?.id)) errors.push({ field: 'basic.hostCode', message: `${hostCode} is already used by another partner. Choose a unique code.` });
+    else if (db.hosts.some((h) => h.hostCode === hostCode && h.id !== existing?.id)) errors.push({ field: 'basic.hostCode', message: `${hostCode} is already used by another host. Choose a unique code.` });
     if (!draft) {
-      if (!hostType) errors.push({ field: 'basic.hostType', message: 'Choose the partner type.' });
+      if (!hostType) errors.push({ field: 'basic.hostType', message: 'Choose the host type.' });
       if (!contactEmail) errors.push({ field: 'basic.contactEmail', message: 'Enter the operations contact email.' });
       if (!contactPhone) errors.push({ field: 'basic.contactPhone', message: 'Enter the operations phone number.' });
       if (!registrationCountry) errors.push({ field: 'basic.registrationCountry', message: 'Choose the country of registration.' });
@@ -526,12 +610,12 @@ export class HostServer {
       host.operationalState = 'active';
       host.maintenance = null;
       host.disabledReason = null;
-      this.log(db, host, who, from === 'maintenance' ? 'Partner re-enabled' : 'Partner enabled', `${from === 'maintenance' ? 'Maintenance ended. ' : ''}Eligible for routing once Routing Management exists; no routing rules were created.`);
+      this.log(db, host, who, from === 'maintenance' ? 'Host re-enabled' : 'Host enabled', `${from === 'maintenance' ? 'Maintenance ended. ' : ''}Eligible for routing once Routing Management exists; no routing rules were created.`);
     } else if (body.action === 'disable') {
       host.operationalState = 'disabled';
       host.maintenance = null;
       host.disabledReason = reason;
-      this.log(db, host, who, 'Partner disabled', `Reason: ${reason}. No traffic is rerouted automatically.`);
+      this.log(db, host, who, 'Host disabled', `Reason: ${reason}. No traffic is rerouted automatically.`);
     } else {
       const until = body.until ? Number(body.until) : null;
       host.operationalState = 'maintenance';
@@ -550,7 +634,7 @@ export class HostServer {
     const db = this.load();
     this.find(db, id);
     const kind = body?.kind as SecretKind;
-    if (!(kind in SECRET_LABEL)) fail(400, 'VALIDATION_FAILED', 'Choose API key, secret key or partner portal password.');
+    if (!(kind in SECRET_LABEL)) fail(400, 'VALIDATION_FAILED', 'Choose API key, secret key or host portal password.');
     const value = typeof body?.value === 'string' ? body.value.trim() : '';
     if (value.length < 8 || value.length > 500) fail(422, 'VALIDATION_FAILED', `Enter the ${SECRET_LABEL[kind].toLowerCase()} (at least 8 characters).`, [{ field: 'value', message: `Enter the ${SECRET_LABEL[kind].toLowerCase()} (at least 8 characters).` }]);
     if (/\s/.test(value)) fail(422, 'VALIDATION_FAILED', 'Remove spaces from the value.', [{ field: 'value', message: 'Remove spaces from the value.' }]);
@@ -572,58 +656,117 @@ export class HostServer {
     return this.detail(who, id);
   }
 
-  // ------------------------------------------------------------- cost pricing (what the partner charges Mobi)
+  // ------------------------------------------------------------- host pricing and cashback (PRD v1.0 Epic 2)
 
   private costScope(db: HostDb, hostId: string, country: string, methodCode: string) {
     return db.costVersions.filter((v) => v.hostId === hostId && v.country === country && v.methodCode === methodCode);
   }
 
+  private cashbackScope(db: HostDb, hostId: string, country: string, methodCode: string) {
+    return db.cashbacks.filter((c) => c.hostId === hostId && c.country === country && c.methodCode === methodCode);
+  }
+
   private methodCost(db: HostDb, hostId: string, country: string, methodCode: string): MethodCost {
     const today = todayIso(this.now());
+    const latest = <T extends { startDate: string; version: number }>(xs: T[]) => xs.sort((a, b) => b.startDate.localeCompare(a.startDate) || b.version - a.version)[0] ?? null;
+    const first = <T extends { startDate: string }>(xs: T[]) => xs.sort((a, b) => a.startDate.localeCompare(b.startDate))[0] ?? null;
     const scope = this.costScope(db, hostId, country, methodCode);
+    const now = latest(scope.filter((v) => inEffect(v, today)));
+    const end = first(scope.filter((v) => v.enabled === false && (v.status === 'scheduled' || (v.status === 'active' && inEffect(v, today)))));
+    const cb = this.cashbackScope(db, hostId, country, methodCode);
+    const cbNow = latest(cb.filter((c) => inEffect(c, today)));
     return {
       country,
       methodCode,
-      current: scope.filter((v) => inEffect(v, today)).sort((a, b) => b.startDate.localeCompare(a.startDate) || b.version - a.version)[0] ?? null,
-      scheduled: scope.filter((v) => v.status === 'scheduled').sort((a, b) => a.startDate.localeCompare(b.startDate))[0] ?? null,
+      current: now && now.enabled !== false ? now : null,
+      scheduled: first(scope.filter((v) => v.status === 'scheduled' && v.enabled !== false)),
       pending: scope.find((v) => v.status === 'pending_approval') ?? null,
+      endsOn: end?.startDate ?? null,
+      cashback: {
+        current: cbNow && cbNow.enabled ? cbNow : null,
+        scheduled: first(cb.filter((c) => c.status === 'scheduled' && c.enabled)),
+        pending: cb.find((c) => c.status === 'pending_approval') ?? null,
+      },
     };
   }
 
-  /** Approved cost pricing in effect now or scheduled. */
+  /** Approved host pricing in effect now or scheduled. */
   private priced(db: HostDb, hostId: string, country: string, methodCode: string): boolean {
     const c = this.methodCost(db, hostId, country, methodCode);
     return !!(c.current || c.scheduled);
   }
 
-  /** Tech Ops submits cost pricing for one payment method; FinOps approves it. Same rules as merchant pricing. */
+  private audit(db: HostDb, host: Host, who: Who | { label: string; role: string }, e: { action: HostAuditAction; item: HostAuditItem; ref: { id: string; country: string; flow: CostVersion['flow']; methodCode: string; version: number; status: PricingStatus }; previous: string; next: string; reason?: string | null }) {
+    db.audit.push({
+      id: this.nextId(db, 'HAU'), at: this.now(), user: who.label, role: who.role, action: e.action, item: e.item, hostId: host.id, hostName: host.name,
+      country: e.ref.country, flow: e.ref.flow, methodCode: e.ref.methodCode, methodName: methodName(e.ref.country, e.ref.methodCode), version: e.ref.version, refId: e.ref.id,
+      previous: e.previous, next: e.next, status: e.ref.status, reason: e.reason ?? null,
+    });
+  }
+
+  /** Text of the configuration in effect now for the scope (audit "Previous"). */
+  private currentText(db: HostDb, item: HostAuditItem, hostId: string, country: string, methodCode: string): string {
+    const c = this.methodCost(db, hostId, country, methodCode);
+    if (item === 'pricing') return c.current ? `${costSummary(c.current)} (v${c.current.version})` : 'No host pricing';
+    return c.cashback.current ? `${cashbackSummary(c.cashback.current)} (v${c.cashback.current.version})` : 'No cashback';
+  }
+
+  /**
+   * Customer Support submits host pricing for one payment method (new, change, or ending it);
+   * FinOps approves. Same period rules as merchant pricing.
+   */
   private setCost(who: Who, id: string, body: any): CostVersion {
-    this.requireManage(who);
+    this.requirePricing(who);
     const db = this.load();
     const host = this.find(db, id);
     const country = String(body?.country ?? '');
     const cfg = ONBOARDING_COUNTRIES[country] ?? fail(422, 'VALIDATION_FAILED', 'Choose the country.');
+    const today = todayIso(this.now());
+    const turnOff = body?.enabled === false;
     const draft = readDraft(body?.draft, cfg.currency);
-    // Cost pricing has no sub-merchants, VA bank splits or secondary charges.
-    // Partner costs are in the country's currency.
-    Object.assign(draft, { subMerchantId: null, vaBanks: [], currency: cfg.currency });
-    if (draft.technique === null) fail(422, 'VALIDATION_FAILED', 'Choose a pricing model.');
+    // Host pricing has no sub-merchants or VA bank splits. Volume tiers count calendar-month GPV.
+    Object.assign(draft, { subMerchantId: null, vaBanks: [] });
     const cap = db.capabilities.find((c) => c.hostId === host.id && c.countryCode === country && c.paymentMethodCode === draft.methodCode) ?? fail(422, 'VALIDATION_FAILED', `${host.name} isn't registered for that payment method in ${cfg.name}.`);
     draft.flow = cap.paymentFlow;
     const scope = this.costScope(db, host.id, country, draft.methodCode);
     const editOf = typeof body?.editOf === 'string' && body.editOf ? (scope.find((v) => v.id === body.editOf) ?? fail(404, 'NOT_FOUND', 'Pricing version not found.')) : null;
     if (editOf) {
-      if (editOf.status !== 'active' && editOf.status !== 'scheduled') fail(409, 'INVALID_TRANSITION', 'Only active or scheduled cost pricing can be changed.');
-      if (draft.technique !== editOf.technique) fail(422, 'VALIDATION_FAILED', `The pricing model (${techniqueLabel(editOf.technique)}) cannot be changed. Set a new version without editing to change it.`);
+      if (editOf.status !== 'active' && editOf.status !== 'scheduled') fail(409, 'INVALID_TRANSITION', 'Only active or scheduled host pricing can be changed.');
+      if (editOf.enabled === false) fail(409, 'INVALID_TRANSITION', 'This version ends host pricing. Set new host pricing instead.');
+      if (!turnOff && draft.technique !== editOf.technique) fail(422, 'VALIDATION_FAILED', `The pricing method (${techniqueLabel(editOf.technique)}) cannot be changed. Set a new version without editing to change it.`);
     }
-    if (scope.some((v) => v.status === 'pending_approval')) fail(409, 'PRICING_PENDING', `${methodName(country, draft.methodCode)} already has cost pricing waiting for FinOps. Wait for that decision or withdraw it first.`);
-    const today = todayIso(this.now());
-    const issues = validatePrimary(draft, draft.endDate !== null);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.startDate)) issues.unshift({ field: 'startDate', message: 'Start date is required' });
-    if (draft.startDate && draft.startDate < today) issues.push({ field: 'startDate', message: "Start date can't be in the past" });
-    if (issues.length) fail(422, 'VALIDATION_FAILED', issues.map((i) => i.message).join(' '), issues.map((i) => ({ field: i.field, message: i.message })));
+    if (turnOff && !editOf) fail(422, 'VALIDATION_FAILED', 'Choose the host pricing to end.');
+    if (scope.some((v) => v.status === 'pending_approval')) fail(409, 'PRICING_PENDING', `${methodName(country, draft.methodCode)} already has host pricing waiting for FinOps. Wait for that decision or withdraw it first.`);
+
+    let tierBasis: TierBasis | null = null;
+    if (turnOff) {
+      // Ending pricing: an open-ended version from the chosen date that charges nothing (needs approval).
+      Object.assign(draft, { technique: editOf!.technique, currency: editOf!.currency, mdrPct: editOf!.mdrPct, fixedFee: editOf!.fixedFee, minimumFee: editOf!.minimumFee, volumePeriod: editOf!.volumePeriod, tiers: editOf!.tiers, endDate: null });
+      tierBasis = editOf!.tierBasis ?? null;
+      const issues: string[] = [];
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.startDate)) issues.push('Choose the date host pricing ends from.');
+      else if (draft.startDate <= today) issues.push('Host pricing can end from tomorrow at the earliest.');
+      if (issues.length) fail(422, 'VALIDATION_FAILED', issues.join(' '), [{ field: 'startDate', message: issues[0] }]);
+    } else {
+      if (draft.technique === null) fail(422, 'VALIDATION_FAILED', 'Choose a pricing method.');
+      if (draft.currency === 'USD' && draft.technique !== 'fixed_fee') draft.currency = cfg.currency;
+      if (draft.technique === 'volume_based') {
+        draft.volumePeriod = 'monthly';
+        tierBasis = body?.tierBasis === 'fixed_fee' ? 'fixed_fee' : body?.tierBasis === 'percentage' ? 'percentage' : null;
+        for (const t of draft.tiers ?? []) {
+          if (tierBasis === 'fixed_fee' && (t.mdrPct === null || Number.isNaN(t.mdrPct))) t.mdrPct = 0;
+          if (tierBasis === 'percentage' && (t.fixedFee === null || Number.isNaN(t.fixedFee))) t.fixedFee = 0;
+        }
+      }
+      const issues = validatePrimary(draft, draft.endDate !== null).filter((i) => !(draft.technique === 'volume_based' && i.field === 'tiers'));
+      if (draft.technique === 'volume_based') issues.push(...validateHostTiers(draft.tiers ?? [], tierBasis));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.startDate)) issues.unshift({ field: 'startDate', message: 'Start date is required' });
+      if (draft.startDate && draft.startDate < today) issues.push({ field: 'startDate', message: "Start date can't be in the past" });
+      if (issues.length) fail(422, 'VALIDATION_FAILED', issues.map((i) => i.message).join(' '), issues.map((i) => ({ field: i.field, message: i.message })));
+    }
     const conflict = classifyPeriod(draft, scope, editOf?.id);
-    if (conflict.kind === 'overlap') fail(409, 'PRICING_OVERLAP', `This period overlaps cost pricing v${conflict.existing.version} (${conflict.existing.startDate}${conflict.existing.endDate ? ` to ${conflict.existing.endDate}` : ' onwards'}). Choose dates that don't overlap.`);
+    if (conflict.kind === 'overlap') fail(409, 'PRICING_OVERLAP', `This period overlaps host pricing v${conflict.existing.version} (${fmtDay(conflict.existing.startDate)}${conflict.existing.endDate ? ` to ${fmtDay(conflict.existing.endDate)}` : ' onwards'}). Choose dates that don't overlap.`);
+    const usd = !turnOff && draft.technique === 'fixed_fee' && draft.currency === 'USD' ? usdFeeOf(draft.fixedFee ?? 0, cfg.currency, today) : turnOff ? (editOf!.usd ?? null) : null;
     const now = this.now();
     const v: CostVersion = {
       ...draft,
@@ -633,64 +776,249 @@ export class HostServer {
       applicationId: `${host.id}:${country}`,
       version: Math.max(0, ...scope.map((x) => x.version)) + 1,
       status: 'pending_approval',
-      usd: null,
+      usd,
+      tierBasis,
+      enabled: !turnOff,
       source: 'change',
       settlementSnapshot: null,
       editOf: editOf?.id ?? null,
       createdBy: who.label,
       createdById: who.userId,
-      createdRole: 'techops',
+      createdRole: 'cs',
       createdAt: now,
-      approvedBy: null, approvedAt: null, rejectedBy: null, rejectedAt: null, rejectionReason: null, cancelledBy: null, cancelledAt: null,
+      approvedBy: null, approvedAt: null, approvalComment: null, rejectedBy: null, rejectedAt: null, rejectionReason: null, cancelledBy: null, cancelledAt: null,
     };
+    const previous = this.currentText(db, 'pricing', host.id, country, v.methodCode);
     db.costVersions.push(v);
     this.touch(host, who);
-    this.log(db, host, who, 'Cost pricing submitted', `${methodName(country, v.methodCode)} (${cfg.name}) v${v.version}: ${pricingSummary(v)} from ${v.startDate}. Waiting for FinOps.`);
+    this.audit(db, host, who, { action: 'submitted', item: 'pricing', ref: v, previous, next: costSummary(v) });
+    this.log(db, host, who, turnOff ? 'End of host pricing submitted' : 'Host pricing submitted', `${methodName(country, v.methodCode)} (${cfg.name}) v${v.version}: ${costSummary(v)} from ${fmtDay(v.startDate)}. Waiting for FinOps.`);
     this.saveDb(db);
     return v;
+  }
+
+  /** Checks before the approver's code is asked for: role, maker ≠ checker, state, reason. */
+  private checkDecision(who: Who, id: string, item: HostAuditItem, refId: string, body: any) {
+    if (!who.finops) fail(403, 'ROLE_NOT_PERMITTED', 'Only FinOps can approve or reject host pricing and cashback.');
+    const db = this.load();
+    const host = this.find(db, id);
+    const x = item === 'cashback' ? db.cashbacks.find((c) => c.id === refId && c.hostId === host.id) : db.costVersions.find((v) => v.id === refId && v.hostId === host.id);
+    if (!x) fail(404, 'NOT_FOUND', item === 'cashback' ? 'Cashback not found.' : 'Pricing version not found.');
+    if (x!.status !== 'pending_approval') fail(409, 'INVALID_TRANSITION', `v${x!.version} has already been decided.`);
+    if (x!.createdById === who.userId) fail(403, 'ROLE_NOT_PERMITTED', 'You submitted this change, so someone else must decide it.');
+    if (body?.decision !== 'approve' && body?.decision !== 'reject') fail(400, 'VALIDATION_FAILED', 'Choose approve or reject.');
+    if (body.decision === 'reject' && String(body?.reason ?? '').trim().length < 5) fail(422, 'VALIDATION_FAILED', 'Give the reason for rejecting (at least 5 characters).', [{ field: 'reason', message: 'Give the reason for rejecting (at least 5 characters).' }]);
   }
 
   private decideCost(who: Who, id: string, versionId: string, body: any): CostVersion {
-    if (!who.finops) fail(403, 'ROLE_NOT_PERMITTED', 'Only FinOps can approve or reject cost pricing.');
+    this.checkDecision(who, id, 'pricing', versionId, body);
     const db = this.load();
     const host = this.find(db, id);
-    const v = db.costVersions.find((x) => x.id === versionId && x.hostId === host.id) ?? fail(404, 'NOT_FOUND', 'Pricing version not found.');
-    if (v.status !== 'pending_approval') fail(409, 'INVALID_TRANSITION', `v${v.version} has already been decided.`);
-    if (v.createdById === who.userId) fail(403, 'ROLE_NOT_PERMITTED', 'You submitted this cost pricing, so someone else must decide it.');
+    const v = db.costVersions.find((x) => x.id === versionId && x.hostId === host.id)!;
     const now = this.now();
     const today = todayIso(now);
-    if (body?.decision === 'approve') {
+    const comment = String(body?.reason ?? '').trim().slice(0, 1000);
+    if (body.decision === 'approve') {
+      const previous = this.currentText(db, 'pricing', host.id, v.country, v.methodCode);
       if (v.startDate < today) v.startDate = today;
+      if (v.endDate && v.endDate < v.startDate) fail(409, 'INVALID_TRANSITION', 'Its effective period has already passed. Reject it and ask for a new one.');
       activateVersion(v, this.costScope(db, host.id, v.country, v.methodCode), today);
-      Object.assign(v, { approvedBy: who.label, approvedAt: now });
-      this.log(db, host, who, 'Cost pricing approved', `${methodName(v.country, v.methodCode)} v${v.version}: ${pricingSummary(v)} from ${v.startDate}.`);
-    } else if (body?.decision === 'reject') {
-      const reason = String(body?.reason ?? '').trim().slice(0, 1000);
-      if (reason.length < 5) fail(422, 'VALIDATION_FAILED', 'Give the reason for rejecting (at least 5 characters).', [{ field: 'reason', message: 'Give the reason for rejecting (at least 5 characters).' }]);
-      Object.assign(v, { status: 'rejected', rejectedBy: who.label, rejectedAt: now, rejectionReason: reason });
-      this.log(db, host, who, 'Cost pricing rejected', `${methodName(v.country, v.methodCode)} v${v.version}. Reason: ${reason}`);
-    } else fail(400, 'VALIDATION_FAILED', 'Choose approve or reject.');
+      Object.assign(v, { approvedBy: who.label, approvedAt: now, approvalComment: comment || null });
+      this.audit(db, host, who, { action: v.enabled === false ? 'turned_off' : 'approved', item: 'pricing', ref: v, previous, next: costSummary(v), reason: comment || null });
+      this.log(db, host, who, v.enabled === false ? 'End of host pricing approved' : 'Host pricing approved', `${methodName(v.country, v.methodCode)} v${v.version}: ${costSummary(v)} from ${fmtDay(v.startDate)}.${comment ? ` Comment: ${comment}` : ''}`);
+    } else {
+      Object.assign(v, { status: 'rejected', rejectedBy: who.label, rejectedAt: now, rejectionReason: comment });
+      this.audit(db, host, who, { action: 'rejected', item: 'pricing', ref: v, previous: costSummary(v), next: 'Rejected', reason: comment });
+      this.log(db, host, who, 'Host pricing rejected', `${methodName(v.country, v.methodCode)} v${v.version}. Reason: ${comment}`);
+    }
     this.saveDb(db);
     return v;
   }
 
-  /** Tech Ops withdraws a cost pricing version still waiting for FinOps. */
+  /** Customer Support withdraws host pricing still waiting for FinOps. */
   private cancelCost(who: Who, id: string, versionId: string): CostVersion {
-    this.requireManage(who);
+    this.requirePricing(who);
     const db = this.load();
     const host = this.find(db, id);
     const v = db.costVersions.find((x) => x.id === versionId && x.hostId === host.id) ?? fail(404, 'NOT_FOUND', 'Pricing version not found.');
-    if (v.status !== 'pending_approval') fail(409, 'INVALID_TRANSITION', 'Only cost pricing waiting for FinOps can be withdrawn.');
+    if (v.status !== 'pending_approval') fail(409, 'INVALID_TRANSITION', 'Only host pricing waiting for FinOps can be withdrawn.');
     Object.assign(v, { status: 'cancelled', cancelledBy: who.label, cancelledAt: this.now() });
-    this.log(db, host, who, 'Cost pricing withdrawn', `${methodName(v.country, v.methodCode)} v${v.version}.`);
+    this.audit(db, host, who, { action: 'withdrawn', item: 'pricing', ref: v, previous: costSummary(v), next: 'Withdrawn' });
+    this.log(db, host, who, 'Host pricing withdrawn', `${methodName(v.country, v.methodCode)} v${v.version}.`);
     this.saveDb(db);
     return v;
+  }
+
+  private readCashback(raw: any, localCurrency: string): CashbackDraft {
+    const n = (x: unknown) => (x === null || x === undefined || x === '' ? null : Number(x));
+    const type = raw?.type === 'conditional' ? 'conditional' : 'unconditional';
+    const k = raw?.condition;
+    return {
+      country: String(raw?.country ?? ''),
+      flow: raw?.flow === 'payout' ? 'payout' : 'payin',
+      methodCode: String(raw?.methodCode ?? '').slice(0, 40),
+      enabled: raw?.enabled !== false,
+      type,
+      amount: n(raw?.amount),
+      currency: raw?.currency === 'USD' ? 'USD' : raw?.currency === localCurrency || !raw?.currency ? localCurrency : String(raw.currency).slice(0, 3),
+      condition:
+        type === 'conditional' && k
+          ? { metric: k.metric === 'transaction_count' ? 'transaction_count' : 'gpv', op: k.op === '>' ? '>' : '>=', value: n(k.value) ?? NaN, evaluationPeriod: k.evaluationPeriod === 'quarterly' ? 'quarterly' : 'monthly' }
+          : null,
+      startDate: String(raw?.startDate ?? '').slice(0, 10),
+      endDate: raw?.endDate ? String(raw.endDate).slice(0, 10) : null,
+    };
+  }
+
+  /** Customer Support submits cashback for one payment method (new, change, or turning it off); FinOps approves. */
+  private setCashback(who: Who, id: string, body: any): HostCashback {
+    this.requirePricing(who);
+    const db = this.load();
+    const host = this.find(db, id);
+    const country = String(body?.draft?.country ?? '');
+    const cfg = ONBOARDING_COUNTRIES[country] ?? fail(422, 'VALIDATION_FAILED', 'Choose the country.');
+    const draft = this.readCashback(body?.draft, cfg.currency);
+    const cap = db.capabilities.find((c) => c.hostId === host.id && c.countryCode === country && c.paymentMethodCode === draft.methodCode) ?? fail(422, 'VALIDATION_FAILED', `${host.name} isn't registered for that payment method in ${cfg.name}.`);
+    draft.flow = cap.paymentFlow;
+    const today = todayIso(this.now());
+    const scope = this.cashbackScope(db, host.id, country, draft.methodCode);
+    const editOf = typeof body?.editOf === 'string' && body.editOf ? (scope.find((c) => c.id === body.editOf) ?? fail(404, 'NOT_FOUND', 'Cashback not found.')) : null;
+    if (editOf) {
+      if (editOf.status !== 'active' && editOf.status !== 'scheduled') fail(409, 'INVALID_TRANSITION', 'Only active or scheduled cashback can be changed.');
+      if (!editOf.enabled) fail(409, 'INVALID_TRANSITION', 'This cashback is already turned off. Set a new one instead.');
+    }
+    if (!draft.enabled) {
+      if (!editOf) fail(422, 'VALIDATION_FAILED', 'Choose the cashback to turn off.');
+      Object.assign(draft, { type: editOf!.type, amount: editOf!.amount, currency: editOf!.currency, condition: editOf!.condition, endDate: null });
+      if (!(draft.startDate > today)) fail(422, 'VALIDATION_FAILED', 'Cashback can be turned off from tomorrow at the earliest.', [{ field: 'startDate', message: 'Cashback can be turned off from tomorrow at the earliest.' }]);
+    }
+    if (scope.some((c) => c.status === 'pending_approval')) fail(409, 'PRICING_PENDING', `${methodName(country, draft.methodCode)} already has a cashback change waiting for FinOps. Wait for that decision or withdraw it first.`);
+    const issues = validateCashback(draft, cfg.currency);
+    if (draft.startDate && draft.startDate < today) issues.push({ field: 'startDate', message: "Start date can't be in the past" });
+    if (issues.length) fail(422, 'VALIDATION_FAILED', issues.map((i) => i.message).join(' '), issues);
+    const conflict = classifyPeriod({ ...draft, subMerchantId: null, vaBanks: [] }, scope, editOf?.id);
+    if (conflict.kind === 'overlap') fail(409, 'PRICING_OVERLAP', `This period overlaps cashback v${conflict.existing.version} (${fmtDay(conflict.existing.startDate)}${conflict.existing.endDate ? ` to ${fmtDay(conflict.existing.endDate)}` : ' onwards'}). Only one cashback can apply to a payment method at a time.`);
+    const c: HostCashback = {
+      ...draft,
+      id: this.nextId(db, 'CBK'),
+      hostId: host.id,
+      applicationId: `${host.id}:${country}`,
+      subMerchantId: null,
+      vaBanks: [],
+      version: Math.max(0, ...scope.map((x) => x.version)) + 1,
+      status: 'pending_approval',
+      editOf: editOf?.id ?? null,
+      createdBy: who.label,
+      createdById: who.userId,
+      createdRole: 'cs',
+      createdAt: this.now(),
+      approvedBy: null, approvedAt: null, approvalComment: null, rejectedBy: null, rejectedAt: null, rejectionReason: null, cancelledBy: null, cancelledAt: null,
+    };
+    const previous = this.currentText(db, 'cashback', host.id, country, c.methodCode);
+    db.cashbacks.push(c);
+    this.touch(host, who);
+    this.audit(db, host, who, { action: 'submitted', item: 'cashback', ref: c, previous, next: cashbackSummary(c) });
+    this.log(db, host, who, c.enabled ? 'Cashback submitted' : 'Cashback turn-off submitted', `${methodName(country, c.methodCode)} (${cfg.name}) v${c.version}: ${cashbackSummary(c)} from ${fmtDay(c.startDate)}. Waiting for FinOps.`);
+    this.saveDb(db);
+    return c;
+  }
+
+  private decideCashback(who: Who, id: string, cashbackId: string, body: any): HostCashback {
+    this.checkDecision(who, id, 'cashback', cashbackId, body);
+    const db = this.load();
+    const host = this.find(db, id);
+    const c = db.cashbacks.find((x) => x.id === cashbackId && x.hostId === host.id)!;
+    const now = this.now();
+    const today = todayIso(now);
+    const comment = String(body?.reason ?? '').trim().slice(0, 1000);
+    if (body.decision === 'approve') {
+      const previous = this.currentText(db, 'cashback', host.id, c.country, c.methodCode);
+      if (c.startDate < today) c.startDate = today;
+      if (c.endDate && c.endDate < c.startDate) fail(409, 'INVALID_TRANSITION', 'Its effective period has already passed. Reject it and ask for a new one.');
+      const scope = this.cashbackScope(db, host.id, c.country, c.methodCode);
+      const conflict = classifyPeriod(c, scope.filter((x) => x.id !== c.id), c.editOf);
+      if (conflict.kind === 'overlap') fail(409, 'PRICING_OVERLAP', `This cashback now overlaps v${conflict.existing.version}. Reject it and ask for a new one.`);
+      activateVersion(c, scope, today);
+      Object.assign(c, { approvedBy: who.label, approvedAt: now, approvalComment: comment || null });
+      this.audit(db, host, who, { action: c.enabled ? 'approved' : 'turned_off', item: 'cashback', ref: c, previous, next: cashbackSummary(c), reason: comment || null });
+      this.log(db, host, who, c.enabled ? 'Cashback approved' : 'Cashback turn-off approved', `${methodName(c.country, c.methodCode)} v${c.version}: ${cashbackSummary(c)} from ${fmtDay(c.startDate)}.${comment ? ` Comment: ${comment}` : ''}`);
+    } else {
+      Object.assign(c, { status: 'rejected', rejectedBy: who.label, rejectedAt: now, rejectionReason: comment });
+      this.audit(db, host, who, { action: 'rejected', item: 'cashback', ref: c, previous: cashbackSummary(c), next: 'Rejected', reason: comment });
+      this.log(db, host, who, 'Cashback rejected', `${methodName(c.country, c.methodCode)} v${c.version}. Reason: ${comment}`);
+    }
+    this.saveDb(db);
+    return c;
+  }
+
+  private cancelCashback(who: Who, id: string, cashbackId: string): HostCashback {
+    this.requirePricing(who);
+    const db = this.load();
+    const host = this.find(db, id);
+    const c = db.cashbacks.find((x) => x.id === cashbackId && x.hostId === host.id) ?? fail(404, 'NOT_FOUND', 'Cashback not found.');
+    if (c.status !== 'pending_approval') fail(409, 'INVALID_TRANSITION', 'Only cashback waiting for FinOps can be withdrawn.');
+    Object.assign(c, { status: 'cancelled', cancelledBy: who.label, cancelledAt: this.now() });
+    this.audit(db, host, who, { action: 'withdrawn', item: 'cashback', ref: c, previous: cashbackSummary(c), next: 'Withdrawn' });
+    this.log(db, host, who, 'Cashback withdrawn', `${methodName(c.country, c.methodCode)} v${c.version}.`);
+    this.saveDb(db);
+    return c;
+  }
+
+  /** Host Pricing tab: every host × country × payment method with its pricing and cashback. */
+  private pricingOverview(who: Who): HostPricingOverview {
+    const db = this.load();
+    const rows = db.capabilities
+      .map((cap) => {
+        const h = db.hosts.find((x) => x.id === cap.hostId)!;
+        return {
+          hostId: h.id, hostName: h.name, hostStatus: statusOf(h), country: cap.countryCode, countryName: countryName(cap.countryCode), flow: cap.paymentFlow,
+          methodCode: cap.paymentMethodCode, methodName: methodName(cap.countryCode, cap.paymentMethodCode), availability: cap.availabilityStatus,
+          cost: this.methodCost(db, h.id, cap.countryCode, cap.paymentMethodCode),
+        };
+      })
+      .sort((a, b) => a.countryName.localeCompare(b.countryName) || a.hostName.localeCompare(b.hostName) || a.flow.localeCompare(b.flow) || a.methodName.localeCompare(b.methodName));
+    const pending = db.costVersions.filter((v) => v.status === 'pending_approval').length + db.cashbacks.filter((c) => c.status === 'pending_approval').length;
+    return { rows, pending, can: { editPricing: who.pricing, decidePricing: who.finops }, today: todayIso(this.now()), sampleData: true };
+  }
+
+  /**
+   * Host Pricing History (Feature 5): only approved configurations that took effect, newest first
+   * per scope, with the one in effect today marked. Ending versions are shown as the end of pricing.
+   */
+  private history(): HostHistoryRow[] {
+    const db = this.load();
+    const today = todayIso(this.now());
+    const tookEffect = (x: { status: PricingStatus; startDate: string; endDate: string | null }) => (x.status === 'active' || x.status === 'expired') && x.startDate <= today && (!x.endDate || x.endDate >= x.startDate);
+    const name = (id: string) => db.hosts.find((h) => h.id === id)?.name ?? id;
+    const rows: HostHistoryRow[] = [];
+    for (const v of db.costVersions.filter(tookEffect)) {
+      const cur = this.methodCost(db, v.hostId, v.country, v.methodCode);
+      rows.push({
+        item: 'pricing', id: v.id, hostId: v.hostId, hostName: name(v.hostId), country: v.country, countryName: countryName(v.country), flow: v.flow, methodCode: v.methodCode,
+        methodName: methodName(v.country, v.methodCode), version: v.version, kind: v.enabled === false ? 'Pricing ended' : techniqueLabel(v.technique), summary: costSummary(v),
+        currency: v.currency, startDate: v.startDate, endDate: v.endDate, current: cur.current?.id === v.id || (v.enabled === false && inEffect(v, today)), approvedBy: v.approvedBy, approvedAt: v.approvedAt,
+      });
+    }
+    for (const c of db.cashbacks.filter(tookEffect)) {
+      const cur = this.methodCost(db, c.hostId, c.country, c.methodCode);
+      rows.push({
+        item: 'cashback', id: c.id, hostId: c.hostId, hostName: name(c.hostId), country: c.country, countryName: countryName(c.country), flow: c.flow, methodCode: c.methodCode,
+        methodName: methodName(c.country, c.methodCode), version: c.version, kind: c.enabled ? `${CASHBACK_TYPE_LABEL[c.type]} cashback` : 'Cashback turned off', summary: cashbackSummary(c),
+        currency: c.currency, startDate: c.startDate, endDate: c.endDate, current: cur.cashback.current?.id === c.id || (!c.enabled && inEffect(c, today)), approvedBy: c.approvedBy, approvedAt: c.approvedAt,
+      });
+    }
+    return rows.sort((a, b) => a.hostName.localeCompare(b.hostName) || a.methodName.localeCompare(b.methodName) || a.item.localeCompare(b.item) || b.startDate.localeCompare(a.startDate) || b.version - a.version);
+  }
+
+  /** Host Pricing and Cashback audit trail (Feature 4), newest first. */
+  private auditLog(): HostAuditEvent[] {
+    return [...this.load().audit].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id)).slice(0, 2000);
   }
 
   // ------------------------------------------------------------- helpers
 
   private find(db: HostDb, id: string): Host {
-    return db.hosts.find((h) => h.id === id) ?? fail(404, 'NOT_FOUND', 'Partner not found.');
+    return db.hosts.find((h) => h.id === id) ?? fail(404, 'NOT_FOUND', 'Host not found.');
   }
 
   private touch(host: Host, who: Who) {
@@ -718,9 +1046,18 @@ export class HostServer {
     if (raw) {
       try {
         const db = JSON.parse(raw) as HostDb;
+        if (db.version === 3) {
+          // v3 → v4 keeps every host, secret mask and pricing version; adds cashback and the audit trail.
+          Object.assign(db, { version: DB_VERSION, cashbacks: db.cashbacks ?? [], audit: db.audit ?? [] });
+          for (const h of db.hosts) for (const a of db.activity) if (a.hostId === h.id) a.action = a.action.replace(/^Partner /, 'Host ').replace(/^Cost pricing /, 'Host pricing ');
+          this.saveDb(db);
+        }
         if (db.version === DB_VERSION) {
-          // Scheduled cost pricing starts, and ended pricing expires, as days pass.
-          if (runStatusJob(db.costVersions, todayIso(this.now()))) this.saveDb(db);
+          // Scheduled host pricing and cashback start, and ended ones expire, as days pass.
+          const today = todayIso(this.now());
+          const a = runStatusJob(db.costVersions, today);
+          const b = runStatusJob(db.cashbacks, today);
+          if (a || b) this.saveDb(db);
           return db;
         }
       } catch {
@@ -758,10 +1095,10 @@ function capLabel(c: HostCapability) {
 const hostTypeName = (t: HostType) => HOST_TYPES.find((x) => x.id === t)?.label ?? t;
 
 const FIELD_LABEL: Record<string, string> = {
-  name: 'Partner name',
-  hostCode: 'Partner code',
+  name: 'Host name',
+  hostCode: 'Host code',
   description: 'Description',
-  hostType: 'Partner type',
+  hostType: 'Host type',
   contactEmail: 'Operations email',
   contactPhone: 'Operations phone',
   escalationContact: 'Escalation contact',
@@ -780,8 +1117,10 @@ function ok(body: unknown, status = 200): Reply {
 
 const DAY = 86_400_000;
 const TECH = 'Wei Ling Tan (Tech Ops)';
+const CS = 'Farah Iskandar (Customer Support)';
+const FINOPS = 'Nurul Huda (FinOps)';
 
-/** Sample partners. Names identify demo records only; none is a live integration. */
+/** Sample hosts. Names identify demo records only; none is a live integration. */
 
 function hash(s: string): number {
   let h = 2166136261;
@@ -792,7 +1131,7 @@ function hash(s: string): number {
   return h >>> 0;
 }
 function seed(now: number): HostDb {
-  const db: HostDb = { version: DB_VERSION, seq: { host: {}, any: 0 }, hosts: [], capabilities: [], integrations: [], activity: [], costVersions: [] };
+  const db: HostDb = { version: DB_VERSION, seq: { host: {}, any: 0 }, hosts: [], capabilities: [], integrations: [], activity: [], costVersions: [], cashbacks: [], audit: [] };
   const id = (p: string) => `${p}-${String(++db.seq.any).padStart(5, '0')}`;
   type SeedHost = {
     code: string;
@@ -811,17 +1150,19 @@ function seed(now: number): HostDb {
     cost: [string, string, number | null, number | null][];
     /** A change waiting for FinOps: [country, method, fixed fee]. */
     pendingCost?: [string, string, number];
+    /** Cashback: [country, method, fields]. */
+    cashback?: [string, string, Partial<HostCashback>][];
     secrets?: SecretKind[];
   };
   const rest = (url: string, env: HostEnvironment, auth: AuthMethod, cfg: HostAuthConfig, name: string): Partial<HostIntegration> => ({ integrationName: name, adapterType: 'mobi_rest_v1', apiBaseUrl: url, apiVersion: 'v1', environment: env, authenticationType: auth, authConfig: cfg, timeoutSeconds: 30, connectionConfig: 'Callback URL: https://pay.mobi.example/hooks · IP allowlist: 2 addresses', notes: '' });
   const hosts: SeedHost[] = [
     {
-      code: 'HARSYA', email: 'ops@harsya.example', phone: '+62 21 5000 1100', cost: [['ID', 'va', null, 2000], ['ID', 'qris', 0.45, null], ['ID', 'ovo', 1.2, null]], secrets: ['secretKey'], name: 'HARSYA', type: 'payment_aggregator', country: 'ID', state: 'active', desc: 'Indonesian aggregator for virtual accounts, QRIS and e-wallets.',
+      code: 'HARSYA', email: 'ops@harsya.example', phone: '+62 21 5000 1100', cost: [['ID', 'va', null, 2000], ['ID', 'qris', 0.45, null], ['ID', 'ovo', 1.2, null]], secrets: ['secretKey'], cashback: [['ID', 'qris', { type: 'conditional', amount: 150, currency: 'IDR', condition: { metric: 'gpv', op: '>=', value: 5_000_000_000, evaluationPeriod: 'monthly' } }]], name: 'HARSYA', type: 'payment_aggregator', country: 'ID', state: 'active', desc: 'Indonesian aggregator for virtual accounts, QRIS and e-wallets.',
       caps: [['ID', 'va', 'available'], ['ID', 'qris', 'available'], ['ID', 'ovo', 'available']],
       integ: rest('https://api.harsya.example/v1', 'production', 'oauth2', { tokenUrl: 'https://api.harsya.example/oauth/token', clientId: 'mobi-collections', scope: 'payments' }, 'HARSYA Collections API'),
     },
     {
-      code: 'WINPAY', email: 'ops@winpay.example', phone: '+62 21 5555 0101', cost: [['ID', 'va', null, 2500], ['ID', 'bank_transfer_payout', null, 3000]], pendingCost: ['ID', 'bank_transfer_payout', 2750], secrets: ['apiKey', 'secretKey', 'portalPassword'], name: 'WINPAY', type: 'payment_aggregator', country: 'ID', state: 'active', desc: 'Virtual accounts and bank payouts in Indonesia.',
+      code: 'WINPAY', email: 'ops@winpay.example', phone: '+62 21 5555 0101', cost: [['ID', 'va', null, 2500], ['ID', 'bank_transfer_payout', null, 3000]], pendingCost: ['ID', 'bank_transfer_payout', 2750], secrets: ['apiKey', 'secretKey', 'portalPassword'], cashback: [['ID', 'va', { type: 'unconditional', amount: 250, status: 'pending_approval', startDate: todayIso(now + 3 * DAY), createdAt: now - 5 * 3600_000, approvedBy: null, approvedAt: null }]], name: 'WINPAY', type: 'payment_aggregator', country: 'ID', state: 'active', desc: 'Virtual accounts and bank payouts in Indonesia.',
       caps: [['ID', 'va', 'available'], ['ID', 'bank_transfer_payout', 'available']],
       integ: rest('https://api.winpay.example/v2', 'production', 'api_key_secret', { keyHeader: 'X-Api-Key', signature: 'HMAC-SHA256' }, 'WINPAY Gateway API'),
     },
@@ -862,7 +1203,9 @@ function seed(now: number): HostDb {
     };
     db.hosts.push(host);
     const act = (at: number, action: string, details: string) => db.activity.push({ id: id('ACT'), hostId, hostName: s.name, action, performedBy: TECH, timestamp: at, details });
-    act(created, 'Partner created', `${s.name} (${s.code}) · ${hostTypeName(s.type)}`);
+    const audit = (ref: CostVersion | HostCashback, item: HostAuditItem, action: HostAuditAction, at: number, user: string, role: string, previous: string, next: string) =>
+      db.audit.push({ id: id('HAU'), at, user, role, action, item, hostId, hostName: s.name, country: ref.country, flow: ref.flow, methodCode: ref.methodCode, methodName: methodName(ref.country, ref.methodCode), version: ref.version, refId: ref.id, previous, next, status: action === 'submitted' && ref.status !== 'pending_approval' ? 'pending_approval' : ref.status, reason: null });
+    act(created, 'Host created', `${s.name} (${s.code}) · ${hostTypeName(s.type)}`);
     for (const [country, method, availability] of s.caps) {
       const m = hostMethods(country).find((x) => x.code === method)!;
       db.capabilities.push({ id: id('CAP'), hostId, countryCode: country, paymentMethodCode: method, paymentFlow: m.flow, supportedCurrencies: [hostCountries().find((x) => x.code === country)!.currency], availabilityStatus: availability, createdAt: created, updatedAt: created });
@@ -882,21 +1225,43 @@ function seed(now: number): HostDb {
       technique: pct !== null ? 'variable_rate' : 'fixed_fee', currency: ONBOARDING_COUNTRIES[country].currency, mdrPct: pct, fixedFee: fee, minimumFee: null,
       volumePeriod: null, tiers: null, historical: null, startDate: costStart, endDate: null,
       id: id('CST'), hostId, country, applicationId: `${hostId}:${country}`, version: 1, status: 'active', usd: null, source: 'change', settlementSnapshot: null, editOf: null,
-      createdBy: TECH, createdById: 'U-18', createdRole: 'techops', createdAt: created + 2 * DAY, approvedBy: 'Nurul Huda (FinOps)', approvedAt: created + 3 * DAY,
+      createdBy: CS, createdById: 'U-21', createdRole: 'cs', createdAt: created + 2 * DAY, approvedBy: FINOPS, approvedAt: created + 3 * DAY, approvalComment: null, tierBasis: null, enabled: true,
       rejectedBy: null, rejectedAt: null, rejectionReason: null, cancelledBy: null, cancelledAt: null, ...extra,
     });
     for (const [country, method, pct, fee] of s.cost) {
-      db.costVersions.push(costVersion(country, method, pct, fee, {}));
-      act(created + 3 * DAY, 'Cost pricing approved', `${methodName(country, method)} v1 · approved by FinOps`);
+      const v = costVersion(country, method, pct, fee, {});
+      db.costVersions.push(v);
+      act(created + 3 * DAY, 'Host pricing approved', `${methodName(country, method)} v1: ${costSummary(v)} · approved by FinOps`);
+      audit(v, 'pricing', 'submitted', created + 2 * DAY, CS, 'Customer Support', 'No host pricing', costSummary(v));
+      audit(v, 'pricing', 'approved', created + 3 * DAY, FINOPS, 'FinOps', 'No host pricing', costSummary(v));
     }
     if (s.pendingCost) {
       const [country, method, fee] = s.pendingCost;
-      db.costVersions.push(costVersion(country, method, null, fee, { version: 2, status: 'pending_approval', startDate: todayIso(now + 6 * DAY), createdAt: now - 3 * 3600_000, approvedBy: null, approvedAt: null }));
-      act(now - 3 * 3600_000, 'Cost pricing submitted', `${methodName(country, method)} v2: fixed fee ${fee} from ${todayIso(now + 6 * DAY)}. Waiting for FinOps.`);
+      const prev = db.costVersions.find((x) => x.hostId === hostId && x.country === country && x.methodCode === method)!;
+      const v = costVersion(country, method, null, fee, { version: 2, status: 'pending_approval', startDate: todayIso(now + 6 * DAY), createdAt: now - 3 * 3600_000, approvedBy: null, approvedAt: null, editOf: prev.id });
+      db.costVersions.push(v);
+      act(now - 3 * 3600_000, 'Host pricing submitted', `${methodName(country, method)} v2: ${costSummary(v)} from ${fmtDay(v.startDate)}. Waiting for FinOps.`);
+      audit(v, 'pricing', 'submitted', v.createdAt, CS, 'Customer Support', `${costSummary(prev)} (v1)`, costSummary(v));
     }
-    if (s.state === 'active' || s.state === 'maintenance') act(created + 4 * DAY, 'Partner enabled', 'Eligible for routing once Routing Management exists; no routing rules were created.');
+    for (const [country, method, extra] of s.cashback ?? []) {
+      const c: HostCashback = {
+        country, flow: hostMethods(country).find((x) => x.code === method)!.flow, methodCode: method, enabled: true, type: 'unconditional', amount: 0, currency: ONBOARDING_COUNTRIES[country].currency,
+        condition: null, startDate: costStart, endDate: null, id: id('CBK'), hostId, applicationId: `${hostId}:${country}`, subMerchantId: null, vaBanks: [], version: 1, status: 'active', editOf: null,
+        createdBy: CS, createdById: 'U-21', createdRole: 'cs', createdAt: created + 2 * DAY, approvedBy: FINOPS, approvedAt: created + 3 * DAY, approvalComment: null,
+        rejectedBy: null, rejectedAt: null, rejectionReason: null, cancelledBy: null, cancelledAt: null, ...extra,
+      };
+      db.cashbacks.push(c);
+      const pending = c.status === 'pending_approval';
+      act(c.createdAt, 'Cashback submitted', `${methodName(country, method)} v${c.version}: ${cashbackSummary(c)} from ${fmtDay(c.startDate)}.${pending ? ' Waiting for FinOps.' : ''}`);
+      audit(c, 'cashback', 'submitted', c.createdAt, CS, 'Customer Support', 'No cashback', cashbackSummary(c));
+      if (!pending) {
+        act(c.approvedAt!, 'Cashback approved', `${methodName(country, method)} v${c.version} · approved by FinOps`);
+        audit(c, 'cashback', 'approved', c.approvedAt!, FINOPS, 'FinOps', 'No cashback', cashbackSummary(c));
+      }
+    }
+    if (s.state === 'active' || s.state === 'maintenance') act(created + 4 * DAY, 'Host enabled', 'Eligible for routing once Routing Management exists; no routing rules were created.');
     if (s.state === 'maintenance') act(now - 2 * 3600_000, 'Maintenance started', `Reason: ${s.maintenance}`);
-    if (s.state === 'disabled' && s.disabledReason) act(created + 4 * DAY, 'Partner disabled', `Reason: ${s.disabledReason}`);
+    if (s.state === 'disabled' && s.disabledReason) act(created + 4 * DAY, 'Host disabled', `Reason: ${s.disabledReason}`);
   }
   return db;
 }

@@ -235,7 +235,7 @@ export interface DetailField {
   label: string;
   value: string;
   restricted?: string;
-  link?: { kind: 'merchant' | 'pricing'; id: string };
+  link?: { kind: 'merchant' | 'pricing' | 'host'; id: string };
   tone?: 'success' | 'danger' | 'warning';
 }
 

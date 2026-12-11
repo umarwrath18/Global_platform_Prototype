@@ -78,7 +78,7 @@ export class PaymentPath {
                 <dt>{{ f.label }}@if (f.restricted) {<span class="txn-restricted" [title]="'Shown only to ' + f.restricted">{{ f.restricted }}</span>}</dt>
                 <dd [class]="f.tone ? 'tone-' + f.tone : ''" [title]="f.value">
                   @if (links() && f.link) {
-                    <a [routerLink]="f.link.kind === 'merchant' ? ['/merchants', f.link.id] : ['/merchant-pricing', f.link.id]">{{ f.value }}</a>
+                    <a [routerLink]="f.link.kind === 'merchant' ? ['/merchants', f.link.id] : f.link.kind === 'host' ? ['/hosts', f.link.id] : ['/merchant-pricing', f.link.id]" [queryParams]="f.link.kind === 'host' ? { tab: 'pricing' } : null">{{ f.value }}</a>
                   } @else {
                     {{ f.value }}
                   }

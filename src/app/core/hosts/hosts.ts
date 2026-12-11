@@ -12,7 +12,7 @@
  * provider's API. Provider-specific handling belongs in the integration adapter, never here.
  */
 
-import { CORRIDORS, PricingVersion } from '../merchants/products';
+import { CORRIDORS } from '../merchants/products';
 import { ONBOARDING_COUNTRIES, REGISTRATION_COUNTRIES, countryName } from '../merchants/onboarding-config';
 
 // ------------------------------------------------------------------ reference lists
@@ -186,20 +186,8 @@ export interface HostView extends Host {
   cost: { priced: number; total: number; pending: number };
 }
 
-/** A cost pricing version: the merchant pricing version shape, scoped to partner + country. */
-export interface CostVersion extends PricingVersion {
-  hostId: string;
-  country: string;
-}
-
-/** Cost pricing for one of the partner's payment methods. */
-export interface MethodCost {
-  country: string;
-  methodCode: string;
-  current: CostVersion | null;
-  scheduled: CostVersion | null;
-  pending: CostVersion | null;
-}
+export type { CostVersion, MethodCost } from './host-pricing';
+import type { CostVersion, HostCashback, MethodCost } from './host-pricing';
 
 export interface HostListResponse {
   hosts: HostView[];
@@ -216,9 +204,10 @@ export interface HostDetailResponse {
   /** Why Enable is not possible yet (empty when it is). */
   enableBlockers: string[];
   costVersions: CostVersion[];
+  cashbacks: HostCashback[];
   methodCosts: MethodCost[];
-  /** manage: Tech Ops. decidePricing: FinOps approves cost pricing. */
-  can: { manage: boolean; decidePricing: boolean };
+  /** manage: Tech Ops or Customer Support. editPricing: Customer Support submits host pricing and cashback. decidePricing: FinOps. */
+  can: { manage: boolean; editPricing: boolean; decidePricing: boolean };
   today: string;
   sampleData: true;
 }

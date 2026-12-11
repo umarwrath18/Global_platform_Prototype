@@ -349,7 +349,7 @@ export class PartnerPage {
     if (!x) return [];
     const routes = this.myRoutes();
     return x.capabilities.map((cap) => {
-      const cost = x.methodCosts.find((c) => c.country === cap.countryCode && c.methodCode === cap.paymentMethodCode) ?? { country: cap.countryCode, methodCode: cap.paymentMethodCode, current: null, scheduled: null, pending: null };
+      const cost = x.methodCosts.find((c) => c.country === cap.countryCode && c.methodCode === cap.paymentMethodCode) ?? { country: cap.countryCode, methodCode: cap.paymentMethodCode, current: null, scheduled: null, pending: null, endsOn: null, cashback: { current: null, scheduled: null, pending: null } };
       const r = routes.find((y) => y.view.country === cap.countryCode && y.view.methodCode === cap.paymentMethodCode);
       return {
         cap,

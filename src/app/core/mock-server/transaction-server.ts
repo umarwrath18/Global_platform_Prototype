@@ -1,4 +1,5 @@
-import { fmtDay, pricingShort, pricingSummary, techniqueLabel } from '../merchants/products';
+import { fmtDay, pricingShort, pricingSummary, techniqueLabel, usdRateFor } from '../merchants/products';
+import { cashbackFor, CostVersion, HostCashback, hostFee } from '../hosts/host-pricing';
 import {
   CurrencyAmount,
   DetailField,
@@ -82,7 +83,7 @@ export interface TransactionServerOptions {
   /** Live MIDs (merchant data). */
   sources: () => TxnSource[];
   /** Partners (hosts): each transaction's provider is attributed to the host registered for its method. */
-  hosts?: () => ErrorHostSnapshot;
+  hosts?: () => TxnHostSnapshot;
   /** Error taxonomy: what a failed transaction's host error maps to (stored on first resolution). */
   errors?: { resolveTransaction(t: ErrorTxn): TxnErrorView };
   /** When true, a login works only as its own team (only `admin` may switch). Default true. */
@@ -228,7 +229,10 @@ export class TransactionServer {
     const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}|${hash(JSON.stringify(sources))}|${hosts ? hash(JSON.stringify(hosts)) : ''}`;
     if (this.cache?.key !== key) {
       const tables = generateTables(sources, this.now());
-      if (hosts) attributeHosts(tables, hosts);
+      if (hosts) {
+        attributeHosts(tables, hosts);
+        priceHosts(tables, hosts);
+      }
       this.cache = { key, tables };
     }
     return this.cache.tables;
@@ -648,6 +652,13 @@ export class TransactionServer {
       } else {
         mobi.push({ label: 'Pricing version', value: 'No pricing in effect' });
       }
+    }
+    if (seeFees && t.hostId && status === 'successful') {
+      // Host Pricing (PRD Epic 2): simulated from approved host pricing and cashback; not a host invoice.
+      const h = t.hostCost;
+      const cur = (n: number) => `${t.currency} ${n.toFixed(dec(t.currency))}`;
+      mobi.push({ label: 'Host fee (simulated)', value: h?.pricingVersion ? `${cur(h.fee)} · v${h.pricingVersion} · ${h.feeText}` : (h?.feeText ?? 'No host pricing in effect'), link: { kind: 'host', id: t.hostId } });
+      if (h?.cashbackVersion) mobi.push({ label: 'Host cashback (simulated)', value: `${cur(h.cashback)} · v${h.cashbackVersion} · ${h.cashbackText}` });
     }
     if (final && t.reasonText) mobi.push({ label: 'Status reason', value: t.reasonCode ? `${t.reasonCode} · ${t.reasonText}` : t.reasonText, tone: status === 'expired' ? 'warning' : 'danger' });
     if (t.expiresAt) mobi.push({ label: 'Expires', value: fmtDateTime(t.expiresAt) });
@@ -1449,6 +1460,59 @@ function attributeHosts(tables: TxnTables, hosts: ErrorHostSnapshot) {
         t.providerName = h.name;
       }
     }
+  }
+}
+
+/** Hosts plus their approved pricing and cashback (Host Management snapshot). */
+export interface TxnHostSnapshot extends ErrorHostSnapshot {
+  costVersions?: CostVersion[];
+  cashbacks?: HostCashback[];
+}
+
+/** Approved (now or earlier) and covering the day. */
+function coversDay(v: { status: string; startDate: string; endDate: string | null }, day: string) {
+  return (v.status === 'active' || v.status === 'scheduled' || v.status === 'expired') && v.startDate <= day && (!v.endDate || day <= v.endDate);
+}
+
+/**
+ * Host fee and cashback per successful transaction (simulated, from approved host pricing).
+ * Volume tiers use the host's calendar-month GPV for that method before the transaction;
+ * conditional cashback compares the month or quarter so far (forward only, never retroactive).
+ */
+function priceHosts(tables: TxnTables, snap: TxnHostSnapshot) {
+  const costs = snap.costVersions ?? [];
+  const cashbacks = snap.cashbacks ?? [];
+  if (!costs.length && !cashbacks.length) return;
+  const rows = TXN_FLOWS.flatMap((f) => tables[f]).filter((t) => t.hostId && t.outcome === 'successful').sort((a, b) => a.finalAt - b.finalAt);
+  const vol = new Map<string, { gpv: number; count: number }>();
+  const bump = (k: string, amount: number) => {
+    const v = vol.get(k) ?? { gpv: 0, count: 0 };
+    vol.set(k, { gpv: v.gpv + amount, count: v.count + 1 });
+  };
+  const pick = <T extends { hostId: string; country: string; methodCode: string; status: string; startDate: string; endDate: string | null; version: number }>(xs: T[], t: TxnRecord, day: string) =>
+    xs.filter((x) => x.hostId === t.hostId && x.country === t.country && x.methodCode === t.methodCode && coversDay(x, day)).sort((a, b) => b.startDate.localeCompare(a.startDate) || b.version - a.version)[0] ?? null;
+  for (const t of rows) {
+    const day = new Date(t.finalAt).toISOString().slice(0, 10);
+    const month = day.slice(0, 7);
+    const quarter = `${day.slice(0, 4)}-Q${Math.floor((Number(day.slice(5, 7)) - 1) / 3) + 1}`;
+    const scope = `${t.hostId}|${t.country}|${t.methodCode}`;
+    const monthVol = vol.get(`${scope}|${month}`) ?? { gpv: 0, count: 0 };
+    const v = pick(costs, t, day);
+    const c = pick(cashbacks, t, day);
+    const usd = (v?.currency === 'USD' || c?.currency === 'USD') ? usdRateFor(t.currency, day) : null;
+    const fee = v && v.enabled !== false ? hostFee(v, t.currency, t.amount, monthVol.gpv, usd) : null;
+    const period = c?.condition?.evaluationPeriod === 'quarterly' ? quarter : month;
+    const cb = c ? cashbackFor(c, t.currency, vol.get(`${scope}|${period}`) ?? { gpv: 0, count: 0 }, usd) : null;
+    t.hostCost = {
+      pricingVersion: fee ? v!.version : null,
+      fee: fee?.fee ?? 0,
+      feeText: fee?.text ?? 'No host pricing in effect',
+      cashbackVersion: cb ? c!.version : null,
+      cashback: cb?.amount ?? 0,
+      cashbackText: cb?.text ?? null,
+    };
+    bump(`${scope}|${month}`, t.amount);
+    if (quarter !== month) bump(`${scope}|${quarter}`, t.amount);
   }
 }
 
