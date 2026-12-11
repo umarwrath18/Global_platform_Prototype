@@ -74,8 +74,69 @@ export function groupMethods<T extends { group?: string }>(methods: T[]): { labe
 
 // ------------------------------------------------------------------ currency
 
-/** USD/local rates for the prototype only (USD-7). Production uses the previous day's closing rate (USD-5). */
+/** Base USD/local rates the simulated daily closing rates move around (prototype only). */
 export const USD_RATES: Record<string, number> = { MYR: 4.2, IDR: 16000, INR: 83, VND: 25000, PHP: 56, AED: 3.67 };
+
+/** Where USD closing rates come from. XE is not connected in this prototype: every rate is simulated. */
+export const RATE_SOURCE = 'Simulated (XE not connected)';
+
+/** Corridor local time offset from UTC, in hours (MY UTC+8, ID and VN UTC+7). */
+const UTC_OFFSET: Record<string, number> = { MY: 8, ID: 7, VN: 7 };
+
+/** The calendar date of a moment in the corridor's local time (USD rule 2). */
+export function localDay(at: number, country: string): string {
+  return new Date(at + (UTC_OFFSET[country] ?? 0) * 3_600_000).toISOString().slice(0, 10);
+}
+
+/**
+ * The closing rate a calendar day uses (USD rules 1.2, 1.3): the previous calendar day's close;
+ * Saturday, Sunday and Monday use Friday's close.
+ */
+export function closingDateFor(day: string): string {
+  const dow = new Date(`${day}T00:00:00Z`).getUTCDay(); // 0 Sunday … 6 Saturday
+  const back = dow === 0 ? 2 : dow === 1 ? 3 : dow === 6 ? 1 : 1;
+  return addDays(day, -back);
+}
+
+const dayIndex = (date: string) => Math.floor(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
+
+/**
+ * Simulated closing rate for USD → `currency` on a weekday, or null when no rate was published
+ * (simulated: about one weekday in 40, so the fallback can be seen). Deterministic per date.
+ */
+export function simulatedClosingRate(currency: string, date: string): number | null {
+  const base = USD_RATES[currency];
+  if (!base) return null;
+  const i = dayIndex(date);
+  const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+  if (dow === 0 || dow === 6) return null; // no close at the weekend
+  if (((i * 2654435761) >>> 0) % 40 === 7) return null; // simulated gap
+  const drift = 0.006 * Math.sin(i / 5) + 0.003 * Math.sin(i / 1.7);
+  const decimals = base >= 1000 ? 2 : 4;
+  return Number((base * (1 + drift)).toFixed(decimals));
+}
+
+export interface RateLookup {
+  /** USD → local rate applied. */
+  rate: number;
+  /** Date of the closing rate used. */
+  rateDate: string;
+  /** The closing date that should have been used. */
+  expectedDate: string;
+  /** True when the expected close was missing and an earlier one was used (USD rule 1.4: FinOps is alerted). */
+  fallback: boolean;
+  source: string;
+}
+
+/** The USD closing rate a calendar day uses, with the missing-rate fallback (USD rules 1.2–1.4). */
+export function usdRateFor(currency: string, day: string): RateLookup | null {
+  const expected = closingDateFor(day);
+  for (let d = expected, n = 0; n < 15; n++, d = addDays(d, -1)) {
+    const rate = simulatedClosingRate(currency, d);
+    if (rate !== null) return { rate, rateDate: d, expectedDate: expected, fallback: d !== expected, source: RATE_SOURCE };
+  }
+  return null;
+}
 
 /** Decimal places of the currency's smallest unit. */
 export const minorUnits = (currency: string) => (currency === 'IDR' || currency === 'VND' ? 0 : 2);
@@ -126,6 +187,7 @@ export const isIsoDate = (v: unknown): v is string => typeof v === 'string' && /
 
 // ------------------------------------------------------------------ pricing model
 
+/** `historical_volume` is no longer offered (PRD v1.0); it remains only so old versions can be shown. */
 export type PricingTechnique = 'variable_rate' | 'fixed_fee' | 'variable_plus_fixed' | 'higher_of' | 'volume_based' | 'historical_volume';
 
 export const TECHNIQUES: { id: PricingTechnique; label: string; description: string }[] = [
@@ -134,11 +196,13 @@ export const TECHNIQUES: { id: PricingTechnique; label: string; description: str
   { id: 'variable_plus_fixed', label: 'Percentage + Fixed Fee', description: 'Charge a MDR % plus a fixed fee per transaction' },
   { id: 'higher_of', label: 'Higher of Percentage or Fixed Fee', description: 'Charge the higher of the calculated percentage fee or the configured fixed fee' },
   { id: 'volume_based', label: 'Volume-Based (Waterfall)', description: 'Apply different MDRs based on transaction volume during a defined period' },
-  { id: 'historical_volume', label: 'Historical Volume', description: 'Future period pricing based on previous period transaction volume' },
 ];
 
-/** Label for a stored technique; null = no primary method (subscription only). */
-export const techniqueLabel = (t: PricingTechnique | null) => (t ? (TECHNIQUES.find((x) => x.id === t)?.label ?? t) : 'Subscription only');
+/** Techniques that can no longer be chosen, kept for showing old versions. */
+const RETIRED_TECHNIQUE_LABEL: Record<string, string> = { historical_volume: 'Historical Volume (retired)' };
+
+/** Label for a stored technique; null = an old version with no primary method (subscription only). */
+export const techniqueLabel = (t: PricingTechnique | null) => (t ? (TECHNIQUES.find((x) => x.id === t)?.label ?? RETIRED_TECHNIQUE_LABEL[t] ?? t) : 'No primary pricing (retired)');
 
 export type VolumePeriod = 'monthly' | 'quarterly' | 'annual';
 export const VOLUME_PERIOD_LABEL: Record<VolumePeriod, string> = { monthly: 'Monthly', quarterly: 'Quarterly', annual: 'Annual' };
@@ -173,9 +237,13 @@ export interface HistoricalConfig {
 export interface UsdFee {
   /** USD per transaction. */
   fixedFeeUsd: number;
+  /** Indicative rate shown when the pricing was set (each transaction uses its own day's rate). */
   usdExchangeRate: number;
   localEquivalent: number;
   localEquivalentCurrency: string;
+  /** Closing date of the indicative rate. */
+  rateDate?: string;
+  rateSource?: string;
 }
 
 export interface Subscription {
@@ -189,18 +257,132 @@ export interface PromoCondition {
   mdrPct: number;
 }
 
+export type PromoEvaluation = 'monthly' | 'quarterly';
+export const PROMO_EVALUATION_LABEL: Record<PromoEvaluation, string> = { monthly: 'Monthly', quarterly: 'Quarterly' };
+
+/** Promotion terms. Its dates are the charge's effective period. */
 export interface Promotion {
   type: 'unconditional' | 'conditional';
+  /** Unconditional: the promotional MDR. Conditional: unused (each condition has its MDR). */
   mdrPct: number;
-  startDate: string;
-  endDate: string | null;
-  /** Conditional only. */
-  evaluationPeriod?: 'monthly' | 'weekly';
+  /** Conditional only: volume is counted per calendar month or quarter. */
+  evaluationPeriod?: PromoEvaluation;
   metric?: VolumeMetric;
   conditions?: PromoCondition[];
 }
 
 export const PROMO_TYPE_LABEL: Record<Promotion['type'], string> = { unconditional: 'Unconditional', conditional: 'Conditional' };
+
+// ------------------------------------------------------------------ secondary charges (PRD Features 3, 4)
+
+/** Secondary charges are set separately from primary pricing, per merchant/sub-merchant × flow × payment method. */
+export type ChargeKind = 'subscription' | 'promotion';
+export const CHARGE_KIND_LABEL: Record<ChargeKind, string> = { subscription: 'Subscription fee', promotion: 'Promotional pricing' };
+
+/** What the secondary-charge editor sends. */
+export interface ChargeDraft {
+  kind: ChargeKind;
+  flow: ProductFlow;
+  methodCode: string;
+  /** Null = merchant level. */
+  subMerchantId: string | null;
+  /** False = turns the charge off from `startDate` (a change that needs approval like any other). */
+  enabled: boolean;
+  subscription: Subscription | null;
+  promotion: Promotion | null;
+  startDate: string;
+  /** Required for an enabled promotion. */
+  endDate: string | null;
+}
+
+/** One version of a subscription fee or promotion. Same statuses and approval rules as primary pricing. */
+export interface SecondaryCharge extends ChargeDraft {
+  id: string;
+  applicationId: string;
+  /** Per scope and kind. */
+  version: number;
+  status: PricingStatus;
+  /** Always empty: kept so the shared period rules apply unchanged. */
+  vaBanks: string[];
+  source: 'onboarding' | 'change';
+  editOf: string | null;
+  createdBy: string;
+  createdById: string;
+  createdRole: string;
+  createdAt: number;
+  approvedBy: string | null;
+  approvedAt: number | null;
+  rejectedBy: string | null;
+  rejectedAt: number | null;
+  rejectionReason: string | null;
+  cancelledBy: string | null;
+  cancelledAt: number | null;
+  /** Set when it was moved out of a primary pricing version by the data upgrade. */
+  migratedFrom?: string | null;
+}
+
+const fmtNum = (n: number) => new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 }).format(n);
+
+/** "MYR 100.00 per month", "1% (unconditional)", "Conditional · Monthly GPV: ≥ 10,000,000 → 1%". */
+export function chargeSummary(c: Pick<ChargeDraft, 'kind' | 'enabled' | 'subscription' | 'promotion'>): string {
+  if (!c.enabled) return `${CHARGE_KIND_LABEL[c.kind]} turned off`;
+  if (c.kind === 'subscription') return c.subscription ? `${money(c.subscription.monthlyFee, c.subscription.currency)} per month` : 'Subscription fee';
+  const p = c.promotion;
+  if (!p) return 'Promotion';
+  if (p.type === 'unconditional') return `Promo MDR ${Number(p.mdrPct.toFixed(4))}% (unconditional)`;
+  const conds = (p.conditions ?? []).map((x) => `${x.op === '>=' ? '≥' : '>'} ${fmtNum(x.value)} → ${Number(x.mdrPct.toFixed(4))}%`).join(', ');
+  return `Promo (conditional) · ${PROMO_EVALUATION_LABEL[p.evaluationPeriod ?? 'monthly']} ${METRIC_SHORT[p.metric ?? 'gpv']}: ${conds}`;
+}
+
+/** Same kind and scope (merchant/sub-merchant × flow × payment method). */
+export const sameChargeScope = (a: Pick<ChargeDraft, 'kind' | 'flow' | 'methodCode' | 'subMerchantId'>, b: Pick<ChargeDraft, 'kind' | 'flow' | 'methodCode' | 'subMerchantId'>) =>
+  a.kind === b.kind && a.flow === b.flow && a.methodCode === b.methodCode && (a.subMerchantId ?? null) === (b.subMerchantId ?? null);
+
+/**
+ * The charge of a kind in effect on `day` for a payment method (sub-merchant's own first, then the
+ * merchant's). A charge turned off in effect means none applies. Only approved charges are in effect.
+ */
+export function chargeInEffect(charges: SecondaryCharge[], kind: ChargeKind, methodCode: string, flow: ProductFlow, day: string, subMerchantId: string | null): SecondaryCharge | null {
+  const at = (sub: string | null) =>
+    charges
+      .filter((c) => c.kind === kind && c.methodCode === methodCode && c.flow === flow && (c.subMerchantId ?? null) === sub && inEffect(c, day))
+      .sort((a, b) => b.startDate.localeCompare(a.startDate) || b.version - a.version)[0];
+  const found = (subMerchantId ? at(subMerchantId) : undefined) ?? at(null);
+  return found && found.enabled ? found : null;
+}
+
+/** Checks for a secondary charge draft, in the PRD's wording. */
+export function validateCharge(d: ChargeDraft): DraftIssue[] {
+  const out: DraftIssue[] = [];
+  if (!d.methodCode) out.push({ field: 'methodCode', message: 'Payment method is required' });
+  if (!isIsoDate(d.startDate)) out.push({ field: 'startDate', message: 'Start date is required' });
+  if (d.endDate && !isIsoDate(d.endDate)) out.push({ field: 'endDate', message: 'End date is not a valid date' });
+  if (d.startDate && d.endDate && !(d.endDate > d.startDate)) out.push({ field: 'endDate', message: 'End date must be after start date' });
+  if (!d.enabled) return out;
+  if (d.kind === 'subscription') {
+    const fee = d.subscription?.monthlyFee;
+    if (bad(fee) || fee! < 0) out.push({ field: 'subscription', message: 'Subscription fee cannot be negative' });
+    else if (!(fee! > 0)) out.push({ field: 'subscription', message: 'Enter the monthly subscription fee' });
+    return out;
+  }
+  const p = d.promotion;
+  if (!p) return [...out, { field: 'promotion', message: 'Enter the promotion' }];
+  if (!d.endDate) out.push({ field: 'endDate', message: 'A promotion needs an end date' });
+  if (p.type === 'unconditional') {
+    if (bad(p.mdrPct) || p.mdrPct < 0) out.push({ field: 'promotion', message: 'Promotional MDR cannot be negative' });
+    mdrLimit(p.mdrPct, 'promotion', out);
+  } else {
+    if (!p.conditions?.length) out.push({ field: 'promotion', message: 'Add at least one condition' });
+    for (const c of p.conditions ?? []) {
+      if (bad(c.value) || c.value < 0) out.push({ field: 'promotion', message: 'Condition values cannot be negative' });
+      if (bad(c.mdrPct) || c.mdrPct < 0) out.push({ field: 'promotion', message: 'Promotional MDR cannot be negative' });
+      mdrLimit(c.mdrPct, 'promotion', out);
+    }
+    const values = (p.conditions ?? []).map((c) => c.value);
+    if (new Set(values).size !== values.length) out.push({ field: 'promotion', message: 'Each condition needs a different threshold' });
+  }
+  return out;
+}
 
 /** What the editor sends: everything that defines a pricing version except its scope state. */
 export interface PricingDraft {
@@ -219,9 +401,8 @@ export interface PricingDraft {
   minimumFee: number | null;
   volumePeriod: VolumePeriod | null;
   tiers: VolumeTier[] | null;
+  /** Retired technique; always null for new pricing. */
   historical: HistoricalConfig | null;
-  subscription: Subscription | null;
-  promotion: Promotion | null;
   startDate: string;
   endDate: string | null;
 }
@@ -302,7 +483,7 @@ export function pricingHeadline(v: Pick<PricingDraft, 'technique' | 'currency' |
   const fee = (n: number | null | undefined) => `${cur} ${num(n ?? 0)}`;
   switch (v.technique) {
     case null:
-      return { value: 'Subscription only', sub: 'No per-transaction fee' };
+      return { value: 'No primary pricing', sub: 'Retired setup · no per-transaction fee' };
     case 'fixed_fee':
       return v.usd
         ? { value: `USD ${num(v.usd.fixedFeeUsd)} per transaction`, sub: `≈ ${v.usd.localEquivalentCurrency} ${num(v.usd.localEquivalent)} at ${num(v.usd.usdExchangeRate)} ${v.usd.localEquivalentCurrency}/USD` }
@@ -333,7 +514,7 @@ export function pricingHeadline(v: Pick<PricingDraft, 'technique' | 'currency' |
 export function pricingShort(v: PricingVersion): string {
   switch (v.technique) {
     case null:
-      return 'Subscription only';
+      return 'No primary pricing (retired)';
     case 'fixed_fee':
       return v.usd ? `USD ${num(v.usd.fixedFeeUsd)} (≈ ${v.usd.localEquivalentCurrency} ${num(v.usd.localEquivalent)})` : `${v.currency} ${num(v.fixedFee ?? 0)} per transaction`;
     case 'volume_based':
@@ -349,12 +530,24 @@ export function pricingShort(v: PricingVersion): string {
   }
 }
 
-/** "Sub: MYR 100/mo | Promo (Conditional): 1%". */
-export function secondarySummary(v: Pick<PricingDraft, 'subscription' | 'promotion'>): string {
+/**
+ * Secondary charges in effect alongside a pricing version: the scope's approved subscription and
+ * promotion overlapping its period. "Sub: MYR 100/mo | Promo (Conditional): …".
+ */
+export function secondarySummary(v: Pick<PricingVersion, 'flow' | 'methodCode' | 'subMerchantId' | 'startDate' | 'endDate'>, charges: SecondaryCharge[]): string {
   const parts: string[] = [];
-  if (v.subscription) parts.push(`Sub: ${v.subscription.currency} ${num(v.subscription.monthlyFee)}/mo`);
-  if (v.promotion) parts.push(`Promo (${PROMO_TYPE_LABEL[v.promotion.type]}): ${pct(v.promotion.mdrPct)}`);
-  return parts.join(' | ');
+  for (const c of charges) {
+    if (!c.enabled || c.flow !== v.flow || c.methodCode !== v.methodCode || (c.subMerchantId ?? null) !== (v.subMerchantId ?? null)) continue;
+    if (c.status !== 'active' && c.status !== 'expired' && c.status !== 'scheduled') continue;
+    if (!periodsOverlap(c, v)) continue;
+    if (c.kind === 'subscription' && c.subscription) parts.push(`Sub: ${c.subscription.currency} ${num(c.subscription.monthlyFee)}/mo`);
+    if (c.kind === 'promotion' && c.promotion) {
+      const p = c.promotion;
+      const terms = p.type === 'unconditional' ? pct(p.mdrPct) : (p.conditions ?? []).map((x) => `${pct(x.mdrPct)} once ${METRIC_SHORT[p.metric ?? 'gpv']} ${x.op === '>=' ? '≥' : '>'} ${fmtNum(x.value)}/${p.evaluationPeriod === 'quarterly' ? 'qtr' : 'mo'}`).join(', ');
+      parts.push(`Promo (${PROMO_TYPE_LABEL[p.type]}): ${terms} ${fmtDay(c.startDate)}–${c.endDate ? fmtDay(c.endDate) : 'Ongoing'}`);
+    }
+  }
+  return [...new Set(parts)].join(' | ');
 }
 
 /** "{start} – {end|Ongoing}" in DD MMM YYYY. */
@@ -364,7 +557,7 @@ export const periodText = (v: Pick<PricingDraft, 'startDate' | 'endDate'>) => `$
  * Subscription billing (decision): charged on the 1st for the previous month. Returns the next
  * charge after `today` while the version is live.
  */
-export function nextSubscriptionCharge(v: Pick<PricingDraft, 'subscription' | 'startDate' | 'endDate'>, today: string): { date: string; forMonth: string; amount: number; currency: string } | null {
+export function nextSubscriptionCharge(v: Pick<ChargeDraft, 'subscription' | 'startDate' | 'endDate'>, today: string): { date: string; forMonth: string; amount: number; currency: string } | null {
   if (!v.subscription || v.subscription.monthlyFee <= 0) return null;
   const [y, m] = today.split('-').map(Number);
   const first = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10); // 1st of next month
@@ -383,6 +576,9 @@ export const subOf = (v: Pick<PricingDraft, 'subMerchantId'>) => v.subMerchantId
  * Same scope: flow + payment method + sub-merchant (the MID is the application). VA banks are
  * checked separately (§7.6).
  */
+/** The fields the shared period rules need: primary pricing versions and secondary charges both have them. */
+export type Scoped = Pick<PricingVersion, 'id' | 'flow' | 'methodCode' | 'subMerchantId' | 'vaBanks' | 'status' | 'startDate' | 'endDate' | 'version'>;
+
 export const sameScope = (a: Pick<PricingVersion, 'flow' | 'methodCode' | 'subMerchantId'>, b: Pick<PricingVersion, 'flow' | 'methodCode' | 'subMerchantId'>) =>
   a.flow === b.flow && a.methodCode === b.methodCode && subOf(a) === subOf(b);
 
@@ -400,14 +596,14 @@ export function inEffect(v: Pick<PricingVersion, 'status' | 'startDate' | 'endDa
   return (v.status === 'active' || v.status === 'scheduled') && v.startDate <= day && (!v.endDate || day <= v.endDate);
 }
 
-export type PeriodConflict = { kind: 'none' } | { kind: 'supersession'; existing: PricingVersion; message: string } | { kind: 'overlap'; existing: PricingVersion };
+export type PeriodConflict<T extends Scoped = PricingVersion> = { kind: 'none' } | { kind: 'supersession'; existing: T; message: string } | { kind: 'overlap'; existing: T };
 
 /**
  * Classifies a new period against the same-scope versions (§4.2). `excludeId`: the version being
  * edited, which the check ignores (§7.7). A hard overlap wins over a supersession.
  */
-export function classifyPeriod(draft: Pick<PricingDraft, 'flow' | 'methodCode' | 'subMerchantId' | 'vaBanks' | 'startDate' | 'endDate'>, versions: PricingVersion[], excludeId?: string | null): PeriodConflict {
-  let supersession: PeriodConflict | null = null;
+export function classifyPeriod<T extends Scoped>(draft: Pick<PricingDraft, 'flow' | 'methodCode' | 'subMerchantId' | 'vaBanks' | 'startDate' | 'endDate'>, versions: T[], excludeId?: string | null): PeriodConflict<T> {
+  let supersession: PeriodConflict<T> | null = null;
   for (const e of versions) {
     if (e.id === excludeId || !sameScope(e, draft)) continue;
     if (e.status === 'rejected' || e.status === 'cancelled' || e.status === 'expired') continue;
@@ -437,9 +633,9 @@ export const statusOnActivation = (startDate: string, today: string): PricingSta
  * Activates a version (onboarding save or FinOps approval) and supersedes other same-scope live
  * versions exactly as §4.2 describes. Mutates the versions. Returns the versions it changed.
  */
-export function activateVersion(target: PricingVersion, all: PricingVersion[], today: string): PricingVersion[] {
+export function activateVersion<T extends Scoped>(target: T, all: T[], today: string): T[] {
   target.status = statusOnActivation(target.startDate, today);
-  const changed: PricingVersion[] = [];
+  const changed: T[] = [];
   const dayBefore = addDays(target.startDate, -1);
   for (const e of all) {
     if (e === target || e.id === target.id || !sameScope(e, target) || !vaBanksIntersect(e.vaBanks ?? [], target.vaBanks ?? [])) continue;
@@ -460,7 +656,7 @@ export function activateVersion(target: PricingVersion, all: PricingVersion[], t
 }
 
 /** The daily status job (§4.2 [BUILD]): scheduled → active on the start date, active → expired after the end date. */
-export function runStatusJob(versions: PricingVersion[], today: string): number {
+export function runStatusJob(versions: Pick<PricingVersion, 'status' | 'startDate' | 'endDate'>[], today: string): number {
   let n = 0;
   for (const v of versions) {
     if (v.status === 'scheduled' && v.startDate <= today) {
@@ -545,6 +741,7 @@ export function validatePrimary(d: PricingDraft, endChecked: boolean): DraftIssu
   out.push(...validateDates(d, endChecked));
   switch (d.technique) {
     case null:
+      out.push({ field: 'technique', message: 'Choose a pricing method. Subscription fees and promotions are set separately under Secondary charges.' });
       break;
     case 'variable_rate':
     case 'variable_plus_fixed':
@@ -561,38 +758,9 @@ export function validatePrimary(d: PricingDraft, endChecked: boolean): DraftIssu
     case 'volume_based':
       out.push(...validateTiers(d.tiers ?? []));
       break;
-    case 'historical_volume': {
-      const h = d.historical;
-      if (!h || bad(h.resultingMdr) || neg(h.resultingMdr)) out.push({ field: 'historical.resultingMdr', message: 'MDR % cannot be negative' });
-      if (!h || bad(h.defaultMdr) || neg(h.defaultMdr)) out.push({ field: 'historical.defaultMdr', message: 'Default MDR cannot be negative' });
-      mdrLimit(h?.resultingMdr, 'historical.resultingMdr', out);
-      mdrLimit(h?.defaultMdr, 'historical.defaultMdr', out);
-      if (h && (bad(h.volumeThreshold) || h.volumeThreshold < 0)) out.push({ field: 'historical.volumeThreshold', message: 'Volume threshold cannot be negative' });
+    case 'historical_volume':
+      out.push({ field: 'technique', message: 'Historical Volume pricing is no longer offered. Choose another pricing method.' });
       break;
-    }
-  }
-  return out;
-}
-
-/** Secondary charge checks (§5.4) and the subscription-only rule. */
-export function validateSecondary(d: PricingDraft): DraftIssue[] {
-  const out: DraftIssue[] = [];
-  if (d.subscription && (bad(d.subscription.monthlyFee) || d.subscription.monthlyFee < 0)) out.push({ field: 'subscription', message: 'Subscription fee cannot be negative' });
-  if (d.technique === null && !(d.subscription && d.subscription.monthlyFee > 0)) out.push({ field: 'subscription', message: 'If the Primary Pricing Method is not configured, Subscription Fees must be configured.' });
-  const p = d.promotion;
-  if (p) {
-    if (bad(p.mdrPct) || p.mdrPct < 0) out.push({ field: 'promotion', message: 'Promotional MDR cannot be negative' });
-    mdrLimit(p.mdrPct, 'promotion', out);
-    if (!isIsoDate(p.startDate)) out.push({ field: 'promotion', message: 'Start date is required' });
-    if (p.endDate && p.startDate && !(p.endDate > p.startDate)) out.push({ field: 'promotion', message: 'End date must be after start date' });
-    if (p.type === 'conditional') {
-      if (!p.conditions?.length) out.push({ field: 'promotion', message: 'Add at least one condition' });
-      for (const c of p.conditions ?? []) {
-        if (bad(c.value) || c.value < 0) out.push({ field: 'promotion', message: 'Condition values cannot be negative' });
-        if (bad(c.mdrPct) || c.mdrPct < 0) out.push({ field: 'promotion', message: 'Promotional MDR cannot be negative' });
-        mdrLimit(c.mdrPct, 'promotion', out);
-      }
-    }
   }
   return out;
 }
@@ -613,8 +781,12 @@ export function mdrWarnings(d: PricingDraft, method: ProductMethod | undefined):
 
 export interface FeeInput {
   amount: number;
-  /** Volume in the current period (Volume-Based: month-to-date at transaction time; also the promo metric). */
+  /** Volume in the current period (Volume-Based: month-to-date at transaction time). */
   periodVolume?: number;
+  /** Promotion metric so far in its evaluation period (month or quarter to date), before this transaction. */
+  promoVolume?: number;
+  /** USD fixed fee: the rate for the transaction's day (defaults to the version's indicative rate). */
+  usdRate?: RateLookup | null;
   /** Previous-period volume (Historical Volume). Null = no history: the default MDR applies. */
   previousPeriodVolume?: number | null;
   /** Calendar date of the transaction. */
@@ -626,33 +798,58 @@ export interface FeeResult {
   currency: string;
   explanation: string;
   breakdown: [string, string][];
-  /** Set when no tier matches (Volume-Based). */
+  /** Set when no tier matches (Volume-Based), or no pricing applies at all. */
   warning?: string;
+  /** The promotional MDR replaced the primary pricing. */
+  promotionApplied?: boolean;
+  /** USD fixed fee: what was converted, for traceability (FR-05). */
+  usd?: { fixedFeeUsd: number; rate: number; rateDate: string | null; source: string; fallback: boolean; localFee: number } | null;
 }
 
-/** Promotional MDR applying to a transaction, if any (decisions: after the condition is met; highest matching threshold wins). */
-export function promoMdr(p: Promotion | null, date: string, periodVolume: number): number | null {
-  if (!p || date < p.startDate || (p.endDate && date > p.endDate)) return null;
+/**
+ * Promotional MDR applying to a transaction, if any. Conditional promotions apply forward only:
+ * from the transaction after the volume so far in the month/quarter meets a threshold; the highest
+ * threshold met wins. The promotion's dates are checked by whoever finds it in effect.
+ */
+export function promoMdr(p: Promotion | null, volumeSoFar: number): number | null {
+  if (!p) return null;
   if (p.type === 'unconditional') return p.mdrPct;
-  const met = (p.conditions ?? []).filter((c) => (c.op === '>=' ? periodVolume >= c.value : periodVolume > c.value)).sort((a, b) => b.value - a.value)[0];
+  const met = (p.conditions ?? []).filter((c) => (c.op === '>=' ? volumeSoFar >= c.value : volumeSoFar > c.value)).sort((a, b) => b.value - a.value)[0];
   return met ? met.mdrPct : null;
 }
 
-/** Fee for one transaction in the pricing currency (local; USD fixed fees are charged in local at the rate). */
-export function calculateFee(v: Pick<PricingVersion, 'technique' | 'currency' | 'mdrPct' | 'fixedFee' | 'minimumFee' | 'tiers' | 'historical' | 'promotion' | 'usd'> & { localCurrency: string }, input: FeeInput): FeeResult {
+/** Start of the promotion's evaluation period (calendar month or quarter) for a date. */
+export function evaluationPeriodStart(date: string, period: PromoEvaluation): string {
+  const [y, m] = date.split('-').map(Number);
+  const month = period === 'quarterly' ? Math.floor((m - 1) / 3) * 3 + 1 : m;
+  return `${y}-${String(month).padStart(2, '0')}-01`;
+}
+
+type FeePricing = Pick<PricingVersion, 'technique' | 'currency' | 'mdrPct' | 'fixedFee' | 'minimumFee' | 'tiers' | 'historical' | 'usd'>;
+
+/**
+ * Fee for one transaction in local currency. `promotion`: the approved promotion in effect for the
+ * scope, if any; it overrides the primary pricing while it applies (PRD Feature 4). `v` may be null
+ * when only a promotion is configured.
+ */
+export function calculateFee(v: (FeePricing & { localCurrency: string }) | (Partial<FeePricing> & { localCurrency: string; technique?: null }), input: FeeInput, promotion: Promotion | null = null): FeeResult {
   const cur = v.localCurrency;
   const a = input.amount;
   const r = (n: number) => roundFee(n, cur);
   const m = (n: number) => money(n, cur);
-  const date = input.date ?? '0000-01-01';
-  const promo = promoMdr(v.promotion ?? null, date, input.periodVolume ?? 0);
+  const promo = promoMdr(promotion, input.promoVolume ?? 0);
   if (promo !== null) {
     const fee = r((a * promo) / 100);
-    return { fee, currency: cur, explanation: `Promotional MDR ${pct(promo)} replaces the primary pricing.`, breakdown: [['Transaction Amount', m(a)], ['Promotional MDR', pct(promo)], ['Fee', m(fee)]] };
+    const rows: [string, string][] = [['Transaction Amount', m(a)]];
+    if (promotion?.type === 'conditional') rows.push([`${METRIC_SHORT[promotion.metric ?? 'gpv']} so far this ${promotion.evaluationPeriod === 'quarterly' ? 'quarter' : 'month'}`, promotion.metric === 'transaction_count' ? num(input.promoVolume ?? 0) : m(input.promoVolume ?? 0)]);
+    rows.push(['Promotional MDR', pct(promo)], ['Fee', m(fee)]);
+    return { fee, currency: cur, explanation: `Promotional MDR ${pct(promo)} replaces the primary pricing.`, breakdown: rows, promotionApplied: true };
+  }
+  if (!v.technique) {
+    const warning = promotion ? 'The promotion condition is not met and no primary pricing is set, so no fee applies.' : 'No pricing applies.';
+    return { fee: 0, currency: cur, explanation: warning, breakdown: [['Transaction Amount', m(a)], ['Fee', m(0)]], warning };
   }
   switch (v.technique) {
-    case null:
-      return { fee: 0, currency: cur, explanation: 'No per-transaction fee; only the subscription fee applies.', breakdown: [['Transaction Amount', m(a)], ['Fee', m(0)]] };
     case 'variable_rate': {
       const raw = (a * (v.mdrPct ?? 0)) / 100;
       const floor = v.minimumFee ?? 0;
@@ -669,12 +866,21 @@ export function calculateFee(v: Pick<PricingVersion, 'technique' | 'currency' | 
     }
     case 'fixed_fee': {
       if (v.usd) {
-        const fee = r(v.usd.localEquivalent);
+        // USD rules: the day's closing rate (previous close; Fri for Sat–Mon), rounded half up to the minor unit.
+        const lookup = input.usdRate ?? null;
+        const rate = lookup?.rate ?? v.usd.usdExchangeRate;
+        const fee = r(v.usd.fixedFeeUsd * rate);
+        const rateDate = lookup?.rateDate ?? v.usd.rateDate ?? null;
+        const rateText = `${num(rate)} ${cur}/USD${rateDate ? ` (close of ${fmtDay(rateDate)})` : ''}`;
+        const rows: [string, string][] = [['Fixed Fee (USD)', `USD ${num(v.usd.fixedFeeUsd)}`], ['Exchange Rate', rateText], ['Rate Source', lookup?.source ?? v.usd.rateSource ?? RATE_SOURCE]];
+        if (lookup?.fallback) rows.push(['Fallback', `No close for ${fmtDay(lookup.expectedDate)}; latest available used. FinOps alerted.`]);
+        rows.push(['Transaction Amount', m(a)], ['Fee', m(fee)]);
         return {
           fee,
           currency: cur,
-          explanation: `USD ${num(v.usd.fixedFeeUsd)} at ${num(v.usd.usdExchangeRate)} ${cur}/USD.`,
-          breakdown: [['Fixed Fee (USD)', `USD ${num(v.usd.fixedFeeUsd)}`], ['Exchange Rate', `${num(v.usd.usdExchangeRate)} ${cur}/USD`], [`${cur} Equivalent`, m(v.usd.localEquivalent)], ['Transaction Amount', m(a)], ['Fee', m(fee)]],
+          explanation: `USD ${num(v.usd.fixedFeeUsd)} at ${rateText}.`,
+          breakdown: rows,
+          usd: { fixedFeeUsd: v.usd.fixedFeeUsd, rate, rateDate, source: lookup?.source ?? v.usd.rateSource ?? RATE_SOURCE, fallback: !!lookup?.fallback, localFee: fee },
         };
       }
       const fee = r(v.fixedFee ?? 0);
@@ -699,6 +905,7 @@ export function calculateFee(v: Pick<PricingVersion, 'technique' | 'currency' | 
       return { fee, currency: cur, explanation: `Month-to-date volume falls in the ${num(tier.minVolume)} – ${tier.maxVolume === null ? 'No limit' : num(tier.maxVolume)} tier.`, breakdown: rows };
     }
     case 'historical_volume': {
+      // Retired technique: only reachable for old versions shown in history.
       const h = v.historical!;
       const prev = input.previousPeriodVolume;
       const met = prev === null || prev === undefined ? false : h.thresholdDirection === '>=' ? prev >= h.volumeThreshold : prev < h.volumeThreshold;
@@ -817,11 +1024,13 @@ export interface ProductGap {
 }
 
 /** §8.8: what still stops "Confirm onboarding", with the document's messages. */
-export function productGaps(config: ProductConfig, versions: PricingVersion[], methods: ProductMethod[], today: string): ProductGap[] {
+export function productGaps(config: ProductConfig, versions: PricingVersion[], methods: ProductMethod[], today: string, charges: SecondaryCharge[] = []): ProductGap[] {
   const enabled = config.products.filter((p) => p.enabled);
   if (!enabled.length) return [{ issue: 'no_products', methodCodes: [], message: 'Switch on at least one product before confirming.' }];
   const name = (c: string) => methods.find((m) => m.code === c)?.name ?? c;
-  const unpriced = enabled.filter((p) => !pricingInEffect(versions, p.methodCode, today, p.flow)).map((p) => p.methodCode);
+  // Priced: primary pricing, or an approved promotion or subscription fee, in effect at merchant level.
+  const priced = (p: ProductSetting) => !!pricingInEffect(versions, p.methodCode, today, p.flow) || !!chargeInEffect(charges, 'promotion', p.methodCode, p.flow, today, null) || !!chargeInEffect(charges, 'subscription', p.methodCode, p.flow, today, null);
+  const unpriced = enabled.filter((p) => !priced(p)).map((p) => p.methodCode);
   const noCycle = enabled.filter((p) => p.flow === 'payin' && !config.settlement[p.methodCode]).map((p) => p.methodCode);
   const gaps: ProductGap[] = [];
   if (unpriced.length) gaps.push({ issue: 'pricing', methodCodes: unpriced, message: `Set pricing for every product before confirming: ${unpriced.map(name).join(', ')}.` });
@@ -856,6 +1065,34 @@ export interface PricingAuditEvent {
   effective: string;
   status: PricingStatus;
   reason: string | null;
+  /** What happened (older entries get it worked out when the log is read). */
+  action?: AuditAction;
+  /** Primary pricing or a secondary charge. Older entries are primary. */
+  item?: 'primary' | ChargeKind;
+}
+
+export type AuditAction = 'set' | 'submitted' | 'approved' | 'rejected' | 'cancelled' | 'period_changed' | 'turned_off' | 'retired';
+export const AUDIT_ACTION_LABEL: Record<AuditAction, string> = {
+  set: 'Set during onboarding',
+  submitted: 'Submitted for approval',
+  approved: 'Approved',
+  rejected: 'Rejected',
+  cancelled: 'Cancelled',
+  period_changed: 'Effective period changed',
+  turned_off: 'Turned off',
+  retired: 'Ended by data upgrade',
+};
+export const AUDIT_ITEM_LABEL: Record<'primary' | ChargeKind, string> = { primary: 'Primary pricing', subscription: 'Subscription fee', promotion: 'Promotional pricing' };
+
+/** The action of an entry written before actions were recorded. */
+export function auditActionOf(e: Pick<PricingAuditEvent, 'action' | 'previous' | 'next' | 'status' | 'role'>): AuditAction {
+  if (e.action) return e.action;
+  if (e.next === 'Cancelled') return 'cancelled';
+  if (e.next === 'Rejected') return 'rejected';
+  if (e.previous === 'Pending Approval') return 'approved';
+  if (e.status === 'pending_approval') return 'submitted';
+  if (/deactivat/i.test(e.next)) return 'period_changed';
+  return 'set';
 }
 
 export interface ProductPricingView {
@@ -877,6 +1114,8 @@ export interface ProductPricingView {
   methods: ProductMethod[];
   config: ProductConfig;
   versions: PricingVersion[];
+  /** Subscription fees and promotions (all versions). */
+  charges: SecondaryCharge[];
   /** Sub-merchants of the merchant in this corridor (not rejected), for sub-merchant pricing. */
   subMerchants: { id: string; name: string }[];
   gaps: ProductGap[];
@@ -886,8 +1125,10 @@ export interface ProductPricingView {
   /** Why the acting team can't change products / pricing, if it can't. */
   productsMessage: string | null;
   pricingMessage: string | null;
-  /** USD/local rate used for USD fixed fees (prototype static rate). */
+  /** USD/local rate today's transactions use (simulated daily close) – shown as the indicative rate. */
   usdRate: number;
+  /** Where that rate came from: its closing date, and whether it fell back to an earlier close. */
+  usdRateInfo: RateLookup | null;
   /** Calendar date the statuses were worked out for. */
   today: string;
   now: number;
@@ -924,6 +1165,12 @@ export interface SetPricingRequest {
   editOf?: string | null;
 }
 
+export interface SetChargeRequest {
+  draft: ChargeDraft;
+  /** Editing or turning off: the active or scheduled charge this replaces. */
+  editOf?: string | null;
+}
+
 export interface PricingDecisionRequest {
   decision: 'approve' | 'reject';
   reason?: string;
@@ -949,9 +1196,28 @@ export interface PricingApprovalItem {
   ownSubmission: boolean;
 }
 
+/** A subscription fee or promotion change in the FinOps queue. */
+export interface ChargeApprovalItem {
+  charge: SecondaryCharge;
+  applicationId: string;
+  merchantId: string;
+  merchantName: string;
+  mid: string | null;
+  country: string;
+  countryName: string;
+  methodName: string;
+  subMerchantName: string | null;
+  /** The charge of the same kind in effect now (null: none). */
+  current: string | null;
+  proposed: string;
+  ownSubmission: boolean;
+}
+
 /** §7.8: every pricing change submitted by Ops (all statuses, for the filter chips). */
 export interface PricingApprovalsView {
   items: PricingApprovalItem[];
+  /** Subscription fee and promotion changes. */
+  charges: ChargeApprovalItem[];
   canDecide: boolean;
 }
 
@@ -1019,6 +1285,10 @@ export interface SubMerchantPricingRow {
 /** One row of MDR History (§7.11). */
 export interface MdrHistoryRow {
   version: PricingVersion;
+  /** The configuration in effect today. */
+  current: boolean;
+  /** Secondary charges in effect during this version's period. */
+  secondary: string | null;
   applicationId: string;
   merchantId: string;
   merchantName: string;

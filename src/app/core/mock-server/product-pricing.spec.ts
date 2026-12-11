@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CountryApplication, StaffRole } from '../merchants/merchant-models';
-import { addDays, PricingApprovalsView, PricingAuditEvent, PricingDraft, PricingVersion, ProductPricingView, todayIso } from '../merchants/products';
+import { addDays, PricingApprovalsView, PricingAuditEvent, PricingDraft, PricingVersion, ProductPricingView, todayIso, usdRateFor, roundFee } from '../merchants/products';
 import { AuthServer } from './auth-server';
 import { MerchantDb, MerchantServer } from './merchant-server';
 import { completeProductConfig, FlakyStorage, percentageDraft } from './testing/merchant-test-data';
@@ -172,11 +172,14 @@ describe('Product & Payment Config', () => {
       const vb = await price('APP-2026-0010', 'cs', percentageDraft('fpx', 0, today(), 'payin', { technique: 'volume_based', mdrPct: null, volumePeriod: 'quarterly', tiers }));
       expect(vb.body.version).toMatchObject({ technique: 'volume_based', volumePeriod: 'quarterly', tiers });
       const usd = await price('APP-2026-0010', 'cs', percentageDraft('bank_transfer_payout', 0, today(), 'payout', { technique: 'fixed_fee', currency: 'USD', fixedFee: 0.25, mdrPct: null }));
-      expect(usd.body.version).toMatchObject({ currency: 'USD', usd: { fixedFeeUsd: 0.25, usdExchangeRate: 4.2, localEquivalent: 1.05, localEquivalentCurrency: 'MYR' }, settlementSnapshot: null });
-      const subOnly = await price('APP-2026-0010', 'cs', percentageDraft('grabpay', 0, today(), 'payin', { technique: null, mdrPct: null }));
-      expect(subOnly.body.message).toBe('If the Primary Pricing Method is not configured, Subscription Fees must be configured.');
-      const sub = await price('APP-2026-0010', 'cs', percentageDraft('grabpay', 0, today(), 'payin', { technique: null, mdrPct: null, subscription: { monthlyFee: 99, currency: 'MYR' } }));
-      expect(sub.body.version).toMatchObject({ technique: null, subscription: { monthlyFee: 99, currency: 'MYR' } });
+      // Indicative rate: the simulated daily close for today's corridor date (XE is not connected).
+      const r = usdRateFor('MYR', today())!;
+      expect(usd.body.version).toMatchObject({ currency: 'USD', usd: { fixedFeeUsd: 0.25, usdExchangeRate: r.rate, localEquivalent: roundFee(0.25 * r.rate, 'MYR'), localEquivalentCurrency: 'MYR', rateDate: r.rateDate, rateSource: 'Simulated (XE not connected)' }, settlementSnapshot: null });
+      const noPrimary = await price('APP-2026-0010', 'cs', percentageDraft('grabpay', 0, today(), 'payin', { technique: null, mdrPct: null }));
+      expect(noPrimary.status).toBe(422);
+      const hv = await price('APP-2026-0010', 'cs', percentageDraft('grabpay', 0, today(), 'payin', { technique: 'historical_volume', mdrPct: null }));
+      expect(hv.status).toBe(422);
+      expect(JSON.stringify(hv.body)).toContain('Historical Volume pricing is no longer offered');
       const tooHigh = await price('APP-2026-0010', 'cs', percentageDraft('cards', 12, addDays(today(), 3)));
       expect(tooHigh.body.errors!.map((e: any) => e.message)).toEqual(['MDR % cannot be more than 10%']);
     });

@@ -24,6 +24,7 @@ import {
 import { StaffRoleService } from '../../core/merchants/staff-role.service';
 import { Icon } from '../../shared/icon';
 import { PricingEditor, PricingPreset } from '../products/pricing-editor';
+import { SecondaryCharges } from '../products/secondary-charges';
 
 interface Group {
   status: PricingStatus;
@@ -46,7 +47,7 @@ const SECTIONS: { status: PricingStatus; title: string }[] = [
 @Component({
   selector: 'app-merchant-pricing-detail',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, RouterLink, PricingEditor, SideSheet, CodePrompt, DeactivateSheet],
+  imports: [Icon, RouterLink, PricingEditor, SideSheet, CodePrompt, DeactivateSheet, SecondaryCharges],
   templateUrl: './merchant-pricing-detail.html',
   styleUrl: './pricing.scss',
 })
@@ -81,7 +82,7 @@ export class MerchantPricingDetail {
   protected readonly flowLabel = FLOW_LABEL;
   protected readonly technique = techniqueLabel;
   protected readonly details = pricingDetails;
-  protected readonly secondary = secondarySummary;
+  protected readonly secondary = (x: PricingVersion) => secondarySummary(x, this.view()?.charges ?? []);
   protected readonly period = periodText;
   protected readonly day = fmtDay;
   protected readonly statusLabel = PRICING_STATUS_LABEL;
@@ -255,7 +256,7 @@ export class MerchantPricingDetail {
     this.view.set(res.view);
   }
 
-  private flash(text: string) {
+  protected flash(text: string) {
     this.toast.set(text);
     setTimeout(() => this.toast.set(null), 3000);
   }

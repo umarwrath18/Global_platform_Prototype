@@ -82,7 +82,8 @@ describe('Merchant Pricing (Part A)', () => {
     const audit = (await call<PricingAuditEvent[]>('GET', '/api/pricing/audit')).body[0];
     expect(audit).toMatchObject({ role: 'Finance', subMerchantName: 'Nusantara Home – Penang Outlet', methodName: 'Cards' });
     const history = (await call<MdrHistoryRow[]>('GET', '/api/pricing/history?country=MY')).body.filter((r) => r.merchantName.startsWith('Nusantara') && r.methodName === 'Cards');
-    expect(history.map((r) => [r.subMerchantName, r.version.version])).toEqual([[null, 2], [null, 1], ['Nusantara Home – Online Store', 1], ['Nusantara Home – Penang Outlet', 1]]);
+    // MDR History lists only versions that took effect: the new ones start tomorrow (Penang) or await approval (merchant v2).
+    expect(history.map((r) => [r.subMerchantName, r.version.version, r.current])).toEqual([[null, 1, true], ['Nusantara Home – Online Store', 1, true]]);
   });
 
   it('checks overlap within the sub-merchant scope and names the sub-merchant', async () => {

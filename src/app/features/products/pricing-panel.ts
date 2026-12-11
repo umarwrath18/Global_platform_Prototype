@@ -3,9 +3,8 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output, si
 import { RouterLink } from '@angular/router';
 import { MerchantApi, toMerchantError } from '../../core/merchants/merchant-api.service';
 import {
+  chargeInEffect,
   FLOW_LABEL,
-  money,
-  nextSubscriptionCharge,
   periodText,
   pricingInEffect,
   pricingDetails,
@@ -17,18 +16,18 @@ import {
   ProductFlow,
   ProductMethod,
   ProductPricingView,
-  fmtDay,
   techniqueLabel,
   VA_BANKS,
 } from '../../core/merchants/products';
 import { Icon } from '../../shared/icon';
 import { PricingEditor, PricingPreset } from './pricing-editor';
+import { SecondaryCharges } from './secondary-charges';
 
 /** Step 2 (§8.4): pricing versions for the MID's switched-on products, with an inline editor. */
 @Component({
   selector: 'app-pricing-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, PricingEditor, RouterLink, SideSheet],
+  imports: [Icon, PricingEditor, RouterLink, SideSheet, SecondaryCharges],
   templateUrl: './pricing-panel.html',
   styleUrl: './products.scss',
 })
@@ -64,7 +63,12 @@ export class PricingPanel {
     const v = this.view();
     return this.enabledSaved()
       .filter((p) => !pricingInEffect(v.versions, p.methodCode, v.today, p.flow))
-      .map((p) => ({ ...this.method(p.methodCode)!, pending: v.versions.some((x) => x.methodCode === p.methodCode && x.status === 'pending_approval') }));
+      .map((p) => ({
+        ...this.method(p.methodCode)!,
+        pending: v.versions.some((x) => x.methodCode === p.methodCode && x.status === 'pending_approval'),
+        // A promotion or subscription fee alone still prices the product (no primary pricing).
+        secondaryOnly: !!chargeInEffect(v.charges ?? [], 'promotion', p.methodCode, p.flow, v.today, null) || !!chargeInEffect(v.charges ?? [], 'subscription', p.methodCode, p.flow, v.today, null),
+      }));
   });
   protected readonly anyEnabled = computed(() => this.enabledSaved().length > 0);
   protected readonly flows: ProductFlow[] = ['payin', 'payout'];
@@ -96,12 +100,6 @@ export class PricingPanel {
 
   protected subLabel(x: PricingVersion) {
     return x.subMerchantId ? (this.view().subMerchants.find((s) => s.id === x.subMerchantId)?.name ?? x.subMerchantId) : '';
-  }
-
-  protected subscriptionText(x: PricingVersion) {
-    if (!x.subscription || !x.subscription.monthlyFee) return '';
-    const next = nextSubscriptionCharge(x, this.view().today);
-    return `+ ${money(x.subscription.monthlyFee, x.subscription.currency)}/month subscription${next && (x.status === 'active' || x.status === 'scheduled') ? ` · next charge ${fmtDay(next.date)} for ${next.forMonth}` : ''}`;
   }
 
   /** Edit: active / scheduled versions with no pending version in the same scope. */
@@ -140,7 +138,7 @@ export class PricingPanel {
   protected readonly cancelReason = signal('');
   protected readonly cancelQuestion = (x: PricingVersion & { method?: ProductMethod }) => `Cancel ${techniqueLabel(x.technique)} pricing for ${x.method?.name ?? x.methodCode}?`;
   protected readonly details = pricingDetails;
-  protected readonly secondary = (x: PricingVersion) => secondarySummary(x) || null;
+  protected readonly secondary = (x: PricingVersion) => secondarySummary(x, this.view().charges ?? []) || null;
 
   protected openCancel(x: PricingVersion & { method?: ProductMethod }) {
     this.error.set(null);

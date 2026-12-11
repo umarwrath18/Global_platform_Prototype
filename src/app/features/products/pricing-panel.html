@@ -46,9 +46,9 @@
           <tr class="unpriced" [class.active-row]="editor()?.methodCode === u.code && !editor()?.editOf">
             <td>{{ u.name }}</td>
             <td class="muted">–</td>
-            <td class="muted">No pricing yet</td>
+            <td class="muted">{{ u.secondaryOnly ? 'No primary pricing – a secondary charge applies' : 'No pricing yet' }}</td>
             <td class="muted">–</td>
-            <td><span class="status warning">Not priced</span></td>
+            <td><span class="status warning">{{ u.secondaryOnly ? 'No primary pricing' : 'Not priced' }}</span></td>
             <td class="row-actions">
               @if (maker() && !u.pending) {
                 <button type="button" class="btn sm" [disabled]="productsDirty() || !!busy()" (click)="openEditor(presetFor(u.flow, u.code))"><app-icon name="plus" [size]="13" />Set pricing</button>
@@ -67,8 +67,7 @@
             <td>{{ technique(x.technique) }}</td>
             <td>
               <span class="mono">{{ short(x) }}</span>
-              @if (subscriptionText(x); as sub) {<div class="sub-line">{{ sub }}</div>}
-              @if (x.promotion; as p) {<div class="sub-line">Promo {{ p.mdrPct }}%{{ p.type === 'conditional' ? ' (conditional)' : '' }}</div>}
+              @if (secondary(x); as sc) {<div class="sub-line">{{ sc }}</div>}
             </td>
             <td>{{ period(x) }}</td>
             <td>
@@ -165,3 +164,7 @@
     </app-side-sheet>
   }
 </section>
+
+@if (anyEnabled() && !productsDirty()) {
+  <app-secondary-charges [view]="v" (changed)="changed.emit($event)" />
+}

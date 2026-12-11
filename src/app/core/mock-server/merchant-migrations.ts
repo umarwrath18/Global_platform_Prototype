@@ -1,6 +1,7 @@
 import { regionForCountry } from '../merchants/regions';
 import { entityOfApplication, entityProblems, formatEntityId, isRuleError, issueMid, maxSequence, midProblems, parentEntityOf } from './merchant-identity';
 import type { MerchantDb } from './merchant-server';
+import { migratePricing } from './pricing-migrations';
 
 // Upgrades stored merchant data to schema revision 3 (entities, regions, live MIDs).
 //
@@ -114,6 +115,9 @@ export function normaliseMerchantDb(stored: MerchantDb, now: number): NormaliseR
     });
     if (!isRuleError(issued)) midsAssigned++;
   }
+
+  // 4. Pricing Engine PRD v1.0: secondary charges become their own records; retired techniques end.
+  if (migratePricing(db, now)) changed = true;
 
   changed ||= entitiesAdded > 0 || applicationsUpdated > 0 || midsAssigned > 0;
   let entry: MigrationLogEntry | null = null;

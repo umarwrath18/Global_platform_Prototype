@@ -25,7 +25,7 @@ import {
 import type { MccChangeRequest } from './mcc';
 import type { ApprovalsView, ChangeRequest, CreateChangeRequest } from './change-requests';
 import type { CreateSubMerchantRequest, SubMerchantView } from './sub-merchants';
-import type { Deactivation, DeactivateRequest, MdrHistoryRow, MerchantPricingList, SubMerchantPricingRow, PricingApprovalsView, PricingAuditEvent, PricingDecisionRequest, PricingVersion, ProductPricingView, SaveProductsRequest, SetPricingRequest } from './products';
+import type { SecondaryCharge, SetChargeRequest, Deactivation, DeactivateRequest, MdrHistoryRow, MerchantPricingList, SubMerchantPricingRow, PricingApprovalsView, PricingAuditEvent, PricingDecisionRequest, PricingVersion, ProductPricingView, SaveProductsRequest, SetPricingRequest } from './products';
 import { StaffRoleService } from './staff-role.service';
 
 export type MerchantClientError = MerchantApiError | { code: 'NETWORK_ERROR'; message?: string } | { code: 'UNKNOWN_ERROR'; message?: string };
@@ -271,6 +271,21 @@ export class MerchantApi {
   }
 
   /** FinOps decision; `code` is the approver's current authenticator code (re-authentication). */
+  /** Sets, changes or turns off a subscription fee or promotion (secondary charge). */
+  setCharge(applicationId: string, req: SetChargeRequest) {
+    return this.run(this.http.post<{ charge: SecondaryCharge; view: ProductPricingView }>(`/api/applications/${encodeURIComponent(applicationId)}/charges`, req, { headers: this.headers }), true);
+  }
+
+  cancelCharge(applicationId: string, chargeId: string, reason = '') {
+    const url = `/api/applications/${encodeURIComponent(applicationId)}/charges/${encodeURIComponent(chargeId)}/cancel`;
+    return this.run(this.http.post<{ charge: SecondaryCharge; view: ProductPricingView }>(url, { reason }, { headers: this.headers }));
+  }
+
+  decideCharge(applicationId: string, chargeId: string, req: PricingDecisionRequest) {
+    const url = `/api/applications/${encodeURIComponent(applicationId)}/charges/${encodeURIComponent(chargeId)}/decision`;
+    return this.run(this.http.post<{ charge: SecondaryCharge; view: ProductPricingView }>(url, req, { headers: this.headers }), true);
+  }
+
   decidePricing(applicationId: string, versionId: string, req: PricingDecisionRequest) {
     const url = `/api/applications/${encodeURIComponent(applicationId)}/pricing/${encodeURIComponent(versionId)}/decision`;
     return this.run(this.http.post<PricingResult>(url, req, { headers: this.headers }), true);

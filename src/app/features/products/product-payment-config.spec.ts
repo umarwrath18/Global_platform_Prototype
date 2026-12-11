@@ -12,7 +12,7 @@ const TODAY = '2026-11-10';
 
 function version(methodCode: string, over: Partial<PricingVersion> = {}): PricingVersion {
   return {
-    flow: 'payin', methodCode, vaBanks: [], technique: 'variable_rate', currency: 'MYR', mdrPct: 2.2, fixedFee: null, minimumFee: 0, volumePeriod: null, tiers: null, historical: null, subscription: null, promotion: null,
+    flow: 'payin', methodCode, vaBanks: [], technique: 'variable_rate', currency: 'MYR', mdrPct: 2.2, fixedFee: null, minimumFee: 0, volumePeriod: null, tiers: null, historical: null,
     startDate: '2026-11-01', endDate: null, id: `PV-${methodCode}`, applicationId: 'APP-1', version: 1, status: 'active', usd: null, source: 'onboarding', settlementSnapshot: null, editOf: null,
     createdBy: 'x', createdById: 'u', createdRole: 'cs', createdAt: NOW - 1000, approvedBy: null, approvedAt: null, rejectedBy: null, rejectedAt: null, rejectionReason: null, cancelledBy: null, cancelledAt: null, ...over,
   };
@@ -44,7 +44,7 @@ function makeView(mode: PricingMode = 'onboarding', over: Partial<ProductPricing
     subMerchants: [],
     gaps: [], gapCount: 0,
     can: { editProducts: true, editPricing: true, decidePricing: false, deactivate: false },
-    productsMessage: null, pricingMessage: null, usdRate: 4.2, today: TODAY, now: NOW,
+    productsMessage: null, pricingMessage: null, usdRate: 4.2, usdRateInfo: null, charges: [], today: TODAY, now: NOW,
     ...over,
   };
 }
@@ -162,7 +162,7 @@ describe('Pricing editor (§7.4, §8.5)', () => {
     expect(scope).toEqual(['Kedai Ujian Sdn Bhd', 'Master Merchant', 'FPX · Pay-in']);
     button('Next')!.click();
     await settle();
-    expect([...el.querySelectorAll('.t-card strong')].map((x) => x.textContent)).toEqual(['Percentage', 'Fixed Fee', 'Percentage + Fixed Fee', 'Higher of Percentage or Fixed Fee', 'Volume-Based (Waterfall)', 'Historical Volume']);
+    expect([...el.querySelectorAll('.t-card strong')].map((x) => x.textContent)).toEqual(['Percentage', 'Fixed Fee', 'Percentage + Fixed Fee', 'Higher of Percentage or Fixed Fee', 'Volume-Based (Waterfall)']);
     button('Next')!.click();
     await settle();
     expect(el.textContent).toContain('No end date = open-ended pricing (applies indefinitely until superseded or deactivated).');
@@ -177,7 +177,9 @@ describe('Pricing editor (§7.4, §8.5)', () => {
     button('Next')!.click();
     await settle();
     expect(el.querySelector('.calc-v')?.textContent).toContain('MYR 1,200.00');
-    expect(button('Next: Secondary Charges')).toBeTruthy();
+    // Secondary charges are no longer a step here: the Summary step submits directly.
+    expect(button('Next: Secondary Charges')).toBeUndefined();
+    expect(button('Save Pricing')).toBeTruthy();
   });
 
   it('offers USD only for Fixed Fee and shows the local equivalent (USD-1 to USD-3)', async () => {
@@ -205,7 +207,7 @@ describe('Pricing editor (§7.4, §8.5)', () => {
     await settle();
     expect(el.querySelector('label[for="pe-fixed"]')?.textContent).toBe('Fixed Fee per Transaction (USD)');
     expect(el.textContent).toContain('8.40 MYR');
-    expect(el.textContent).toContain('Auto-calculated: USD × 4.2 MYR/USD');
+    expect(el.textContent).toContain('USD × 4.2 MYR/USD, rounded half up to the MYR minor unit.');
   });
 
   it('when editing, locks scope and technique, starts tomorrow and explains the new version', async () => {

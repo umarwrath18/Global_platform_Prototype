@@ -17,7 +17,7 @@ import {
 import { MccRef } from '../merchants/mcc';
 import { ApplicationData, CountryApplication, DocumentRecord, FieldIssue, READINESS_STATUSES, StaffRole } from '../merchants/merchant-models';
 import { countryName, ONBOARDING_COUNTRIES, REGISTRATION_COUNTRIES } from '../merchants/onboarding-config';
-import { fmtDay, pricingSummary } from '../merchants/products';
+import { CHARGE_KIND_LABEL, chargeSummary, fmtDay, pricingSummary } from '../merchants/products';
 import type { Caller, MerchantDb, MerchantRecord } from './merchant-server';
 import { fail } from './server-errors';
 
@@ -296,6 +296,19 @@ export function approvalsFor(db: MerchantDb, role: StaffRole, extra: ApprovalIte
       status: v.status === 'pending_approval' ? 'pending' : v.status === 'cancelled' ? 'withdrawn' : v.status === 'rejected' ? 'rejected' : 'approved', approverTeam: 'finops', decidedAt: v.approvedAt ?? v.rejectedAt ?? v.cancelledAt,
       // Decided in the Approvals inbox itself (side sheet).
       link: ['/approvals'], query: { pricing: v.id },
+    });
+  }
+  // Subscription fee and promotion changes after onboarding (decided in the inbox, like pricing).
+  for (const c of db.secondaryCharges ?? []) {
+    if (c.source !== 'change') continue;
+    const app = db.applications.find((a) => a.id === c.applicationId);
+    if (!app) continue;
+    const method = ONBOARDING_COUNTRIES[app.country]?.paymentMethods.find((p) => p.code === c.methodCode)?.name ?? c.methodCode;
+    items.push({
+      kind: 'pricing', id: c.id, title: `${CHARGE_KIND_LABEL[c.kind]} · ${countryName(app.country)}${app.account?.name ? ` · ${app.account.name}` : ''}`, merchantId: app.merchantId, merchantName: name(app.merchantId), applicationId: app.id, country: app.country,
+      summary: `${method}: ${chargeSummary(c)} from ${fmtDay(c.startDate)}`, requestedBy: c.createdBy, requestedRole: c.createdRole, requestedAt: c.createdAt,
+      status: c.status === 'pending_approval' ? 'pending' : c.status === 'cancelled' ? 'withdrawn' : c.status === 'rejected' ? 'rejected' : 'approved', approverTeam: 'finops', decidedAt: c.approvedAt ?? c.rejectedAt ?? c.cancelledAt,
+      link: ['/approvals'], query: { pricing: c.id },
     });
   }
   for (const e of db.entities ?? []) {

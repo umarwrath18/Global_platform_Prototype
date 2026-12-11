@@ -80,6 +80,10 @@
       </section>
     }
 
+    @if (v.mode !== 'read_only' || v.charges.length) {
+      <app-secondary-charges [view]="v" (changed)="onSaved($event); flash($event.message)" />
+    }
+
     @if (anyRules()) {
       <p class="mp-history-link"><a [routerLink]="['/merchant-pricing/history']" [queryParams]="{ merchant: v.merchantId }">Version history and audit log for this merchant<app-icon name="arrow-right" [size]="14" /></a></p>
     }

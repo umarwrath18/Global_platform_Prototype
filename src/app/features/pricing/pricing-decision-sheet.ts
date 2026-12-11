@@ -9,9 +9,7 @@ import {
   PRICING_STATUS_TONE,
   PricingApprovalItem,
   PricingStatus,
-  PROMO_TYPE_LABEL,
   REFERENCE_PERIOD_LABEL,
-  secondarySummary,
   techniqueLabel,
   VA_BANKS,
   pricingShort,
@@ -75,7 +73,9 @@ import { DemoAuthenticatorService } from '../../shared/demo-authenticator';
             } @else if (x.usd; as u) {
               <div><dt>Fixed Fee per Transaction (USD)</dt><dd>USD {{ u.fixedFeeUsd }}</dd></div>
               <div><dt>{{ u.localEquivalentCurrency }} Equivalent</dt><dd>{{ money(u.localEquivalent, u.localEquivalentCurrency) }}</dd></div>
-              <div><dt>Exchange Rate Used</dt><dd>{{ u.usdExchangeRate }} {{ u.localEquivalentCurrency }}/USD</dd></div>
+              <div><dt>Indicative Exchange Rate</dt><dd>{{ u.usdExchangeRate }} {{ u.localEquivalentCurrency }}/USD@if (u.rateDate) { · close of {{ day(u.rateDate) }}}</dd></div>
+              <div><dt>Rate Source</dt><dd>{{ u.rateSource ?? 'Simulated (XE not connected)' }}</dd></div>
+              <div class="wide"><dt>Applied per transaction</dt><dd>Each day's transactions use the previous day's closing rate (Saturday–Monday use Friday's), rounded half up to the {{ u.localEquivalentCurrency }} minor unit.</dd></div>
             } @else if (x.historical; as h) {
               <div><dt>Reference Period</dt><dd>{{ refLabel[h.referencePeriod] }}</dd></div>
               <div><dt>Evaluation Metric</dt><dd>{{ metricLabel[h.evaluationMetric] }}</dd></div>
@@ -90,12 +90,6 @@ import { DemoAuthenticatorService } from '../../shared/demo-authenticator';
             }
             @if (x.tiers?.length) {
               <div class="wide"><dt>Volume Tiers</dt><dd>@for (t of x.tiers; track $index) {<div>{{ t.minVolume }} – {{ t.maxVolume ?? 'No limit' }}: {{ t.mdrPct }}%@if (t.fixedFee) { + {{ money(t.fixedFee, x.currency) }}}</div>}</dd></div>
-            }
-            @if (x.subscription || x.promotion) {
-              <div class="wide"><dt>Secondary Charges</dt><dd>
-                @if (x.subscription; as s) {<div>Subscription: {{ s.currency }} {{ s.monthlyFee }}/month</div>}
-                @if (x.promotion; as p) {<div>Promotional ({{ promoLabel[p.type] }}): MDR override to {{ p.mdrPct }}%</div>}
-              </dd></div>
             }
             <div class="wide"><dt>Effective Period</dt><dd>{{ day(x.startDate) }} – {{ x.endDate ? day(x.endDate) : 'No end date' }}</dd></div>
             @if (i.current) {<div class="wide"><dt>Current pricing</dt><dd>{{ i.current }}</dd></div>}
@@ -165,7 +159,6 @@ export class PricingDecisionSheet implements OnInit, OnDestroy {
   protected readonly money = money;
   protected readonly refLabel = REFERENCE_PERIOD_LABEL;
   protected readonly metricLabel = METRIC_SHORT;
-  protected readonly promoLabel = PROMO_TYPE_LABEL;
 
   private readonly restore: () => void;
 
@@ -195,10 +188,9 @@ export class PricingDecisionSheet implements OnInit, OnDestroy {
     return i.version.vaBanks.length ? i.version.vaBanks.map((b) => VA_BANKS.find((v) => v.code === b)?.name ?? b).join(', ') : 'All VA Banks';
   }
 
-  /** "New Rate" (§7.8): including USD and secondary charges. */
+  /** "New Rate" (§7.8), including USD. Secondary charges are approved separately. */
   protected newRate(i: PricingApprovalItem) {
-    const sec = secondarySummary(i.version);
-    return `${pricingShort(i.version)}${sec ? ` · ${sec}` : ''}`;
+    return pricingShort(i.version);
   }
 
   protected open(item: PricingApprovalItem, decision: 'approve' | 'reject') {

@@ -44,12 +44,18 @@ import {
   techniqueLabel,
   TECHNIQUES,
   todayIso,
-  USD_RATES,
+  roundFee,
+  usdRateFor,
   usesVaBanks,
   VA_BANKS,
   validatePrimary,
-  validateSecondary,
+  AuditAction,
+  auditActionOf,
+  ChargeKind,
+  inEffect,
+  secondarySummary,
 } from '../merchants/products';
+import { chargeApprovalItems, chargesOf, endChargesForDeactivation, cancelChargesForProduct, runChargeJob } from './secondary-charges';
 import type { Caller, MerchantDb } from './merchant-server';
 import { fail } from './server-errors';
 
@@ -78,13 +84,13 @@ interface ProductState {
 }
 
 /** Who changes products, settlement and pricing in each mode (§2.2; "Ops" is Sales / Operations). */
-const MAKER: Record<PricingMode, StaffRole | null> = { onboarding: 'cs', change: 'cs', read_only: null };
-const AUDIT_ROLE: Record<string, string> = { cs: 'CS', sales: 'CS', finops: 'Finance', risk: 'Risk', system: 'System' };
+export const MAKER: Record<PricingMode, StaffRole | null> = { onboarding: 'cs', change: 'cs', read_only: null };
+export const AUDIT_ROLE: Record<string, string> = { cs: 'CS', sales: 'CS', finops: 'Finance', risk: 'Risk', system: 'System' };
 
-const merchantOf = (db: MerchantDb, app: CountryApplication) => db.merchants.find((m) => m.id === app.merchantId)!;
+export const merchantOf = (db: MerchantDb, app: CountryApplication) => db.merchants.find((m) => m.id === app.merchantId)!;
 /** Suspended or terminated: products and pricing are read only. */
-const suspendedOf = (db: MerchantDb, app: CountryApplication) => ['suspended', 'terminated', 'closed'].includes(merchantOf(db, app).lifecycleStatus ?? 'active');
-const midOf = (db: MerchantDb, app: CountryApplication) => (db.mids ?? []).find((m) => m.applicationId === app.id)?.mid ?? null;
+export const suspendedOf = (db: MerchantDb, app: CountryApplication) => ['suspended', 'terminated', 'closed'].includes(merchantOf(db, app).lifecycleStatus ?? 'active');
+export const midOf = (db: MerchantDb, app: CountryApplication) => (db.mids ?? []).find((m) => m.applicationId === app.id)?.mid ?? null;
 
 export const modeOf = (db: MerchantDb, app: CountryApplication) => pricingMode(app.status, suspendedOf(db, app));
 
@@ -98,7 +104,7 @@ export function subMerchantsOf(db: MerchantDb, app: Pick<CountryApplication, 'me
     .map((e) => ({ id: e.id, name: e.displayName ?? e.id }));
 }
 
-const subName = (db: MerchantDb, id: string | null | undefined) => (id ? ((db.entities ?? []).find((e) => e.id === id)?.displayName ?? id) : null);
+export const subName = (db: MerchantDb, id: string | null | undefined) => (id ? ((db.entities ?? []).find((e) => e.id === id)?.displayName ?? id) : null);
 
 /**
  * Products, settlement and pricing for an application. Before products are ever saved, any method
@@ -126,7 +132,7 @@ export function productState(db: MerchantDb, app: CountryApplication): ProductSt
 }
 
 /** Stores the worked-out products the first time anything is saved, exactly as shown. */
-function materialise(ctx: ProductContext, state: ProductState): ProductConfig {
+export function materialise(ctx: ProductContext, state: ProductState): ProductConfig {
   const { db } = ctx;
   db.productConfigs ??= [];
   let stored = db.productConfigs.find((c) => c.applicationId === ctx.app.id);
@@ -145,7 +151,8 @@ function nextPricingId(db: MerchantDb) {
 /** The daily status job, simulated: run whenever the data is loaded (§4.2). Returns true if anything changed. */
 export function runPricingJob(db: MerchantDb, now: number): boolean {
   const deactivated = runDeactivationJob(db, now);
-  return runStatusJob(db.pricingVersions ?? [], todayIso(now)) > 0 || deactivated;
+  const charges = runChargeJob(db, now);
+  return runStatusJob(db.pricingVersions ?? [], todayIso(now)) > 0 || deactivated || charges;
 }
 
 // ------------------------------------------------------------------ messages (§8.1–8.3, MP-2/3)
@@ -157,7 +164,7 @@ function notice(mode: PricingMode, role: StaffRole, suspended: boolean): string 
   return 'Pricing is set by CS once the MID is submitted for CS review.';
 }
 
-const SUSPENDED = 'This MID is suspended. Pricing cannot change until it is reactivated.';
+export const SUSPENDED = 'This MID is suspended. Pricing cannot change until it is reactivated.';
 
 function productsMessage(mode: PricingMode, role: StaffRole, suspended: boolean, what: 'Products' | 'Settlement'): string | null {
   if (suspended) return SUSPENDED;
@@ -167,14 +174,14 @@ function productsMessage(mode: PricingMode, role: StaffRole, suspended: boolean,
   return mode === 'onboarding' ? `Only Customer Support can set ${noun} during onboarding.` : `Only Customer Support can change ${noun} after onboarding.`;
 }
 
-function pricingMessage(mode: PricingMode, role: StaffRole, suspended: boolean): string | null {
+export function pricingMessage(mode: PricingMode, role: StaffRole, suspended: boolean): string | null {
   if (suspended) return SUSPENDED;
   if (mode === 'read_only') return 'Pricing can be set once the MID is under CS review, and changed after CS confirms it.';
   if (role === MAKER[mode]) return null;
   return mode === 'onboarding' ? 'Only Customer Support can set pricing during onboarding.' : 'Only Customer Support can change pricing after onboarding.';
 }
 
-const ROLE_ERROR = (message: string) => fail(403, 'ROLE_NOT_PERMITTED', { message });
+export const ROLE_ERROR = (message: string) => fail(403, 'ROLE_NOT_PERMITTED', { message });
 
 // ------------------------------------------------------------------ view
 
@@ -189,8 +196,10 @@ export function productView(db: MerchantDb, app: CountryApplication, role: Staff
   const mode = pricingMode(app.status, suspended);
   const today = todayIso(now);
   const cfg = ONBOARDING_COUNTRIES[app.country];
-  const gaps = productGaps(state.config, state.versions, state.methods, today);
+  const charges = chargesOf(db, app.id);
+  const gaps = productGaps(state.config, state.versions, state.methods, today, charges);
   const pMsg = productsMessage(mode, role, suspended, 'Products');
+  const rate = usdRateFor(cfg.currency, today);
   const prMsg = pricingMessage(mode, role, suspended);
   return {
     applicationId: app.id,
@@ -208,13 +217,15 @@ export function productView(db: MerchantDb, app: CountryApplication, role: Staff
     methods: state.methods,
     config: state.config,
     versions: sortVersions(state.versions, state.methods),
+    charges: [...charges].sort((a, b) => b.createdAt - a.createdAt),
     subMerchants: subMerchantsOf(db, app),
     gaps,
     gapCount: gapCount(gaps),
     can: { editProducts: !pMsg, editPricing: !prMsg, decidePricing: mode === 'change' && role === 'finops', deactivate: mode === 'change' && role === 'cs' },
     productsMessage: pMsg,
     pricingMessage: prMsg,
-    usdRate: USD_RATES[cfg.currency] ?? 1,
+    usdRate: rate?.rate ?? 1,
+    usdRateInfo: rate,
     today,
     now,
   };
@@ -279,6 +290,7 @@ export function saveProducts(ctx: ProductContext, body: any): string {
       const stale = (ctx.db.pricingVersions ?? []).find((x) => x.id === v.id)!;
       cancelVersion(ctx, stale, 'Product switched off');
     }
+    cancelChargesForProduct(ctx, code, cancelStatuses);
   }
   const settlementText = settlementChanges.map((c) => `${name(c)}: ${state.config.settlement[c] ?? 'not set'} → ${nextSettlement[c] ?? 'not set'}`);
   stored.products = next;
@@ -299,34 +311,19 @@ export function saveProducts(ctx: ProductContext, body: any): string {
 
 // ------------------------------------------------------------------ pricing (§8.5, §8.6)
 
-const str = (v: unknown, max = 40) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 10_000) / 10_000 : v === null || v === undefined || v === '' ? null : NaN);
-const oneOf = <T extends string>(v: unknown, options: readonly T[], fallback: T): T => (options.includes(v as T) ? (v as T) : fallback);
+export const str = (v: unknown, max = 40) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+export const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 10_000) / 10_000 : v === null || v === undefined || v === '' ? null : NaN);
+export const oneOf = <T extends string>(v: unknown, options: readonly T[], fallback: T): T => (options.includes(v as T) ? (v as T) : fallback);
 
 /** Accepts only the known draft shape, so stray fields can't be stored. */
 export function readDraft(raw: any, localCurrency: string): PricingDraft {
+  // Historical Volume and "no primary method" are retired: refused outright (PRD v1.0).
+  if (raw?.technique === 'historical_volume') fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'pricing', field: 'technique', message: 'Historical Volume pricing is no longer offered. Choose another pricing method.' }], message: 'Historical Volume pricing is no longer offered. Choose another pricing method.' });
   const technique = raw?.technique === null ? null : oneOf<PricingTechnique>(raw?.technique, TECHNIQUES.map((t) => t.id), 'variable_rate');
   const currency = technique === 'fixed_fee' && raw?.currency === 'USD' ? 'USD' : localCurrency;
   const tiers = Array.isArray(raw?.tiers)
     ? raw.tiers.slice(0, 20).map((t: any) => ({ minVolume: numOrNull(t?.minVolume) ?? 0, maxVolume: numOrNull(t?.maxVolume), mdrPct: numOrNull(t?.mdrPct) ?? NaN, fixedFee: numOrNull(t?.fixedFee) ?? 0 }))
     : null;
-  const h = raw?.historical;
-  const historical =
-    technique === 'historical_volume' && h
-      ? {
-          referencePeriod: oneOf(h.referencePeriod, ['previous_month', 'previous_quarter', 'previous_3_months'] as const, 'previous_month'),
-          evaluationMetric: oneOf(h.evaluationMetric, ['gmv', 'gpv', 'transaction_count'] as const, 'gmv'),
-          volumeThreshold: Math.round(numOrNull(h.volumeThreshold) ?? NaN),
-          thresholdDirection: oneOf(h.thresholdDirection, ['>=', '<'] as const, '>='),
-          resultingMdr: numOrNull(h.resultingMdr) ?? NaN,
-          resultingFixedFee: 0 as const,
-          defaultMdr: numOrNull(h.defaultMdr) ?? NaN,
-          defaultFixedFee: 0 as const,
-          targetPeriod: 'current_month' as const,
-        }
-      : null;
-  const sub = raw?.subscription;
-  const p = raw?.promotion;
   return {
     flow: raw?.flow === 'payout' ? 'payout' : 'payin',
     methodCode: str(raw?.methodCode),
@@ -339,23 +336,7 @@ export function readDraft(raw: any, localCurrency: string): PricingDraft {
     minimumFee: technique === 'variable_rate' || technique === 'higher_of' ? (numOrNull(raw?.minimumFee) ?? 0) : null,
     volumePeriod: technique === 'volume_based' ? oneOf(raw?.volumePeriod, ['monthly', 'quarterly', 'annual'] as const, 'monthly') : null,
     tiers: technique === 'volume_based' ? (tiers ?? []) : null,
-    historical,
-    subscription: sub ? { monthlyFee: numOrNull(sub.monthlyFee) ?? NaN, currency: localCurrency } : null,
-    promotion: p
-      ? {
-          type: p.type === 'conditional' ? 'conditional' : 'unconditional',
-          mdrPct: numOrNull(p.mdrPct) ?? NaN,
-          startDate: str(p.startDate, 10),
-          endDate: str(p.endDate, 10) || null,
-          ...(p.type === 'conditional'
-            ? {
-                evaluationPeriod: p.evaluationPeriod === 'weekly' ? ('weekly' as const) : ('monthly' as const),
-                metric: oneOf(p.metric, ['gpv', 'gmv', 'transaction_count'] as const, 'gpv'),
-                conditions: (Array.isArray(p.conditions) ? p.conditions : []).slice(0, 10).map((c: any) => ({ op: c?.op === '>' ? ('>' as const) : ('>=' as const), value: numOrNull(c?.value) ?? NaN, mdrPct: numOrNull(c?.mdrPct) ?? NaN })),
-              }
-            : {}),
-        }
-      : null,
+    historical: null,
     startDate: str(raw?.startDate, 10),
     endDate: str(raw?.endDate, 10) || null,
   };
@@ -367,7 +348,7 @@ function label(v: PricingVersion, methodName: string, sub?: string | null) {
 }
 
 /** Adds an append-only MDR audit entry (§7.10). */
-function audit(ctx: ProductContext, v: PricingVersion, entry: { role: string; previous: string; next: string; status: PricingVersion['status']; reason?: string | null; user?: string }) {
+export function audit(ctx: ProductContext, v: Pick<PricingVersion, 'id' | 'version' | 'methodCode' | 'subMerchantId' | 'flow' | 'startDate' | 'endDate'>, entry: { role: string; previous: string; next: string; status: PricingVersion['status']; action: AuditAction; item?: 'primary' | ChargeKind; reason?: string | null; user?: string }) {
   const method = productState(ctx.db, ctx.app).methods.find((m) => m.code === v.methodCode);
   ctx.db.pricingAudit ??= [];
   ctx.db.seq.pricingAudit ??= 1;
@@ -391,6 +372,8 @@ function audit(ctx: ProductContext, v: PricingVersion, entry: { role: string; pr
     effective: periodText(v),
     status: entry.status,
     reason: entry.reason ?? null,
+    action: entry.action,
+    item: entry.item ?? 'primary',
   });
 }
 
@@ -439,7 +422,7 @@ export function setPricing(ctx: ProductContext, body: any): PricingVersion {
   if (stop && (draft.startDate >= stop.effectiveDate || draft.endDate === null || draft.endDate >= stop.effectiveDate)) {
     fail(409, 'DEACTIVATION_SCHEDULED', { message: `${method!.name} stops ${scopeText(ctx.db, stop)} from ${fmtDay(stop.effectiveDate)}. Set an end date up to ${fmtDay(addDays(stop.effectiveDate, -1))}, or cancel the deactivation first.` });
   }
-  const issues = [...validatePrimary(draft, draft.endDate !== null), ...validateSecondary(draft)];
+  const issues = [...validatePrimary(draft, draft.endDate !== null)];
   if (!isIsoDate(draft.startDate)) issues.unshift({ field: 'startDate', message: 'Start date is required' });
   if (draft.endDate && !isIsoDate(draft.endDate)) issues.push({ field: 'endDate', message: 'End date is required when Set End Date is checked' });
   if (draft.startDate && draft.startDate < today) issues.push({ field: 'startDate', message: "Start date can't be in the past" });
@@ -462,7 +445,7 @@ export function setPricing(ctx: ProductContext, body: any): PricingVersion {
     applicationId: ctx.app.id,
     version: Math.max(0, ...all.filter((v) => sameScope(v, draft)).map((v) => v.version)) + 1,
     status: 'pending_approval',
-    usd: draft.technique === 'fixed_fee' && draft.currency === 'USD' ? { fixedFeeUsd: draft.fixedFee!, usdExchangeRate: USD_RATES[cfg.currency], localEquivalent: Math.round(draft.fixedFee! * USD_RATES[cfg.currency] * 100) / 100, localEquivalentCurrency: cfg.currency } : null,
+    usd: draft.technique === 'fixed_fee' && draft.currency === 'USD' ? usdFeeOf(draft.fixedFee!, cfg.currency, today) : null,
     source: mode === 'onboarding' ? 'onboarding' : 'change',
     settlementSnapshot: draft.flow === 'payin' ? (state.config.settlement[draft.methodCode] ?? null) : null,
     editOf: editOf?.id ?? null,
@@ -485,15 +468,25 @@ export function setPricing(ctx: ProductContext, body: any): PricingVersion {
   if (mode === 'onboarding') {
     activateVersion(version, ctx.db.pricingVersions.filter((v) => v.applicationId === ctx.app.id), today);
     ctx.record(`Set merchant pricing v${version.version} – ${text}`);
-    audit(ctx, version, { role: AUDIT_ROLE[ctx.role], previous, next: pricingSummary(version), status: version.status });
+    audit(ctx, version, { role: AUDIT_ROLE[ctx.role], previous, next: pricingSummary(version), status: version.status, action: 'set' });
     syncDerivedChecklist(ctx);
   } else {
     ctx.record(`Submitted pricing change v${version.version} for FinOps approval`, { comment: text });
-    audit(ctx, version, { role: AUDIT_ROLE[ctx.role], previous, next: pricingSummary(version), status: 'pending_approval' });
+    audit(ctx, version, { role: AUDIT_ROLE[ctx.role], previous, next: pricingSummary(version), status: 'pending_approval', action: 'submitted' });
     ctx.notify('pricing_approval_requested', ['finops'], `Pricing to approve: ${merchantOf(ctx.db, ctx.app).legalName} · ${method!.name}`, `${ctx.caller.name} submitted pricing change v${version.version} for ${ctx.app.id}: ${pricingSummary(version)}.`);
   }
   flagUnusualChange(ctx, version, before, method!.name);
   return version;
+}
+
+/**
+ * USD fixed fee at configuration time (FR-05): the USD amount, the indicative rate today's
+ * transactions use and its closing date. Without a rate the fee is refused rather than guessed (FR-04.3).
+ */
+function usdFeeOf(fixedFeeUsd: number, currency: string, today: string) {
+  const rate = usdRateFor(currency, today);
+  if (!rate) fail(503, 'SERVICE_UNAVAILABLE', { message: `No USD/${currency} rate is available, so a USD fee can't be set right now.` });
+  return { fixedFeeUsd, usdExchangeRate: rate!.rate, localEquivalent: roundFee(fixedFeeUsd * rate!.rate, currency), localEquivalentCurrency: currency, rateDate: rate!.rateDate, rateSource: rate!.source };
 }
 
 // ------------------------------------------------------------------ unusual-change alerts (§9)
@@ -517,8 +510,6 @@ function chargesNothing(v: PricingVersion): boolean {
       return v.fixedFee === 0;
     case 'volume_based':
       return (v.tiers ?? []).some((t) => t.mdrPct === 0 && !t.fixedFee);
-    case 'historical_volume':
-      return v.historical?.resultingMdr === 0 || v.historical?.defaultMdr === 0;
     default:
       return false;
   }
@@ -569,7 +560,7 @@ function cancelVersion(ctx: ProductContext, v: PricingVersion, why: string | nul
   v.cancelledBy = ctx.caller.name;
   v.cancelledAt = ctx.now;
   ctx.record(`Cancelled pricing v${v.version}`, { comment: why ?? undefined });
-  audit(ctx, v, { role: AUDIT_ROLE[ctx.role] ?? ctx.role, previous, next: 'Cancelled', status: 'cancelled', reason: why });
+  audit(ctx, v, { role: AUDIT_ROLE[ctx.role] ?? ctx.role, previous, next: 'Cancelled', status: 'cancelled', reason: why, action: 'cancelled' });
 }
 
 /** MP-9. Onboarding (CS): active, scheduled or pending. Change (Ops): scheduled or pending only. */
@@ -614,7 +605,7 @@ export function decidePricing(ctx: ProductContext, versionId: string, body: any)
     v.approvedBy = ctx.caller.name;
     v.approvedAt = ctx.now;
     ctx.record(`FinOps approved pricing change v${v.version}`, { comment: label(v, methodName) });
-    audit(ctx, v, { role: 'Finance', previous: 'Pending Approval', next: pricingSummary(v), status: v.status });
+    audit(ctx, v, { role: 'Finance', previous: 'Pending Approval', next: pricingSummary(v), status: v.status, action: 'approved' });
   } else {
     const reason = str(body.reason, 1000);
     v.status = 'rejected';
@@ -622,7 +613,7 @@ export function decidePricing(ctx: ProductContext, versionId: string, body: any)
     v.rejectedAt = ctx.now;
     v.rejectionReason = reason;
     ctx.record(`FinOps rejected pricing change v${v.version}`, { comment: reason });
-    audit(ctx, v, { role: 'Finance', previous: pricingSummary(v), next: 'Rejected', status: 'rejected', reason });
+    audit(ctx, v, { role: 'Finance', previous: pricingSummary(v), next: 'Rejected', status: 'rejected', reason, action: 'rejected' });
   }
   const verb = body.decision === 'approve' ? 'approved' : 'rejected';
   ctx.notify('pricing_decided', ['cs'], `Pricing ${verb}: ${merchantOf(ctx.db, ctx.app).legalName} · ${methodName}`, `${ctx.caller.name} ${verb} pricing change v${v.version} for ${ctx.app.id}.${v.rejectionReason ? ` Reason: ${v.rejectionReason}` : ''}`);
@@ -718,9 +709,10 @@ function applyDeactivationRequest(ctx: ProductContext, body: any): Deactivation 
       d.shortened.push({ versionId: v.id, previousEndDate: v.endDate });
       v.endDate = lastDay;
       if (immediate) v.status = 'expired';
-      audit(ctx, v, { role: AUDIT_ROLE[ctx.role], previous: before, next: `${periodText(v)} (${methodName} deactivated)`, status: v.status, reason: d.reason });
+      audit(ctx, v, { role: AUDIT_ROLE[ctx.role], previous: before, next: `${periodText(v)} (${methodName} deactivated)`, status: v.status, reason: d.reason, action: 'period_changed' });
     }
   }
+  endChargesForDeactivation(ctx, d, methodName, lastDay);
   stored.deactivations = [...(stored.deactivations ?? []), d];
   const when = immediate ? 'immediately' : `from ${fmtDay(d.effectiveDate)}`;
   ctx.record(`${immediate ? 'Deactivated' : 'Scheduled deactivation of'} ${methodName} (${FLOW_LABEL[flow]}) ${scopeText(ctx.db, d)} ${when}`, { comment: d.reason });
@@ -798,11 +790,11 @@ export function cancelDeactivation(ctx: ProductContext, id: string): Deactivatio
   checkDeactivationAction(ctx, id, 'cancel');
   const { stored, d } = findDeactivation(ctx, id);
   for (const s of d.shortened) {
-    const v = (ctx.db.pricingVersions ?? []).find((x) => x.id === s.versionId);
+    const v = (ctx.db.pricingVersions ?? []).find((x) => x.id === s.versionId) ?? (ctx.db.secondaryCharges ?? []).find((x) => x.id === s.versionId);
     if (!v || (v.status !== 'active' && v.status !== 'scheduled')) continue;
     const before = periodText(v);
     v.endDate = s.previousEndDate;
-    audit(ctx, v, { role: AUDIT_ROLE[ctx.role], previous: before, next: `${periodText(v)} (deactivation cancelled)`, status: v.status });
+    audit(ctx, v, { role: AUDIT_ROLE[ctx.role], previous: before, next: `${periodText(v)} (deactivation cancelled)`, status: v.status, action: 'period_changed', item: 'kind' in v ? v.kind : 'primary' });
   }
   d.status = 'cancelled';
   d.cancelledBy = ctx.caller.name;
@@ -865,7 +857,7 @@ export function pricingApprovals(db: MerchantDb, role: StaffRole, caller: Caller
     .map((v) => approvalItem(db, v, caller, today))
     .filter((x): x is PricingApprovalItem => !!x && (!country || x.country === country))
     .sort((a, b) => rank(a.version.status) - rank(b.version.status) || (a.version.status === 'pending_approval' ? a.version.createdAt - b.version.createdAt : b.version.createdAt - a.version.createdAt));
-  return { items, canDecide: role === 'finops' };
+  return { items, charges: chargeApprovalItems(db, caller, now, country), canDecide: role === 'finops' };
 }
 
 // ------------------------------------------------------------------ Merchant Pricing (§7)
@@ -886,7 +878,7 @@ export function merchantPricingList(db: MerchantDb, role: StaffRole, country: st
   const rows: MerchantPricingRow[] = pricedApps(db, country).map((app) => {
     const versions = (db.pricingVersions ?? []).filter((v) => v.applicationId === app.id);
     const active = versions.filter((v) => v.status === 'active');
-    const rates = active.flatMap((v) => (v.technique === 'volume_based' ? (v.tiers ?? []).map((t) => t.mdrPct) : v.technique === 'historical_volume' ? [v.historical!.resultingMdr, v.historical!.defaultMdr] : v.mdrPct !== null ? [v.mdrPct] : []));
+    const rates = active.flatMap((v) => (v.technique === 'volume_based' ? (v.tiers ?? []).map((t) => t.mdrPct) : v.mdrPct !== null ? [v.mdrPct] : []));
     const lo = Math.min(...rates);
     const hi = Math.max(...rates);
     return {
@@ -958,19 +950,40 @@ export function subMerchantPricing(db: MerchantDb, country: string, now: number)
   return out;
 }
 
-/** §7.11 MDR History: every rule in the corridor, by merchant, sub-merchant, payment method, then version (newest first). */
-export function mdrHistory(db: MerchantDb, country: string): MdrHistoryRow[] {
+/**
+ * True when an approved version actually took effect: active now, or expired after running at least
+ * one day. Pending, rejected, cancelled, scheduled (not yet effective) and versions superseded before
+ * they started are left out (PRD Feature 7, AC-08/AC-12).
+ */
+export function becameEffective(v: Pick<PricingVersion, 'status' | 'startDate' | 'endDate'>, today: string) {
+  if (v.status === 'active') return v.startDate <= today;
+  if (v.status === 'expired') return v.startDate <= today && (v.endDate === null || v.endDate >= v.startDate);
+  return false;
+}
+
+/** §7.11 MDR History: approved pricing that took effect, by merchant, sub-merchant, payment method, then version (newest first). */
+export function mdrHistory(db: MerchantDb, country: string, now: number): MdrHistoryRow[] {
   const cfg = ONBOARDING_COUNTRIES[country];
+  const today = todayIso(now);
   return (db.pricingVersions ?? [])
     .map((v) => ({ v, app: db.applications.find((a) => a.id === v.applicationId) }))
-    .filter((x) => x.app?.country === country)
-    .map(({ v, app }) => ({ version: v, applicationId: app!.id, merchantId: app!.merchantId, merchantName: merchantOf(db, app!).legalName, subMerchantName: subName(db, v.subMerchantId), methodName: cfg.paymentMethods.find((m) => m.code === v.methodCode)?.name ?? v.methodCode }))
+    .filter((x) => x.app?.country === country && becameEffective(x.v, today))
+    .map(({ v, app }) => ({
+      version: v,
+      current: v.status === 'active' && inEffect(v, today),
+      secondary: secondarySummary(v, chargesOf(db, app!.id).filter((c) => becameEffective(c, today))) || null,
+      applicationId: app!.id,
+      merchantId: app!.merchantId,
+      merchantName: merchantOf(db, app!).legalName,
+      subMerchantName: subName(db, v.subMerchantId),
+      methodName: cfg.paymentMethods.find((m) => m.code === v.methodCode)?.name ?? v.methodCode,
+    }))
     .sort((a, b) => a.merchantName.localeCompare(b.merchantName) || (a.subMerchantName ?? '').localeCompare(b.subMerchantName ?? '') || a.methodName.localeCompare(b.methodName) || b.version.version - a.version.version);
 }
 
 /** The MDR audit log, latest first. */
 export function pricingAuditLog(db: MerchantDb): PricingAuditEvent[] {
-  return [...(db.pricingAudit ?? [])].sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+  return [...(db.pricingAudit ?? [])].map((e) => ({ ...e, action: auditActionOf(e), item: e.item ?? 'primary' })).sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
 }
 
 // ------------------------------------------------------------------ onboarding gate
@@ -978,7 +991,7 @@ export function pricingAuditLog(db: MerchantDb): PricingAuditEvent[] {
 /** What still stops "Confirm onboarding" (§8.8). */
 export function onboardingGaps(db: MerchantDb, app: CountryApplication, now: number) {
   const s = productState(db, app);
-  return productGaps(s.config, s.versions, s.methods, todayIso(now));
+  return productGaps(s.config, s.versions, s.methods, todayIso(now), chargesOf(db, app.id));
 }
 
 /** Checklist items that follow Product & Payment Config instead of being ticked by hand. */

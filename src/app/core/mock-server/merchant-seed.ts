@@ -246,8 +246,6 @@ const blankVersion = (over: Partial<PricingVersion> & Pick<PricingVersion, 'id' 
   volumePeriod: null,
   tiers: null,
   historical: null,
-  subscription: null,
-  promotion: null,
   endDate: null,
   version: 1,
   status: 'active',

@@ -1,4 +1,4 @@
-import { pricingShort, pricingSummary, techniqueLabel } from '../merchants/products';
+import { fmtDay, pricingShort, pricingSummary, techniqueLabel } from '../merchants/products';
 import {
   CurrencyAmount,
   DetailField,
@@ -627,14 +627,23 @@ export class TransactionServer {
     if (seeFees) {
       if (t.pricing) {
         const v = t.pricing.summary;
-        mobi.push({ label: 'Pricing version', value: `v${t.pricing.version} · ${t.pricing.level === 'sub_merchant' ? t.subMerchantName : 'Master Merchant'}`, link: { kind: 'pricing', id: t.applicationId } });
-        mobi.push({ label: 'Technique', value: techniqueLabel(t.pricing.technique) });
-        mobi.push({ label: 'Rate', value: pricingSummary(v).replace(/^[^:]*:\s*/, '') });
-        if (v.usd) {
-          mobi.push({ label: 'USD fee', value: `USD ${v.usd.fixedFeeUsd}` });
-          mobi.push({ label: 'FX rate', value: `${v.usd.usdExchangeRate} ${t.currency}/USD` });
-          mobi.push({ label: 'Rate date', value: v.approvedAt ? fmtDate(v.approvedAt) : fmtDate(v.createdAt) });
-          mobi.push({ label: 'Rate source', value: 'Prototype static rate' });
+        const level = t.pricing.level === 'sub_merchant' ? t.subMerchantName : 'Master Merchant';
+        if (v) {
+          mobi.push({ label: 'Pricing version', value: `v${t.pricing.version} · ${level}`, link: { kind: 'pricing', id: t.applicationId } });
+          mobi.push({ label: 'Technique', value: techniqueLabel(t.pricing.technique) });
+          mobi.push({ label: 'Rate', value: pricingSummary(v).replace(/^[^:]*:\s*/, '') });
+        } else {
+          mobi.push({ label: 'Pricing version', value: `No primary pricing · ${level}`, link: { kind: 'pricing', id: t.applicationId } });
+        }
+        if (t.pricing.promotion) mobi.push({ label: 'Promotion applied', value: `v${t.pricing.promotion.version} · ${t.pricing.promotion.text}` });
+        const u = t.pricing.usd;
+        if (u) {
+          // USD fixed fee traceability (FR-05): USD amount, rate, its date and source, local fee.
+          mobi.push({ label: 'USD fee', value: `USD ${u.fixedFeeUsd}` });
+          mobi.push({ label: 'FX rate', value: `${u.rate} ${t.currency}/USD` });
+          mobi.push({ label: 'Rate date', value: u.rateDate ? `Close of ${fmtDay(u.rateDate)}${u.fallback ? ' (fallback: expected close missing)' : ''}` : '—', tone: u.fallback ? 'warning' : undefined });
+          mobi.push({ label: 'Rate source', value: u.source });
+          mobi.push({ label: 'Local fee', value: `${t.currency} ${u.localFee.toFixed(dec(t.currency))}` });
         }
       } else {
         mobi.push({ label: 'Pricing version', value: 'No pricing in effect' });
@@ -704,7 +713,7 @@ export class TransactionServer {
       flags,
       audit: db.audit.filter((a) => a.transactionId === t.id).reverse(),
       can: { addNote: writable, flag: writable },
-      ...(seeFees ? { fee: status === 'successful' ? t.fee : null, net: status === 'successful' && t.fee !== null ? netOf(t) : null, feeRate: status === 'successful' && t.fee !== null && t.pricing ? pricingShort(t.pricing.summary) : null } : {}),
+      ...(seeFees ? { fee: status === 'successful' ? t.fee : null, net: status === 'successful' && t.fee !== null ? netOf(t) : null, feeRate: status === 'successful' && t.fee !== null && t.pricing ? feeRateText(t.pricing) : null } : {}),
       paidAt: status === 'successful' ? t.finalAt : null,
       merchantName: t.merchantName,
       methodDetail: methodDetail(d),
@@ -965,7 +974,7 @@ export class TransactionServer {
       ipn: { status: ipnState(t, now).text, attempts: ipnAttempts(t, now) },
       fee: row.fee,
       net: row.net,
-      feeRate: row.fee !== null && t.pricing ? pricingShort(t.pricing.summary) : null,
+      feeRate: row.fee !== null && t.pricing ? feeRateText(t.pricing) : null,
       paidAt: status === 'successful' ? t.finalAt : null,
       merchantName: t.merchantName,
       methodDetail: row.methodDetail,
@@ -1457,4 +1466,10 @@ function errorTxn(t: TxnRecord): ErrorTxn {
     code: t.reasonCode,
     message: t.reasonText,
   };
+}
+
+/** The rate shown next to a fee: the promotion when it applied, else the primary pricing. */
+function feeRateText(p: NonNullable<TxnRecord['pricing']>): string | null {
+  if (p.promotion) return p.promotion.text;
+  return p.summary ? pricingShort(p.summary) : null;
 }
