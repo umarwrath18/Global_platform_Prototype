@@ -1,4 +1,5 @@
 import { HostServer } from './host-server';
+import { AgentServer } from './agent-server';
 import type { ApprovalItem } from '../merchants/change-requests';
 import { countryName } from '../merchants/onboarding-config';
 import { RoutingServer } from './routing-server';
@@ -46,13 +47,15 @@ export class MockBackend {
     defaultCatalogue: { source: { kind: 'standard', name: MCC_STANDARD_NAME, version: MCC_STANDARD_VERSION, loadedAt: 0 }, entries: MCC_STANDARD_LIST },
   });
 
-  readonly merchants: MerchantServer = new MerchantServer({ storage: localStorage, auth: this.server, strictValidation: isStrictValidation, countryConfig: this.countryConfig, mcc: this.mcc, fixedTeams: true, extraApprovals: () => this.costApprovals(), balances: (gmid, f) => this.transactions.balances(gmid, f), portalLinkBase: () => this.portalBase(), sendMessage: (e) => this.inbox.deliver(e) });
+  readonly merchants: MerchantServer = new MerchantServer({ storage: localStorage, auth: this.server, strictValidation: isStrictValidation, countryConfig: this.countryConfig, mcc: this.mcc, fixedTeams: true, extraApprovals: () => [...this.costApprovals(), ...this.agentApprovals()], balances: (gmid, f) => this.transactions.balances(gmid, f), portalLinkBase: () => this.portalBase(), sendMessage: (e) => this.inbox.deliver(e) });
 
   /** Transactions (sample records for live MIDs; see transaction-server.ts). Shared by both apps. */
   readonly hosts = new HostServer({ storage: localStorage, auth: this.server });
   /** Routing (5B + 5C): reads hosts from Host Management and live merchants from the merchant service. */
   readonly routing = new RoutingServer({ storage: localStorage, auth: this.server, hosts: () => this.hosts.snapshot(), merchants: () => this.merchants.transactionSources() });
-  readonly transactions: TransactionServer = new TransactionServer({ storage: localStorage, auth: this.server, sources: () => this.merchants.transactionSources(), hosts: () => this.hosts.snapshot(), errors: { resolveTransaction: (t) => this.errors.resolveTransaction(t) } });
+  readonly transactions: TransactionServer = new TransactionServer({ storage: localStorage, auth: this.server, sources: () => this.merchants.transactionSources(), hosts: () => this.hosts.snapshot(), agents: () => this.agents.snapshot(), errors: { resolveTransaction: (t) => this.errors.resolveTransaction(t) } });
+  /** Agent Fees (Pricing Engine Epic 3): sample agents; CS submits, FinOps approves. */
+  readonly agents: AgentServer = new AgentServer({ storage: localStorage, auth: this.server, sources: () => this.merchants.transactionSources(), report: (f) => this.transactions.agentReport(f) });
   /** Error taxonomy: Mobi Error Master, host error mappings and the unmapped register (fed by failed transactions). */
   readonly errors: ErrorServer = new ErrorServer({ storage: localStorage, auth: this.server, hosts: () => this.hosts.snapshot(), failures: () => this.transactions.failures() });
 
@@ -65,6 +68,15 @@ export class MockBackend {
       kind: 'cost_pricing' as const, id: c.id, title: `${c.item === 'cashback' ? 'Host cashback' : 'Host pricing'} · ${countryName(c.country)}`, merchantId: c.hostId, merchantName: c.hostName, applicationId: null, country: c.country,
       summary: c.summary, requestedBy: c.requestedBy, requestedRole: c.requestedRole, requestedAt: c.requestedAt, status: c.status, approverTeam: 'finops' as const, decidedAt: c.decidedAt,
       link: ['/hosts', c.hostId], query: { tab: 'pricing' },
+    }));
+  }
+
+  /** Agent fee requests in the shared Approvals inbox (FinOps decides on the Agent Fees page). */
+  private agentApprovals(): ApprovalItem[] {
+    return this.agents.approvals().map((r) => ({
+      kind: 'agent_fee' as const, id: r.id, title: `Agent fees · ${r.agentName}`, merchantId: r.gmid, merchantName: r.merchantName, applicationId: r.applicationId, country: r.country,
+      summary: `${r.flow === 'payin' ? 'Pay-in' : 'Payout'} · ${r.items.map((i) => i.methodName).join(', ')} · from ${r.startDate}`, requestedBy: r.createdBy.replace(/ \(Customer Support\)$/, ''), requestedRole: 'Customer Support', requestedAt: r.createdAt,
+      status: r.status, approverTeam: 'finops' as const, decidedAt: r.decidedAt, link: ['/agent-fees', r.agentId], query: { request: r.id },
     }));
   }
 
@@ -88,6 +100,7 @@ export class MockBackend {
         this.hosts.resetAll();
         this.routing.resetAll();
         this.errors.resetAll();
+        this.agents.resetAll();
       },
       // Transactions: the audit log (views, exports, notes, flags), newest first.
       transactionAudit: () => console.table(this.transactions.auditLog().map((e) => ({ ...e, at: new Date(e.at).toISOString() }))),
@@ -117,7 +130,9 @@ export const mockBackendInterceptor: HttpInterceptorFn = (req, next) => {
       return;
     }
     const token = req.headers.get('Authorization')?.replace(/^Bearer /, '') ?? null;
-    const handle = ErrorServer.handles(req.url)
+    const handle = AgentServer.handles(req.url)
+      ? () => backend.agents.handle(req.method, req.urlWithParams, req.body, token, req.headers.get('X-Demo-Role'))
+      : ErrorServer.handles(req.url)
       ? () => backend.errors.handle(req.method, req.urlWithParams, req.body, token, req.headers.get('X-Demo-Role'))
       : RoutingServer.handles(req.url)
       ? () => backend.routing.handle(req.method, req.urlWithParams, req.body, token, req.headers.get('X-Demo-Role'))

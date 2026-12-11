@@ -1,3 +1,4 @@
+import type { TxnAgentFee } from '../agents/agent-fees';
 import { calculateFee, chargeInEffect, chargeSummary, deactivationFor, evaluationPeriodStart, FeeResult, localDay, PricingVersion, resolvePricing, roundFee, todayIso, usdRateFor } from '../merchants/products';
 import { PaymentType, paymentTypeOf, TxnFlow, TxnStatus } from '../transactions/transactions';
 import type { TxnSource } from './merchant-server';
@@ -85,6 +86,8 @@ export interface TxnRecord {
   hostId?: string | null;
   /** What the host charged Mobi and the cashback it gave, from approved host pricing (successful only). */
   hostCost?: TxnHostCost | null;
+  /** Agent fee (internal only): undefined when the merchant has no agent; null when no approved agent fee applies. */
+  agentFee?: TxnAgentFee | null;
   amount: number;
   /** Fee charged once Successful (null when no pricing applies). */
   fee: number | null;

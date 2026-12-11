@@ -35,6 +35,7 @@ const NAV: NavItem[] = [
   { label: 'Block list', icon: 'shield', link: '/block-list' },
   { label: 'Merchant Pricing', icon: 'card', link: '/merchant-pricing' },
   { label: 'Hosts', icon: 'route', link: '/hosts' },
+  { label: 'Agent Fees', icon: 'users', link: '/agent-fees' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
   { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
   { label: 'User security', icon: 'shield', link: '/security/users' },
@@ -100,7 +101,14 @@ export class PortalShell {
   private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
 
   protected readonly session = this.auth.session;
-  protected readonly nav = computed(() => (this.roles.techOps() ? TECHOPS_NAV : this.roles.securityRole() ? SECURITY_NAV : this.roles.role() === 'cs' ? NAV : NAV.filter((n) => n.link !== '/security/users' && (n.link !== '/block-list' || this.roles.role() === 'risk'))));
+  protected readonly nav = computed(() => {
+    if (this.roles.techOps()) return TECHOPS_NAV;
+    if (this.roles.securityRole()) return SECURITY_NAV;
+    const role = this.roles.role();
+    // Agent Fees: Customer Support (maker) and FinOps (checker) only.
+    const items = NAV.filter((n) => n.link !== '/agent-fees' || role === 'cs' || role === 'finops');
+    return role === 'cs' ? items : items.filter((n) => n.link !== '/security/users' && (n.link !== '/block-list' || role === 'risk'));
+  });
   protected readonly later = LATER;
   protected readonly menuOpen = signal(false);
   protected readonly bellOpen = signal(false);

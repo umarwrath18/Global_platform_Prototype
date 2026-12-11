@@ -40,6 +40,8 @@ import {
   TYPE_COLUMNS,
 } from '../transactions/transactions';
 import type { TxnSource } from './merchant-server';
+import type { AgentReportFilter, AgentSnapshot } from './agent-server';
+import { AgentReport, AgentReportRow, agentFeeEligible, agentFeeSummary, calculateAgentFee } from '../agents/agent-fees';
 import type { ErrorHostSnapshot, ErrorTxn } from './error-server';
 import { hostForMethod } from './error-server';
 import type { TxnErrorView } from '../errors/error-taxonomy';
@@ -86,6 +88,8 @@ export interface TransactionServerOptions {
   hosts?: () => TxnHostSnapshot;
   /** Error taxonomy: what a failed transaction's host error maps to (stored on first resolution). */
   errors?: { resolveTransaction(t: ErrorTxn): TxnErrorView };
+  /** Agent Fees: which agent brought each merchant and its approved agent fees. */
+  agents?: () => AgentSnapshot;
   /** When true, a login works only as its own team (only `admin` may switch). Default true. */
   fixedTeams?: boolean;
   now?: () => number;
@@ -208,6 +212,52 @@ export class TransactionServer {
     return [...this.ops().audit].reverse();
   }
 
+  /**
+   * Merchant-wise Agent Fees Settlement Report (server-side use only; the agent fee service checks
+   * access). Eligible transactions of merchants that have an agent: successful pay-ins, and
+   * successful, pending or processing payouts, created between `from` and `to` (inclusive, UTC days).
+   */
+  agentReport(f: AgentReportFilter): AgentReport {
+    const now = this.now();
+    const out: AgentReportRow[] = [];
+    const totals = new Map<string, { currency: string; count: number; withFee: number; fees: number }>();
+    const owner = new Map<string, { id: string; name: string }>();
+    for (const a of this.opts.agents?.().agents ?? []) for (const g of a.merchants) if (!owner.has(g)) owner.set(g, { id: a.id, name: a.name });
+    for (const flow of TXN_FLOWS) {
+      if (f.flow && f.flow !== flow) continue;
+      for (const t of this.rows(flow)) {
+        if (t.agentFee === undefined) continue;
+        if (f.gmid && t.gmid !== f.gmid) continue;
+        if (f.country && t.country !== f.country) continue;
+        if (f.agentId && (t.agentFee?.agentId ?? owner.get(t.gmid)?.id) !== f.agentId) continue;
+        const day = new Date(t.createdAt).toISOString().slice(0, 10);
+        if (day < f.from || day > f.to) continue;
+        const status = statusAt(t, now);
+        if (!agentFeeEligible(flow, status)) continue;
+        if (f.feeOnly && !t.agentFee) continue;
+        const tot = totals.get(t.currency) ?? { currency: t.currency, count: 0, withFee: 0, fees: 0 };
+        tot.count++;
+        if (t.agentFee) {
+          tot.withFee++;
+          tot.fees += t.agentFee.fee;
+        }
+        totals.set(t.currency, tot);
+        out.push({
+          transactionId: t.id, invoiceId: t.invoiceId, createdAt: t.createdAt, merchantName: t.merchantName, gmid: t.gmid, mid: t.masterMid,
+          subMerchantName: t.subMerchantName, country: t.country, flow, methodName: t.methodName, status: TXN_STATUS_LABEL[status], currency: t.currency,
+          amount: t.amount, mdrFee: t.fee, agentName: t.agentFee?.agentName ?? owner.get(t.gmid)?.name ?? null, agentFee: t.agentFee,
+        });
+      }
+    }
+    out.sort((a, b) => b.createdAt - a.createdAt);
+    const LIMIT = 2000;
+    return {
+      rows: out.slice(0, LIMIT),
+      totals: [...totals.values()].map((x) => ({ ...x, fees: Math.round(x.fees * 100) / 100 })).sort((a, b) => a.currency.localeCompare(b.currency)),
+      truncated: out.length > LIMIT,
+    };
+  }
+
   // ------------------------------------------------------------- caller
 
   private who(caller: TxnCaller, roleHeader: string | null): Who {
@@ -226,13 +276,15 @@ export class TransactionServer {
     const sources = this.opts.sources();
     const day = new Date(this.now());
     const hosts = this.opts.hosts?.() ?? null;
-    const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}|${hash(JSON.stringify(sources))}|${hosts ? hash(JSON.stringify(hosts)) : ''}`;
+    const agents = this.opts.agents?.() ?? null;
+    const key = `${day.getFullYear()}-${day.getMonth()}-${day.getDate()}|${hash(JSON.stringify(sources))}|${hosts ? hash(JSON.stringify(hosts)) : ''}|${agents ? hash(JSON.stringify(agents)) : ''}`;
     if (this.cache?.key !== key) {
       const tables = generateTables(sources, this.now());
       if (hosts) {
         attributeHosts(tables, hosts);
         priceHosts(tables, hosts);
       }
+      if (agents) priceAgents(tables, agents);
       this.cache = { key, tables };
     }
     return this.cache.tables;
@@ -659,6 +711,11 @@ export class TransactionServer {
       const cur = (n: number) => `${t.currency} ${n.toLocaleString('en-GB', { minimumFractionDigits: dec(t.currency), maximumFractionDigits: dec(t.currency) })}`;
       mobi.push({ label: 'Host fee (simulated)', value: h?.pricingVersion ? `${cur(h.fee)} · v${h.pricingVersion} · ${h.feeText}` : (h?.feeText ?? 'No host pricing in effect'), link: { kind: 'host', id: t.hostId } });
       if (h?.cashbackVersion) mobi.push({ label: 'Host cashback (simulated)', value: `${cur(h.cashback)} · v${h.cashbackVersion} · ${h.cashbackText}` });
+    }
+    if (seeFees && t.agentFee !== undefined && agentFeeEligible(flow, status)) {
+      // Agent Fees (PRD Epic 3): simulated from approved agent fees; internal only, never shown to merchants.
+      const a = t.agentFee;
+      mobi.push({ label: 'Agent fee (simulated)', value: a ? `${t.currency} ${a.fee.toLocaleString('en-GB', { minimumFractionDigits: dec(t.currency), maximumFractionDigits: dec(t.currency) })} · ${a.agentName} · v${a.version} · ${a.agentRate}` : 'Agent fee not configured for this method' , tone: a ? undefined : 'warning' });
     }
     if (final && t.reasonText) mobi.push({ label: 'Status reason', value: t.reasonCode ? `${t.reasonCode} · ${t.reasonText}` : t.reasonText, tone: status === 'expired' ? 'warning' : 'danger' });
     if (t.expiresAt) mobi.push({ label: 'Expires', value: fmtDateTime(t.expiresAt) });
@@ -1513,6 +1570,41 @@ function priceHosts(tables: TxnTables, snap: TxnHostSnapshot) {
     };
     bump(`${scope}|${month}`, t.amount);
     if (quarter !== month) bump(`${scope}|${quarter}`, t.amount);
+  }
+}
+
+/**
+ * Agent fee per transaction (simulated, from approved agent fees). The configuration in effect on the
+ * day the transaction was created applies. Calculated once per transaction id: the tables are
+ * deterministic, so the same transaction always gets the same fee (never twice).
+ * `agentFee` stays undefined when the merchant has no agent, and is null when no agent fee applies.
+ */
+function priceAgents(tables: TxnTables, snap: AgentSnapshot) {
+  const agentOf = new Map<string, { id: string; name: string }>();
+  for (const a of snap.agents) for (const g of a.merchants) if (!agentOf.has(g)) agentOf.set(g, { id: a.id, name: a.name });
+  if (!agentOf.size) return;
+  const byScope = new Map<string, AgentSnapshot['versions']>();
+  for (const v of snap.versions) {
+    const k = `${v.agentId}|${v.applicationId}|${v.flow}|${v.methodCode}`;
+    byScope.set(k, [...(byScope.get(k) ?? []), v]);
+  }
+  for (const flow of TXN_FLOWS) {
+    for (const t of tables[flow]) {
+      const agent = agentOf.get(t.gmid);
+      if (!agent) continue;
+      const day = new Date(t.createdAt).toISOString().slice(0, 10);
+      const v = (byScope.get(`${agent.id}|${t.applicationId}|${flow}|${t.methodCode}`) ?? [])
+        .filter((x) => coversDay(x, day))
+        .sort((a, b) => b.startDate.localeCompare(a.startDate) || b.version - a.version)[0];
+      const fee = v ? calculateAgentFee(v, t.currency, t.amount, t.fee) : null;
+      const mdr = t.pricing?.summary ?? null;
+      t.agentFee = v && fee !== null
+        ? {
+            agentId: agent.id, agentName: agent.name, versionId: v.id, version: v.version, requestId: v.requestId, method: v.method,
+            mdrPct: mdr?.mdrPct ?? null, mdrFixedFee: mdr?.fixedFee ?? null, mdrAmount: t.fee, agentRate: agentFeeSummary(v, t.currency), fee,
+          }
+        : null;
+    }
   }
 }
 
