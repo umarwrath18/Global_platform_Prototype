@@ -168,7 +168,7 @@ export function hostFee(v: CostVersion, localCurrency: string, amount: number, m
     return { fee, text: `Tier ${range} (month-to-date GPV ${fmtCount(monthVolume)}): ${v.tierBasis === 'fixed_fee' ? money(t.fixedFee, localCurrency) : `${t.mdrPct}%`}` };
   }
   const r = calculateFee({ ...v, localCurrency }, { amount, usdRate });
-  return { fee: r.fee, text: r.explanation };
+  return { fee: r.fee, text: costSummary(v) };
 }
 
 /**

@@ -69,10 +69,10 @@ export type HostDecisionTarget = { item: 'pricing'; v: CostVersion } | { item: '
     <button type="button" class="btn danger-outline" (click)="ask('reject')" [disabled]="busy()">Reject</button>
     <button type="button" class="btn primary" (click)="ask('approve')" [disabled]="busy()">Approve</button>
   </footer>
+  @if (asking(); as a) {
+    <app-code-prompt #prompt [title]="a === 'approve' ? 'Approve with your code' : 'Reject with your code'" message="Enter a code from your authenticator app." [confirmLabel]="a === 'approve' ? 'Approve' : 'Reject'" [tone]="a === 'approve' ? 'primary' : 'danger'" [busy]="busy()" [error]="codeError()" (confirmed)="decide(a, $event)" (cancelled)="asking.set(null)" />
+  }
 </app-side-sheet>
-@if (asking(); as a) {
-  <app-code-prompt #prompt [title]="a === 'approve' ? 'Approve with your code' : 'Reject with your code'" message="Enter a code from your authenticator app." [confirmLabel]="a === 'approve' ? 'Approve' : 'Reject'" [tone]="a === 'approve' ? 'primary' : 'danger'" [busy]="busy()" [error]="codeError()" (confirmed)="decide(a, $event)" (cancelled)="asking.set(null)" />
-}
   `,
 })
 export class HostDecisionSheet {

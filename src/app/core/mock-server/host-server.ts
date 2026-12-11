@@ -1202,7 +1202,7 @@ function seed(now: number): HostDb {
       disabledReason: s.disabledReason ?? null, createdAt: created, updatedAt: now - i * 3600_000, createdBy: TECH, updatedBy: TECH, sample: true,
     };
     db.hosts.push(host);
-    const act = (at: number, action: string, details: string) => db.activity.push({ id: id('ACT'), hostId, hostName: s.name, action, performedBy: TECH, timestamp: at, details });
+    const act = (at: number, action: string, details: string, by = TECH) => db.activity.push({ id: id('ACT'), hostId, hostName: s.name, action, performedBy: by, timestamp: at, details });
     const audit = (ref: CostVersion | HostCashback, item: HostAuditItem, action: HostAuditAction, at: number, user: string, role: string, previous: string, next: string) =>
       db.audit.push({ id: id('HAU'), at, user, role, action, item, hostId, hostName: s.name, country: ref.country, flow: ref.flow, methodCode: ref.methodCode, methodName: methodName(ref.country, ref.methodCode), version: ref.version, refId: ref.id, previous, next, status: action === 'submitted' && ref.status !== 'pending_approval' ? 'pending_approval' : ref.status, reason: null });
     act(created, 'Host created', `${s.name} (${s.code}) · ${hostTypeName(s.type)}`);
@@ -1231,7 +1231,7 @@ function seed(now: number): HostDb {
     for (const [country, method, pct, fee] of s.cost) {
       const v = costVersion(country, method, pct, fee, {});
       db.costVersions.push(v);
-      act(created + 3 * DAY, 'Host pricing approved', `${methodName(country, method)} v1: ${costSummary(v)} · approved by FinOps`);
+      act(created + 3 * DAY, 'Host pricing approved', `${methodName(country, method)} v1: ${costSummary(v)}`, FINOPS);
       audit(v, 'pricing', 'submitted', created + 2 * DAY, CS, 'Customer Support', 'No host pricing', costSummary(v));
       audit(v, 'pricing', 'approved', created + 3 * DAY, FINOPS, 'FinOps', 'No host pricing', costSummary(v));
     }
@@ -1240,7 +1240,7 @@ function seed(now: number): HostDb {
       const prev = db.costVersions.find((x) => x.hostId === hostId && x.country === country && x.methodCode === method)!;
       const v = costVersion(country, method, null, fee, { version: 2, status: 'pending_approval', startDate: todayIso(now + 6 * DAY), createdAt: now - 3 * 3600_000, approvedBy: null, approvedAt: null, editOf: prev.id });
       db.costVersions.push(v);
-      act(now - 3 * 3600_000, 'Host pricing submitted', `${methodName(country, method)} v2: ${costSummary(v)} from ${fmtDay(v.startDate)}. Waiting for FinOps.`);
+      act(now - 3 * 3600_000, 'Host pricing submitted', `${methodName(country, method)} v2: ${costSummary(v)} from ${fmtDay(v.startDate)}. Waiting for FinOps.`, CS);
       audit(v, 'pricing', 'submitted', v.createdAt, CS, 'Customer Support', `${costSummary(prev)} (v1)`, costSummary(v));
     }
     for (const [country, method, extra] of s.cashback ?? []) {
@@ -1252,10 +1252,10 @@ function seed(now: number): HostDb {
       };
       db.cashbacks.push(c);
       const pending = c.status === 'pending_approval';
-      act(c.createdAt, 'Cashback submitted', `${methodName(country, method)} v${c.version}: ${cashbackSummary(c)} from ${fmtDay(c.startDate)}.${pending ? ' Waiting for FinOps.' : ''}`);
+      act(c.createdAt, 'Cashback submitted', `${methodName(country, method)} v${c.version}: ${cashbackSummary(c)} from ${fmtDay(c.startDate)}.${pending ? ' Waiting for FinOps.' : ''}`, CS);
       audit(c, 'cashback', 'submitted', c.createdAt, CS, 'Customer Support', 'No cashback', cashbackSummary(c));
       if (!pending) {
-        act(c.approvedAt!, 'Cashback approved', `${methodName(country, method)} v${c.version} · approved by FinOps`);
+        act(c.approvedAt!, 'Cashback approved', `${methodName(country, method)} v${c.version}`, FINOPS);
         audit(c, 'cashback', 'approved', c.approvedAt!, FINOPS, 'FinOps', 'No cashback', cashbackSummary(c));
       }
     }

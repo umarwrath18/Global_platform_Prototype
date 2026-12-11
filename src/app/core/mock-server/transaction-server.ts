@@ -656,7 +656,7 @@ export class TransactionServer {
     if (seeFees && t.hostId && status === 'successful') {
       // Host Pricing (PRD Epic 2): simulated from approved host pricing and cashback; not a host invoice.
       const h = t.hostCost;
-      const cur = (n: number) => `${t.currency} ${n.toFixed(dec(t.currency))}`;
+      const cur = (n: number) => `${t.currency} ${n.toLocaleString('en-GB', { minimumFractionDigits: dec(t.currency), maximumFractionDigits: dec(t.currency) })}`;
       mobi.push({ label: 'Host fee (simulated)', value: h?.pricingVersion ? `${cur(h.fee)} · v${h.pricingVersion} · ${h.feeText}` : (h?.feeText ?? 'No host pricing in effect'), link: { kind: 'host', id: t.hostId } });
       if (h?.cashbackVersion) mobi.push({ label: 'Host cashback (simulated)', value: `${cur(h.cashback)} · v${h.cashbackVersion} · ${h.cashbackText}` });
     }

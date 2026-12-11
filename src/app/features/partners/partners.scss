@@ -355,7 +355,9 @@
 
 .pt-links {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  white-space: nowrap;
   margin-top: 4px;
   font-size: 13px;
 }
