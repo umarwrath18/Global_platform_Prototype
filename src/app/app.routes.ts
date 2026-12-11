@@ -121,28 +121,35 @@ export const routes: Routes = [
         loadComponent: () => import('./features/configuration/mcc-catalogue').then((m) => m.MccCataloguePage),
       },
       {
-        path: 'partners',
-        title: 'Partners · Mobi Global Platform',
+        path: 'hosts',
+        title: 'Hosts · Mobi Global Platform',
         loadComponent: () => import('./features/partners/partners-page').then((m) => m.PartnersPage),
       },
       {
-        path: 'partners/new',
-        title: 'New partner · Mobi Global Platform',
+        path: 'hosts/new',
+        title: 'New host · Mobi Global Platform',
         loadComponent: () => import('./features/partners/new-partner').then((m) => m.NewPartner),
       },
       {
-        path: 'partners/:id/setup',
-        title: 'Partner setup · Mobi Global Platform',
+        path: 'hosts/pricing',
+        title: 'Host Pricing · Mobi Global Platform',
+        loadComponent: () => import('./features/partners/host-pricing-page').then((m) => m.HostPricingPage),
+      },
+      {
+        path: 'hosts/:id/setup',
+        title: 'Host setup · Mobi Global Platform',
         loadComponent: () => import('./features/partners/partner-setup').then((m) => m.PartnerSetup),
       },
       {
-        path: 'partners/:id',
-        title: 'Partner · Mobi Global Platform',
+        path: 'hosts/:id',
+        title: 'Host · Mobi Global Platform',
         loadComponent: () => import('./features/partners/partner-page').then((m) => m.PartnerPage),
       },
-      // Host Management became Partners.
-      { path: 'hosts', redirectTo: 'partners' },
-      { path: 'hosts/:id', redirectTo: 'partners/:id' },
+      // Partners was renamed Hosts (Pricing Engine v1.0).
+      { path: 'partners', redirectTo: 'hosts' },
+      { path: 'partners/new', redirectTo: 'hosts/new' },
+      { path: 'partners/:id/setup', redirectTo: 'hosts/:id/setup' },
+      { path: 'partners/:id', redirectTo: 'hosts/:id' },
       {
         path: 'routing',
         title: 'Routing · Mobi Global Platform',

@@ -36,9 +36,9 @@ import { fmtWhen } from '../hosts/host-ui';
       <div class="f-field">
         <label for="secret-value">{{ label() }} <span class="req">*</span></label>
         <input id="secret-value" class="f-input mono" type="password" autocomplete="new-password" maxlength="500" [class.invalid]="error()" [value]="value()" (input)="value.set($any($event.target).value)" />
-        @if (error(); as e) {<p class="f-error">{{ e }}</p>} @else {<p class="f-hint">Paste it from the partner. It is sent once, stored in the credential vault, and never shown again: only its last 4 characters.</p>}
+        @if (error(); as e) {<p class="f-error">{{ e }}</p>} @else {<p class="f-hint">Paste it from the host. It is sent once, stored in the credential vault, and never shown again: only its last 4 characters.</p>}
       </div>
-      @if (s) {<div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div>The old {{ label().toLowerCase() }} stops working for Mobi as soon as you replace it. Make sure the partner has issued the new one.</div></div>}
+      @if (s) {<div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div>The old {{ label().toLowerCase() }} stops working for Mobi as soon as you replace it. Make sure the host has issued the new one.</div></div>}
     </form>
     @if (codeAsk()) {
       <app-code-prompt title="Confirm it's you" message="Enter a code from your authenticator app." [confirmLabel]="s ? 'Replace' : 'Save'" [busy]="busy()" [error]="codeError()" (confirmed)="save($event)" (cancelled)="codeAsk.set(false)" />

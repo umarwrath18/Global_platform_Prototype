@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { StaffRoleService } from '../merchants/staff-role.service';
 import { AvailabilityStatus, CostVersion, HostActivity, HostDetailResponse, HostDraftInput, HostFieldError, HostListResponse, SecretKind } from './hosts';
 import type { PricingDraft } from '../merchants/products';
+import type { CashbackDraft, HostAuditEvent, HostCashback, HostHistoryRow, HostPricingOverview, TierBasis } from './host-pricing';
 
 export interface HostApiError {
   code: string;
@@ -66,16 +67,43 @@ export class HostApi {
     return firstValueFrom(this.http.post<HostDetailResponse>(`/api/hosts/${encodeURIComponent(id)}/secrets`, { kind, value, ...(code ? { code } : {}) }, { headers: this.headers }));
   }
 
-  setCost(id: string, country: string, draft: PricingDraft, editOf: string | null) {
-    return firstValueFrom(this.http.post<CostVersion>(`/api/hosts/${encodeURIComponent(id)}/cost-pricing`, { country, draft, editOf }, { headers: this.headers }));
+  /** Customer Support submits host pricing; `enabled: false` ends the pricing it edits from the draft's start date. */
+  setCost(id: string, country: string, draft: PricingDraft, editOf: string | null, extra: { tierBasis?: TierBasis | null; enabled?: boolean } = {}) {
+    return firstValueFrom(this.http.post<CostVersion>(`/api/hosts/${encodeURIComponent(id)}/cost-pricing`, { country, draft, editOf, ...extra }, { headers: this.headers }));
   }
 
-  decideCost(id: string, versionId: string, decision: 'approve' | 'reject', reason = '') {
-    return firstValueFrom(this.http.post<CostVersion>(`/api/hosts/${encodeURIComponent(id)}/cost-pricing/${encodeURIComponent(versionId)}/decision`, { decision, reason }, { headers: this.headers }));
+  /** FinOps decides with its own current authenticator code; the comment is optional to approve, required to reject. */
+  decideCost(id: string, versionId: string, decision: 'approve' | 'reject', reason: string, code: string) {
+    return firstValueFrom(this.http.post<CostVersion>(`/api/hosts/${encodeURIComponent(id)}/cost-pricing/${encodeURIComponent(versionId)}/decision`, { decision, reason, code }, { headers: this.headers }));
   }
 
   cancelCost(id: string, versionId: string) {
     return firstValueFrom(this.http.post<CostVersion>(`/api/hosts/${encodeURIComponent(id)}/cost-pricing/${encodeURIComponent(versionId)}/cancel`, {}, { headers: this.headers }));
+  }
+
+  setCashback(id: string, draft: CashbackDraft, editOf: string | null) {
+    return firstValueFrom(this.http.post<HostCashback>(`/api/hosts/${encodeURIComponent(id)}/cashbacks`, { draft, editOf }, { headers: this.headers }));
+  }
+
+  decideCashback(id: string, cashbackId: string, decision: 'approve' | 'reject', reason: string, code: string) {
+    return firstValueFrom(this.http.post<HostCashback>(`/api/hosts/${encodeURIComponent(id)}/cashbacks/${encodeURIComponent(cashbackId)}/decision`, { decision, reason, code }, { headers: this.headers }));
+  }
+
+  cancelCashback(id: string, cashbackId: string) {
+    return firstValueFrom(this.http.post<HostCashback>(`/api/hosts/${encodeURIComponent(id)}/cashbacks/${encodeURIComponent(cashbackId)}/cancel`, {}, { headers: this.headers }));
+  }
+
+  /** Host Pricing tab: every host's pricing and cashback by payment method. */
+  pricingOverview() {
+    return firstValueFrom(this.http.get<HostPricingOverview>('/api/hosts/pricing', { headers: this.headers }));
+  }
+
+  pricingHistory() {
+    return firstValueFrom(this.http.get<HostHistoryRow[]>('/api/hosts/pricing/history', { headers: this.headers }));
+  }
+
+  pricingAudit() {
+    return firstValueFrom(this.http.get<HostAuditEvent[]>('/api/hosts/pricing/audit', { headers: this.headers }));
   }
 
   changeStatus(id: string, body: { action: 'enable' | 'disable' | 'maintenance'; reason?: string; until?: number | null; confirm?: boolean; code?: string }) {

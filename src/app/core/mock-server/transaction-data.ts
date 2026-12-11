@@ -81,7 +81,7 @@ export interface TxnRecord {
   paymentType: PaymentType;
   providerId: string;
   providerName: string;
-  /** The Partners host the payment went to (set when the tables are built; null if none is set up). */
+  /** The host the payment went to (set when the tables are built; null if none is set up). */
   hostId?: string | null;
   /** What the host charged Mobi and the cashback it gave, from approved host pricing (successful only). */
   hostCost?: TxnHostCost | null;

@@ -16,8 +16,8 @@ interface Draft {
 }
 
 /**
- * Add partner, step 1 (like New merchant): the essentials. Saving creates a draft partner with its
- * ID; setup (payment methods, integration, cost pricing) continues on the partner's setup page.
+ * Add host, step 1 (like New merchant): the essentials. Saving creates a draft host with its
+ * ID; setup (payment methods, integration, host pricing) continues on the host's setup page.
  */
 @Component({
   selector: 'app-new-partner',
@@ -27,44 +27,44 @@ interface Draft {
   template: `
 <main class="page narrow">
   <ol class="crumbs">
-    <li><a routerLink="/partners">Partners</a></li>
-    <li aria-current="page">New partner</li>
+    <li><a routerLink="/hosts">Hosts</a></li>
+    <li aria-current="page">New host</li>
   </ol>
   <div class="portal-head">
     <div>
-      <h1>New partner</h1>
-      <p class="sub">Start with the essentials. You'll add payment methods, integration and cost pricing next.</p>
+      <h1>New host</h1>
+      <p class="sub">Start with the essentials. You'll add payment methods, integration and host pricing next.</p>
     </div>
   </div>
   <ol class="flow-steps" aria-label="Steps">
-    <li class="current"><span>1</span>Partner details</li>
+    <li class="current"><span>1</span>Host details</li>
     <li><span>2</span>Setup</li>
-    <li><span>3</span>Cost pricing</li>
+    <li><span>3</span>Host pricing</li>
   </ol>
 
   @if (!roles.techOps()) {
-    <div class="alert warning compact" role="status"><app-icon name="info" /><div>Only Tech Ops can add partners. Switch your view to Tech Ops to continue.</div></div>
+    <div class="alert warning compact" role="status"><app-icon name="info" /><div>Only Tech Ops can add hosts. Switch your view to Tech Ops to continue.</div></div>
   }
 
   <form class="panel-card" (submit)="$event.preventDefault(); create()" novalidate>
-    <div class="panel-head"><div><h2>Partner details</h2><p>The company Mobi contracts with to process payments. Contacts are used for incidents and settlement queries.</p></div></div>
+    <div class="panel-head"><div><h2>Host details</h2><p>The company Mobi contracts with to process payments. Contacts are used for incidents and settlement queries.</p></div></div>
     <div class="panel-body">
       @if (error(); as e) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>}
       <div class="f-grid">
         <div class="f-field">
-          <label for="p-name">Partner name <span class="req" aria-hidden="true">*</span></label>
+          <label for="p-name">Host name <span class="req" aria-hidden="true">*</span></label>
           <input id="p-name" class="f-input" maxlength="80" [class.invalid]="show('name')" [value]="d().name" (input)="set('name', v($event))" (blur)="touch('name')" autocomplete="organization" placeholder="e.g. Mekong Pay" />
           @if (show('name'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
         </div>
         <div class="f-field">
-          <label for="p-code">Partner code <span class="req" aria-hidden="true">*</span></label>
+          <label for="p-code">Host code <span class="req" aria-hidden="true">*</span></label>
           <input id="p-code" class="f-input mono" maxlength="20" [class.invalid]="show('hostCode')" [value]="d().hostCode" (input)="set('hostCode', v($event).toUpperCase())" (blur)="touch('hostCode')" placeholder="e.g. MEKONG" />
           @if (show('hostCode'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else {<p class="f-hint">Short unique code used in reports and routing. Letters, numbers, - and _.</p>}
         </div>
         <div class="f-field">
-          <label for="p-type">Partner type <span class="req" aria-hidden="true">*</span></label>
+          <label for="p-type">Host type <span class="req" aria-hidden="true">*</span></label>
           <select id="p-type" class="f-input" [class.invalid]="show('hostType')" (change)="set('hostType', v($event)); touch('hostType')">
-            <option value="" [selected]="!d().hostType">Select partner type</option>
+            <option value="" [selected]="!d().hostType">Select host type</option>
             @for (t of types; track t.id) {<option [value]="t.id" [selected]="t.id === d().hostType">{{ t.label }}</option>}
           </select>
           @if (show('hostType'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
@@ -93,11 +93,11 @@ interface Draft {
           @if (show('ownerTeam'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
         </div>
       </div>
-      <p class="f-hint">The partner is saved as a <strong>draft</strong> and stays out of routing until it is set up and enabled.</p>
+      <p class="f-hint">The host is saved as a <strong>draft</strong> and stays out of routing until it is set up and enabled.</p>
     </div>
     <div class="form-foot">
-      <a class="btn" routerLink="/partners">Cancel</a>
-      <button type="submit" class="btn primary" [disabled]="busy() || !roles.techOps()">@if (busy()) {<span class="spinner" aria-hidden="true"></span>Creating…} @else {Create partner<app-icon name="arrow-right" [size]="16" />}</button>
+      <a class="btn" routerLink="/hosts">Cancel</a>
+      <button type="submit" class="btn primary" [disabled]="busy() || !roles.techOps()">@if (busy()) {<span class="spinner" aria-hidden="true"></span>Creating…} @else {Create host<app-icon name="arrow-right" [size]="16" />}</button>
     </div>
   </form>
 </main>
@@ -119,10 +119,10 @@ export class NewPartner {
   private readonly problems = computed(() => {
     const d = this.d();
     const p: Partial<Record<keyof Draft, string>> = {};
-    if (!d.name.trim()) p.name = 'Enter the partner name.';
-    if (!d.hostCode.trim()) p.hostCode = 'Enter a partner code.';
+    if (!d.name.trim()) p.name = 'Enter the host name.';
+    if (!d.hostCode.trim()) p.hostCode = 'Enter a host code.';
     else if (!HOST_CODE_RE.test(d.hostCode.trim())) p.hostCode = 'Use 2–20 letters, numbers, dashes or underscores, starting with a letter or number.';
-    if (!d.hostType) p.hostType = 'Choose the partner type.';
+    if (!d.hostType) p.hostType = 'Choose the host type.';
     if (!d.registrationCountry) p.registrationCountry = 'Choose the country of registration.';
     if (!d.contactEmail.trim()) p.contactEmail = 'Enter the operations email.';
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.contactEmail.trim())) p.contactEmail = 'Enter a valid email address.';
@@ -163,7 +163,7 @@ export class NewPartner {
         capabilities: [],
         integration: null,
       });
-      void this.router.navigate(['/partners', res.host.id, 'setup'], { queryParams: { created: 1 } });
+      void this.router.navigate(['/hosts', res.host.id, 'setup'], { queryParams: { created: 1 } });
     } catch (e) {
       const err = toHostError(e);
       const map: Partial<Record<keyof Draft, { message: string; value: string }>> = {};
@@ -172,7 +172,7 @@ export class NewPartner {
         if (key in this.d()) map[key] = { message: x.message, value: this.d()[key] };
       }
       this.serverErrors.set(map);
-      if (!Object.keys(map).length) this.error.set(err.message ?? "We couldn't create the partner. Please try again.");
+      if (!Object.keys(map).length) this.error.set(err.message ?? "We couldn't create the host. Please try again.");
     } finally {
       this.busy.set(false);
     }

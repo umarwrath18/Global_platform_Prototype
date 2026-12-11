@@ -335,7 +335,7 @@ export class MobiErrorSheet implements OnInit {
   @if (!edit() && existing(); as m) {
     <div class="sheet-body">
       <dl class="er-dl">
-        <div><dt>Host</dt><dd>{{ m.hostName }}@if (m.hostId !== mobiHost && m.hostKnown) { · <a class="link-button" [routerLink]="['/partners', m.hostId]">Partner page</a>}</dd></div>
+        <div><dt>Host</dt><dd>{{ m.hostName }}@if (m.hostId !== mobiHost && m.hostKnown) { · <a class="link-button" [routerLink]="['/hosts', m.hostId]">Host page</a>}</dd></div>
         <div><dt>Scope</dt><dd>{{ m.scopeLabel }}</dd></div>
         <div><dt>Matched by</dt><dd>{{ matchLabel[m.matchType] }}</dd></div>
         <div><dt>Host code</dt><dd class="mono">{{ m.hostCode || '—' }}</dd></div>
@@ -360,7 +360,7 @@ export class MobiErrorSheet implements OnInit {
           <option value="" [selected]="!hostId()">Select host</option>
           @for (h of data().hosts; track h.id) {<option [value]="h.id" [selected]="h.id === hostId()">{{ h.name }}</option>}
         </select>
-        @if (err('hostId'); as m) {<p class="f-error">{{ m }}</p>} @else {<p class="f-hint">Hosts are the partners set up in Partners. “Mobi” is for errors Mobi raises itself.</p>}
+        @if (err('hostId'); as m) {<p class="f-error">{{ m }}</p>} @else {<p class="f-hint">Hosts are the providers set up in Hosts. “Mobi” is for errors Mobi raises itself.</p>}
       </div>
       <div class="f-grid">
         <div class="f-field">
@@ -591,7 +591,7 @@ export class MappingSheet implements OnInit {
     <div class="f-field">
       <label for="im-csv">CSV rows <span class="req">*</span></label>
       <textarea id="im-csv" class="f-input mono er-csv" rows="7" spellcheck="false" [value]="text()" (input)="text.set(v($event)); preview.set(null)"></textarea>
-      <p class="f-hint">Columns: <span class="mono">{{ columns }}</span>. Host = the Partner code (e.g. PBB) or MOBI. Leave country, method or flow empty for host-wide. Match = code or message. <button type="button" class="link-button" (click)="useTemplate()">Use the sample rows</button></p>
+      <p class="f-hint">Columns: <span class="mono">{{ columns }}</span>. Host = the Host code (e.g. PBB) or MOBI. Leave country, method or flow empty for host-wide. Match = code or message. <button type="button" class="link-button" (click)="useTemplate()">Use the sample rows</button></p>
     </div>
     <div class="er-file"><label class="btn sm"><app-icon name="upload" [size]="14" />Choose CSV file<input type="file" accept=".csv,text/csv" class="sr-only" (change)="readFile($event)" /></label>@if (fileName()) {<span class="muted">{{ fileName() }}</span>}</div>
     @if (parseError(); as e) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>}
@@ -764,7 +764,7 @@ export class ImportSheet {
     </dl>
 
     @if (!item().hostKnown && item().status !== 'mapped') {
-      <div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div>This provider isn't set up in Partners, so there is no host to map it against yet. Tech Ops sets it up in Partners first.</div></div>
+      <div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div>This provider isn't set up in Hosts, so there is no host to map it against yet. Tech Ops sets it up in Hosts first.</div></div>
     }
 
     @if (open() && can().requestMapping) {

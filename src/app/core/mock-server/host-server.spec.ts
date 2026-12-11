@@ -112,7 +112,7 @@ describe('Host Management', () => {
     expect(r.status).toBe(201);
     expect(r.body.host).toMatchObject({ id: 'PTR-VN-002', hostCode: 'MEKONG', draft: false, status: 'disabled' });
     expect(r.body.host.checklist.filter((c) => !c.done).map((c) => c.id)).toEqual(['pricing']);
-    expect(r.body.enableBlockers).toEqual(['Get cost pricing approved by FinOps for every Available payment method.']);
+    expect(r.body.enableBlockers).toEqual(['Get host pricing approved by FinOps for every Available payment method.']);
     expect(r.body.capabilities.map((c) => [c.paymentMethodName, c.paymentFlow, c.supportedCurrencies])).toEqual([['VietQR', 'payin', ['VND']], ['Bank Transfer', 'payout', ['VND']]]);
     expect(r.body.integration!.missing).toEqual([]);
     expect(r.body.activity.map((a) => a.action)).toEqual(expect.arrayContaining(['Host created', 'Payment methods added', 'Integration details updated']));
@@ -147,7 +147,7 @@ describe('Host Management', () => {
     expect(await at('http://api.mekongpay.example', 'production')).toBe('Production endpoints must use https.');
     expect(await at('https://sandbox.mekongpay.example', 'production')).toContain('looks like a test URL');
     const sandbox = (await call<HostDetailResponse>('POST', '/api/hosts', input({ integration: { ...input().integration!, apiBaseUrl: 'https://sandbox.mekongpay.example', environment: 'sandbox' } }))).body;
-    expect(sandbox.enableBlockers).toEqual(['Set the Production endpoint: a Sandbox endpoint cannot take live payments.', 'Get cost pricing approved by FinOps for every Available payment method.']);
+    expect(sandbox.enableBlockers).toEqual(['Set the Production endpoint: a Sandbox endpoint cannot take live payments.', 'Get host pricing approved by FinOps for every Available payment method.']);
   });
 
   it('manages capabilities one by one: disabling a method never disables the host', async () => {
@@ -173,7 +173,7 @@ describe('Host Management', () => {
 
     const created = (await call<HostDetailResponse>('POST', '/api/hosts', input())).body;
     const id = created.host.id;
-    expect((await call('POST', `/api/hosts/${id}/status`, { action: 'enable' })).body.message).toBe('Get cost pricing approved by FinOps for every Available payment method.');
+    expect((await call('POST', `/api/hosts/${id}/status`, { action: 'enable' })).body.message).toBe('Get host pricing approved by FinOps for every Available payment method.');
     await priceAll(id);
     expect((await call('POST', `/api/hosts/${id}/status`, { action: 'enable' })).body).toMatchObject({ code: 'MFA_CODE_REQUIRED' });
     const on = await call<HostDetailResponse>('POST', `/api/hosts/${id}/status`, { action: 'enable', code: await code() });

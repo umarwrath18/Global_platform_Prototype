@@ -82,7 +82,7 @@ export interface TransactionServerOptions {
   auth: { authenticate(token: string | null, portal?: 'internal' | 'merchant'): Promise<{ ok: true; caller: TxnCaller } | { ok: false; response: Reply }> };
   /** Live MIDs (merchant data). */
   sources: () => TxnSource[];
-  /** Partners (hosts): each transaction's provider is attributed to the host registered for its method. */
+  /** Hosts: each transaction's provider is attributed to the host registered for its method. */
   hosts?: () => TxnHostSnapshot;
   /** Error taxonomy: what a failed transaction's host error maps to (stored on first resolution). */
   errors?: { resolveTransaction(t: ErrorTxn): TxnErrorView };
@@ -1446,7 +1446,7 @@ function slug(name: string) {
 }
 
 
-/** Replaces the generated provider with the Partners host registered for the payment method, where one exists. */
+/** Replaces the generated provider with the host registered for the payment method, where one exists. */
 function attributeHosts(tables: TxnTables, hosts: ErrorHostSnapshot) {
   const memo = new Map<string, { id: string; name: string } | null>();
   for (const flow of TXN_FLOWS) {

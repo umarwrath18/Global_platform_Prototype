@@ -323,3 +323,53 @@
     flex-wrap: wrap;
   }
 }
+
+// Host Pricing: sub-views, inline actions in the pricing and cashback cells.
+.seg-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 14px 0;
+  flex-wrap: wrap;
+
+  a {
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-decoration: none;
+
+    &.on {
+      border-color: var(--mobi-blue);
+      background: var(--mobi-blue-tint);
+      color: var(--mobi-blue);
+    }
+
+    &:focus-visible {
+      outline: none;
+      box-shadow: var(--focus-ring);
+    }
+  }
+}
+
+.pt-links {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.pt-inline {
+  margin-top: 6px;
+}
+
+.host-table tr.hit td {
+  background: var(--mobi-blue-tint);
+}
+
+.seg {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}

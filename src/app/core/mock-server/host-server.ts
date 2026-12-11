@@ -68,7 +68,7 @@ import type { ErrorHostSnapshot } from './error-server';
 const KEY = 'mobi.gp.hostdb';
 /**
  * 4: Pricing Engine PRD v1.0: cashback, host pricing audit log, turn-off versions, tier basis.
- * 3: Partner Management: contacts, write-only secrets (last 4 only), cost pricing versions.
+ * 3: Partner Management: contacts, write-only secrets (last 4 only), host pricing versions.
  * 2: one status, setup checklist; partners, credential references, validation and health removed.
  */
 const DB_VERSION = 4;
@@ -1049,7 +1049,7 @@ export class HostServer {
         if (db.version === 3) {
           // v3 → v4 keeps every host, secret mask and pricing version; adds cashback and the audit trail.
           Object.assign(db, { version: DB_VERSION, cashbacks: db.cashbacks ?? [], audit: db.audit ?? [] });
-          for (const h of db.hosts) for (const a of db.activity) if (a.hostId === h.id) a.action = a.action.replace(/^Partner /, 'Host ').replace(/^Cost pricing /, 'Host pricing ');
+          for (const h of db.hosts) for (const a of db.activity) if (a.hostId === h.id) a.action = a.action.replace(/^Partner /, 'Host ').replace(/^Host pricing /, 'Host pricing ');
           this.saveDb(db);
         }
         if (db.version === DB_VERSION) {
@@ -1146,7 +1146,7 @@ function seed(now: number): HostDb {
     disabledReason?: string;
     email: string;
     phone: string;
-    /** Approved cost pricing: [country, method, % rate or null, fixed fee or null]. */
+    /** Approved host pricing: [country, method, % rate or null, fixed fee or null]. */
     cost: [string, string, number | null, number | null][];
     /** A change waiting for FinOps: [country, method, fixed fee]. */
     pendingCost?: [string, string, number];

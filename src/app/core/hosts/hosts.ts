@@ -72,7 +72,7 @@ export interface SecretMeta {
   setBy: string;
 }
 export type SecretKind = 'apiKey' | 'secretKey' | 'portalPassword';
-export const SECRET_LABEL: Record<SecretKind, string> = { apiKey: 'API key', secretKey: 'Secret key', portalPassword: 'Partner portal password' };
+export const SECRET_LABEL: Record<SecretKind, string> = { apiKey: 'API key', secretKey: 'Secret key', portalPassword: 'Host portal password' };
 
 export interface Host {
   id: string;
@@ -141,7 +141,7 @@ export interface HostIntegration {
   timeoutSeconds: number | null;
   connectionConfig: string;
   notes: string;
-  /** Mobi's login name on the partner's own portal (the password is a write-only secret). */
+  /** Mobi's login name on the host's own portal (the password is a write-only secret). */
   portalUsername: string;
   updatedAt: number;
 }
@@ -182,7 +182,7 @@ export interface HostView extends Host {
   /** Methods per category, e.g. { QR: 1, Payout: 1 }. */
   categories: { category: PaymentCategory; count: number }[];
   checklist: SetupItem[];
-  /** Cost pricing coverage of the partner's methods (not switched off). */
+  /** Host pricing coverage of the host's methods (not switched off). */
   cost: { priced: number; total: number; pending: number };
 }
 
@@ -243,7 +243,7 @@ export const PAYMENT_CATEGORIES: PaymentCategory[] = ['QR', 'Cards', 'Online ban
 /** E-wallets that a country's catalogue doesn't group (e.g. Vietnam). */
 const EWALLET_CODES = ['momo', 'zalopay', 'ovo', 'dana', 'linkaja', 'shopee', 'shopeepay', 'tng', 'grabpay', 'boost'];
 
-/** Category a catalogue method belongs to (for grouping in Partner screens). */
+/** Category a catalogue method belongs to (for grouping in Host screens). */
 export function methodCategory(country: string, code: string): PaymentCategory {
   const m = hostMethods(country).find((x) => x.code === code);
   if (m?.flow === 'payout') return 'Payout';
@@ -282,7 +282,7 @@ export function integrationMissing(i: Pick<HostIntegration, 'integrationName' | 
 
 export const statusOf = (h: Pick<Host, 'draft' | 'operationalState'>): HostStatus => (h.draft ? 'draft' : h.operationalState);
 
-/** Setup checklist: what a partner needs before it can be enabled. `priced`: methods with approved cost pricing. */
+/** Setup checklist: what a host needs before it can be enabled. `priced`: methods with approved host pricing. */
 export function checklistOf(
   host: Pick<Host, 'name' | 'hostCode' | 'hostType' | 'registrationCountry' | 'ownerTeam' | 'draft' | 'contactEmail' | 'contactPhone'>,
   capabilities: Pick<HostCapability, 'availabilityStatus' | 'countryCode' | 'paymentMethodCode'>[],
@@ -291,12 +291,12 @@ export function checklistOf(
 ): SetupItem[] {
   const live = capabilities.filter((c) => c.availabilityStatus === 'available');
   const items: SetupItem[] = [
-    { id: 'basic', label: 'Partner details complete', done: !host.draft && !!(host.name && host.hostCode && host.hostType && host.registrationCountry && host.ownerTeam && host.contactEmail && host.contactPhone) },
+    { id: 'basic', label: 'Host details complete', done: !host.draft && !!(host.name && host.hostCode && host.hostType && host.registrationCountry && host.ownerTeam && host.contactEmail && host.contactPhone) },
     { id: 'methods', label: 'At least one payment method Available', done: live.length > 0 },
     { id: 'integration', label: 'Integration details complete', done: !!integration && !integrationMissing(integration).length },
     { id: 'production', label: 'Production endpoint set', done: integration?.environment === 'production' },
   ];
-  if (priced) items.push({ id: 'pricing', label: 'Cost pricing approved for every Available method', done: live.length > 0 && live.every((c) => priced(c.countryCode, c.paymentMethodCode)) });
+  if (priced) items.push({ id: 'pricing', label: 'Host pricing approved for every Available method', done: live.length > 0 && live.every((c) => priced(c.countryCode, c.paymentMethodCode)) });
   return items;
 }
 
@@ -307,7 +307,7 @@ export function enableBlockers(checklist: SetupItem[]): string[] {
     methods: 'Make at least one payment method Available.',
     integration: 'Complete the integration details.',
     production: 'Set the Production endpoint: a Sandbox endpoint cannot take live payments.',
-    pricing: 'Get cost pricing approved by FinOps for every Available payment method.',
+    pricing: 'Get host pricing approved by FinOps for every Available payment method.',
   };
   return checklist.filter((c) => !c.done).map((c) => text[c.id]);
 }
