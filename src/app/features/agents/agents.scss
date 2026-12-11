@@ -1,0 +1,12 @@
+// Agent Fees (Pricing Engine Epic 3). Builds on hosts.scss / partners.scss.
+.ag-flow { display: flex; gap: 16px; border: 0; padding: 0; margin: 0 0 4px; legend { font-weight: 600; margin-bottom: 6px; } }
+.ag-radio, .ag-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.ag-method { border: 1px solid var(--border, #e3e6ea); border-radius: 10px; padding: 12px 14px; margin: 10px 0; &.off { background: var(--surface-muted, #f7f8fa); } }
+.ag-method-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; align-items: baseline; }
+.ag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 14px; margin-top: 10px; .fld { display: flex; flex-direction: column; gap: 4px; font-size: 13px; } }
+.ag-optional { margin-top: 10px; grid-column: 1 / -1; summary { cursor: pointer; font-size: 13px; } }
+.ag-account { margin-top: 16px; }
+.ag-account-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; h3 { margin: 0; font-size: 16px; } }
+.ag-totals { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0 12px; > div { border: 1px solid var(--border, #e3e6ea); border-radius: 10px; padding: 8px 12px; min-width: 170px; } strong { display: block; font-size: 16px; } }
+ul.plain { margin: 0; padding-left: 18px; }
+.warn-text { color: var(--warning-text, #9a5b00); }

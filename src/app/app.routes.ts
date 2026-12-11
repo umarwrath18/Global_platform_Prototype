@@ -151,6 +151,16 @@ export const routes: Routes = [
       { path: 'partners/:id/setup', redirectTo: 'hosts/:id/setup' },
       { path: 'partners/:id', redirectTo: 'hosts/:id' },
       {
+        path: 'agent-fees',
+        title: 'Agent Fees · Mobi Global Platform',
+        loadComponent: () => import('./features/agents/agent-fees-page').then((m) => m.AgentFeesPage),
+      },
+      {
+        path: 'agent-fees/:id',
+        title: 'Agent · Mobi Global Platform',
+        loadComponent: () => import('./features/agents/agent-page').then((m) => m.AgentPage),
+      },
+      {
         path: 'routing',
         title: 'Routing · Mobi Global Platform',
         loadComponent: () => import('./features/routing/routing-page').then((m) => m.RoutingPage),

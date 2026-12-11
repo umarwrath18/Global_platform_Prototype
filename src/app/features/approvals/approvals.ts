@@ -15,7 +15,7 @@ import { ChargeDecisionSheet } from '../pricing/charge-decision-sheet';
 type Kind = ApprovalItem['kind'];
 type View = 'mine' | 'open' | 'decided';
 
-const KIND_LABEL: Record<Kind, string> = { pricing: 'Pricing', change: 'Profile & bank', mcc: 'MCC', sub_merchant: 'Sub-merchant', suspension_review: 'Suspension review', reactivation: 'Reactivation', settlement_release: 'Settlement release', cost_pricing: 'Host pricing & cashback', termination: 'Termination', final_payment: 'Final payment', block_removal: 'Block list removal' };
+const KIND_LABEL: Record<Kind, string> = { pricing: 'Pricing', change: 'Profile & bank', mcc: 'MCC', sub_merchant: 'Sub-merchant', suspension_review: 'Suspension review', reactivation: 'Reactivation', settlement_release: 'Settlement release', cost_pricing: 'Host pricing & cashback', termination: 'Termination', final_payment: 'Final payment', block_removal: 'Block list removal', agent_fee: 'Agent fees' };
 const STATUS: Record<ApprovalItem['status'], { label: string; tone: string }> = {
   pending: { label: 'Waiting', tone: 'warning' },
   approved: { label: 'Approved', tone: 'success' },
