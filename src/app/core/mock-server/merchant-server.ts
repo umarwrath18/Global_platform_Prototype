@@ -236,7 +236,7 @@ export interface MerchantServerOptions {
   sendMessage?: (m: DemoEmail) => void;
   /** A different person from the one who submitted the application must confirm go-live (maker-checker). Off by default for now. */
   goLiveFourEyes?: boolean;
-  /** Approval items held by other services (partner cost pricing), shown in the same inbox. */
+  /** Approval items held by other services (host cost pricing), shown in the same inbox. */
   extraApprovals?: () => ApprovalItem[];
 }
 

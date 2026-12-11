@@ -59,12 +59,12 @@ export class MockBackend {
   /** Merchant-facing portal (Dashboard, My Transactions; see merchant-portal-server.ts). */
   readonly merchantPortal = new MerchantPortalServer({ storage: localStorage, auth: this.server, profile: (id) => this.merchants.portalProfile(id), transactions: this.transactions });
 
-  /** Partner cost pricing in the shared Approvals inbox (FinOps decides on the partner page). */
+  /** Host cost pricing in the shared Approvals inbox (FinOps decides on the host page). */
   private costApprovals(): ApprovalItem[] {
     return this.hosts.costApprovals().map((c) => ({
-      kind: 'cost_pricing' as const, id: c.id, title: `Partner cost · ${countryName(c.country)}`, merchantId: c.hostId, merchantName: c.hostName, applicationId: null, country: c.country,
+      kind: 'cost_pricing' as const, id: c.id, title: `${c.item === 'cashback' ? 'Host cashback' : 'Host pricing'} · ${countryName(c.country)}`, merchantId: c.hostId, merchantName: c.hostName, applicationId: null, country: c.country,
       summary: c.summary, requestedBy: c.requestedBy, requestedRole: c.requestedRole, requestedAt: c.requestedAt, status: c.status, approverTeam: 'finops' as const, decidedAt: c.decidedAt,
-      link: ['/partners', c.hostId], query: { tab: 'pricing' },
+      link: ['/hosts', c.hostId], query: { tab: 'pricing' },
     }));
   }
 

@@ -122,7 +122,7 @@ export const MFA_POLICY = {
 
 /** 9: fixed teams per login, team logins added, Thailand / Philippines removed from GA-1001. */
 /** First page after sign-in for teams whose work isn't on the Dashboard. */
-const TEAM_LANDING: Partial<Record<string, string>> = { techops: '/partners', security: '/security/users' };
+const TEAM_LANDING: Partial<Record<string, string>> = { techops: '/hosts', security: '/security/users' };
 
 /**
  * 11: Customer Support took over Sales / Operations (the Sales login moves to Customer Support).
@@ -1466,7 +1466,7 @@ export class AuthServer {
       countries: this.countriesFor(account),
       baseCurrency: BASE_CURRENCY,
       // Each app has its own /dashboard (Global Platform or Merchant Portal). Teams without merchant or
-      // transaction work start where their work is: Tech Ops on Partners, Security Admin on User security.
+      // transaction work start where their work is: Tech Ops on Hosts, Security Admin on User security.
       landingPath: user.portal === 'merchant' ? '/dashboard' : (TEAM_LANDING[user.team ?? 'cs'] ?? '/dashboard'),
       portal: user.portal === 'merchant' ? 'merchant' : 'internal',
       merchant: user.portal === 'merchant' && user.merchantId ? { id: user.merchantId, name: this.opts.merchantName?.(user.merchantId) ?? account.name } : null,

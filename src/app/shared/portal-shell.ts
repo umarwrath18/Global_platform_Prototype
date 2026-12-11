@@ -34,15 +34,15 @@ const NAV: NavItem[] = [
   { label: 'Approvals', icon: 'check-circle', link: '/approvals' },
   { label: 'Block list', icon: 'shield', link: '/block-list' },
   { label: 'Merchant Pricing', icon: 'card', link: '/merchant-pricing' },
-  { label: 'Partners', icon: 'route', link: '/partners' },
+  { label: 'Hosts', icon: 'route', link: '/hosts' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
   { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
   { label: 'User security', icon: 'shield', link: '/security/users' },
 ];
 
-/** What Tech Ops sees: Partners, Routing and Error codes (it manages them) and User security (merchant recovery); no merchant or transaction permissions, so no Dashboard. */
+/** What Tech Ops sees: Hosts, Routing and Error codes (it manages them) and User security (merchant recovery); no merchant or transaction permissions, so no Dashboard. */
 const TECHOPS_NAV: NavItem[] = [
-  { label: 'Partners', icon: 'route', link: '/partners' },
+  { label: 'Hosts', icon: 'route', link: '/hosts' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
   { label: 'Error codes', icon: 'alert-circle', link: '/error-codes' },
   { label: 'User security', icon: 'shield', link: '/security/users' },
@@ -51,7 +51,7 @@ const TECHOPS_NAV: NavItem[] = [
 /** What Security Admin sees: no merchant or transaction permissions, so no Dashboard. */
 const SECURITY_NAV: NavItem[] = [
   { label: 'User security', icon: 'shield', link: '/security/users' },
-  { label: 'Partners', icon: 'route', link: '/partners' },
+  { label: 'Hosts', icon: 'route', link: '/hosts' },
   { label: 'Routing', icon: 'swap', link: '/routing' },
 ];
 

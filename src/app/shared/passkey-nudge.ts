@@ -55,7 +55,7 @@ export class PasskeyNudge {
   protected readonly show = computed(() => {
     const s = this.auth.session();
     if (!s || !this.passkeys.supported || (s.passkeys ?? 0) > 0 || s.passkeyPrompt === false || this.dismissed()) return false;
-    return /\/(dashboard(\/[a-z]{2})?|partners|security\/users)$/i.test(this.url().split(/[?#]/)[0]);
+    return /\/(dashboard(\/[a-z]{2})?|hosts|security\/users)$/i.test(this.url().split(/[?#]/)[0]);
   });
 
   protected dismiss() {

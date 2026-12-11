@@ -51,6 +51,16 @@ const PAYOUT_RANGE: Record<string, [number, number]> = { MYR: [300, 25_000], IDR
 export type FailStage = 'customer' | 'mobi' | 'provider' | 'bank';
 
 /** Main table row (`payin_transactions` / `payout_transactions`). */
+export interface TxnHostCost {
+  /** Host pricing version in effect, or null when none applied. */
+  pricingVersion: number | null;
+  fee: number;
+  feeText: string;
+  cashbackVersion: number | null;
+  cashback: number;
+  cashbackText: string | null;
+}
+
 export interface TxnRecord {
   id: string;
   flow: TxnFlow;
@@ -71,8 +81,10 @@ export interface TxnRecord {
   paymentType: PaymentType;
   providerId: string;
   providerName: string;
-  /** The Partners host the payment went to (set when the tables are built; null if none is set up). */
+  /** The host the payment went to (set when the tables are built; null if none is set up). */
   hostId?: string | null;
+  /** What the host charged Mobi and the cashback it gave, from approved host pricing (successful only). */
+  hostCost?: TxnHostCost | null;
   amount: number;
   /** Fee charged once Successful (null when no pricing applies). */
   fee: number | null;

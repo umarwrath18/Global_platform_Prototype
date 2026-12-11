@@ -64,7 +64,7 @@ export interface ErrorTxn {
   createdAt: number;
   country: string;
   methodCode: string;
-  /** The host (Partners record) the transaction was sent to; null when the provider isn't set up in Partners. */
+  /** The host (Hosts record) the transaction was sent to; null when the provider isn't set up in Hosts. */
   hostId: string | null;
   providerName: string;
   raisedByMobi: boolean;
@@ -187,7 +187,7 @@ export class ErrorServer {
     return {
       hostCode: t.code,
       hostMessage: t.message ? maskHostText(t.message) : null,
-      hostName: t.raisedByMobi ? MOBI_HOST_NAME : (snap.hosts.find((h) => h.id === t.hostId)?.name ?? `${t.providerName} (not set up in Partners)`),
+      hostName: t.raisedByMobi ? MOBI_HOST_NAME : (snap.hosts.find((h) => h.id === t.hostId)?.name ?? `${t.providerName} (not set up in Hosts)`),
       raisedByMobi: t.raisedByMobi,
       mapped: !!stored.mobiErrorCode,
       mobiError: err ? { code: err.code, message: err.message, description: err.description, classification: err.classification, retriable: err.retriable, retryConditions: err.retryConditions, certainty: err.certainty, category: err.category, supportAction: err.supportAction } : null,
@@ -260,7 +260,7 @@ export class ErrorServer {
     const mName = m.country && m.methodCode ? methodName(m.country, m.methodCode) : null;
     return {
       ...m,
-      hostName: host?.name ?? `${m.hostId} (removed from Partners)`,
+      hostName: host?.name ?? `${m.hostId} (removed from Hosts)`,
       hostKnown: !!host,
       countryName: cName,
       methodName: mName,
@@ -325,7 +325,7 @@ export class ErrorServer {
       out.push({
         id: idOf(sig),
         hostId: t.raisedByMobi ? MOBI_HOST_ID : t.hostId,
-        hostName: host?.name ?? `${t.providerName} (not set up in Partners)`,
+        hostName: host?.name ?? `${t.providerName} (not set up in Hosts)`,
         hostKnown: !!host,
         country: t.country,
         countryName: countryName(t.country),
@@ -457,7 +457,7 @@ export class ErrorServer {
     const status = (s('status', 10) || 'active') as ErrorStatus;
 
     const host = hostId === MOBI_HOST_ID ? { id: MOBI_HOST_ID } : snap.hosts.find((h) => h.id === hostId);
-    if (!host) errors.push({ field: 'hostId', message: 'Choose a host set up in Partners.' });
+    if (!host) errors.push({ field: 'hostId', message: 'Choose a host set up in Hosts.' });
     if (country && !hostMethods(country).length) errors.push({ field: 'country', message: 'Choose a supported country.' });
     if (methodCode && !country) errors.push({ field: 'methodCode', message: 'Choose the country first.' });
     const method = country && methodCode ? hostMethods(country).find((x) => x.code === methodCode) : null;
@@ -520,7 +520,7 @@ export class ErrorServer {
 
   /**
    * Bulk import (FR-04). `commit: false` returns the preview only; `commit: true` saves the valid rows
-   * and reports the rest. Rows use the host's Partner code (or MOBI) instead of the internal host ID.
+   * and reports the rest. Rows use the host's Host code (or MOBI) instead of the internal host ID.
    */
   private importMappings(who: Who, body: any): { rows: ImportRowResult[]; saved: number; committed: boolean } {
     const db = this.load();
@@ -549,7 +549,7 @@ export class ErrorServer {
       };
       const { input, errors } = this.readMapping(req, null, db, accepted);
       const messages = errors.map((e) => e.message);
-      if (!host) messages.unshift(code ? `Host ${code} isn't set up in Partners.` : 'Enter the host (Partner code, or MOBI).');
+      if (!host) messages.unshift(code ? `Host ${code} isn't set up in Hosts.` : 'Enter the host (Host code, or MOBI).');
       const duplicate = messages.some((m) => m.startsWith('Already mapped'));
       const rec = { row: i + 1, input: raw, result: (messages.length ? (duplicate && messages.length === 1 ? 'duplicate' : 'error') : 'ok') as ImportRowResult['result'], messages };
       if (!messages.length) accepted.push({ ...input, id: '', version: 1, createdBy: '', createdAt: 0, updatedBy: '', updatedAt: 0 } as HostErrorMapping);
@@ -741,7 +741,7 @@ function ok(body: unknown, status = 200): Reply {
   return { status, body };
 }
 
-/** The host a transaction's payment method goes to (simulated attribution: first active partner registered for it). */
+/** The host a transaction's payment method goes to (simulated attribution: first active host registered for it). */
 export function hostForMethod(snap: ErrorHostSnapshot, country: string, methodCode: string): { id: string; name: string } | null {
   const caps = snap.capabilities.filter((c) => c.countryCode === country && c.paymentMethodCode === methodCode);
   const hosts = caps.map((c) => snap.hosts.find((h) => h.id === c.hostId)).filter((h): h is ErrorHostSnapshot['hosts'][number] => !!h);

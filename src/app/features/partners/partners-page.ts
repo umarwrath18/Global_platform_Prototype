@@ -9,9 +9,9 @@ import { Icon } from '../../shared/icon';
 import { Pager } from '../../shared/pager';
 import { fmtWhen, statusTone } from '../hosts/host-ui';
 
-type Tab = 'partners' | 'activity';
+type Tab = 'hosts' | 'activity';
 
-/** Partners: the payment partners Mobi connects to (list and activity log, `?tab=`). */
+/** Hosts: the payment hosts Mobi connects to (list and activity log, `?tab=`). */
 @Component({
   selector: 'app-partners-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -21,50 +21,51 @@ type Tab = 'partners' | 'activity';
 <main class="page host-page">
   <div class="host-head">
     <div>
-      <h1>Partners <span class="sample-tag" title="No live provider connections exist in this prototype.">Sample data</span> @if (data() && !data()!.can.manage) {<span class="view-only-tag" title="Only Tech Ops can change partners. You can see everything here.">View only</span>}</h1>
-      <p>Payment partners Mobi connects to: what they process, what they cost Mobi, and where they sit in routing.</p>
+      <h1>Hosts <span class="sample-tag" title="No live provider connections exist in this prototype.">Sample data</span> @if (data() && !data()!.can.manage) {<span class="view-only-tag" title="Only Tech Ops or Customer Support can change hosts. You can see everything here.">View only</span>}</h1>
+      <p>Payment hosts Mobi connects to: what they process, what they cost Mobi, and where they sit in routing.</p>
     </div>
-    @if (data()?.can?.manage) {<div class="actions"><a class="btn primary" routerLink="/partners/new"><app-icon name="plus" [size]="16" />Add partner</a></div>}
+    @if (data()?.can?.manage) {<div class="actions"><a class="btn primary" routerLink="/hosts/new"><app-icon name="plus" [size]="16" />Add host</a></div>}
   </div>
-  <nav class="host-tabs" aria-label="Partners">
-    <a [routerLink]="[]" [queryParams]="{ tab: null }" [class.on]="tab() === 'partners'" [attr.aria-current]="tab() === 'partners' ? 'page' : null">Partners</a>
+  <nav class="host-tabs" aria-label="Hosts">
+    <a [routerLink]="[]" [queryParams]="{ tab: null }" [class.on]="tab() === 'hosts'" [attr.aria-current]="tab() === 'hosts' ? 'page' : null">Hosts</a>
+    <a routerLink="/hosts/pricing">Host Pricing</a>
     <a [routerLink]="[]" [queryParams]="{ tab: 'activity' }" [class.on]="tab() === 'activity'" [attr.aria-current]="tab() === 'activity' ? 'page' : null">Activity Log</a>
   </nav>
 
   @if (error(); as e) {
-    <div class="empty-state" role="alert"><div class="icon-tile"><app-icon name="alert-circle" /></div><h3>We couldn't load Partners</h3><p>{{ e }}</p><button type="button" class="btn" (click)="load()">Try again</button></div>
+    <div class="empty-state" role="alert"><div class="icon-tile"><app-icon name="alert-circle" /></div><h3>We couldn't load Hosts</h3><p>{{ e }}</p><button type="button" class="btn" (click)="load()">Try again</button></div>
   } @else if (!data()) {
-    <div class="skeleton-rows" aria-busy="true" aria-label="Loading partners"><span></span><span></span><span></span><span></span></div>
+    <div class="skeleton-rows" aria-busy="true" aria-label="Loading hosts"><span></span><span></span><span></span><span></span></div>
   } @else {
     @let s = data()!.summary;
-    @if (tab() === 'partners') {
+    @if (tab() === 'hosts') {
       <div class="host-kpis" aria-label="Summary">
-        <div class="host-kpi"><span>Partners</span><strong>{{ s.total }}</strong>@if (s.draft) {<span>{{ s.draft }} draft</span>}</div>
+        <div class="host-kpi"><span>Hosts</span><strong>{{ s.total }}</strong>@if (s.draft) {<span>{{ s.draft }} draft</span>}</div>
         <div class="host-kpi good"><span>Active</span><strong>{{ s.active }}</strong>@if (s.maintenance) {<span>+ {{ s.maintenance }} in maintenance</span>}</div>
-        <div class="host-kpi" [class.warn]="s.costMissing > 0"><span>Cost pricing missing</span><strong>{{ s.costMissing }}</strong><span>Margin can't be worked out</span></div>
-        <div class="host-kpi" [class.warn]="s.costPending > 0"><span>Waiting for FinOps</span><strong>{{ s.costPending }}</strong><span>Cost pricing changes</span></div>
+        <div class="host-kpi" [class.warn]="s.costMissing > 0"><span>Host pricing missing</span><strong>{{ s.costMissing }}</strong><span>Margin can't be worked out</span></div>
+        <div class="host-kpi" [class.warn]="s.costPending > 0"><span>Waiting for FinOps</span><strong>{{ s.costPending }}</strong><span>Host pricing changes</span></div>
       </div>
       <section class="panel-card">
-        <form class="host-filters" role="search" aria-label="Filter partners" (submit)="$event.preventDefault()">
-          <label class="fld search">Search<input class="f-input" type="search" placeholder="Partner name, code or ID" maxlength="60" [value]="q()" (input)="q.set(v($event)); page.set(0)" /></label>
+        <form class="host-filters" role="search" aria-label="Filter hosts" (submit)="$event.preventDefault()">
+          <label class="fld search">Search<input class="f-input" type="search" placeholder="Host name, code or ID" maxlength="60" [value]="q()" (input)="q.set(v($event)); page.set(0)" /></label>
           <label class="fld">Country<select class="f-input" (change)="country.set(v($event)); page.set(0)"><option value="">All countries</option>@for (c of countries; track c.code) {<option [value]="c.name" [selected]="c.name === country()">{{ c.name }}</option>}</select></label>
           <label class="fld">Category<select class="f-input" (change)="category.set($any(v($event))); page.set(0)"><option value="">All categories</option>@for (c of categories; track c) {<option [value]="c" [selected]="c === category()">{{ c }}</option>}</select></label>
           <label class="fld">Status<select class="f-input" (change)="st.set($any(v($event))); page.set(0)"><option value="">All</option>@for (k of statusKeys; track k) {<option [value]="k" [selected]="k === st()">{{ statusLabel[k] }}</option>}</select></label>
-          <label class="fld">Cost pricing<select class="f-input" (change)="cost.set(v($event)); page.set(0)"><option value="">Any</option><option value="missing" [selected]="cost() === 'missing'">Missing</option><option value="pending" [selected]="cost() === 'pending'">Waiting for FinOps</option></select></label>
+          <label class="fld">Host pricing<select class="f-input" (change)="cost.set(v($event)); page.set(0)"><option value="">Any</option><option value="missing" [selected]="cost() === 'missing'">Missing</option><option value="pending" [selected]="cost() === 'pending'">Waiting for FinOps</option></select></label>
           @if (hasFilters()) {<button type="button" class="btn ghost" (click)="clear()">Clear filters</button>}
         </form>
         @if (!data()!.hosts.length) {
-          <div class="empty-state"><div class="icon-tile"><app-icon name="route" /></div><h3>No partners yet</h3><p>Add the first payment partner to start.</p>@if (data()!.can.manage) {<a class="btn primary" routerLink="/partners/new">Add partner</a>}</div>
+          <div class="empty-state"><div class="icon-tile"><app-icon name="route" /></div><h3>No hosts yet</h3><p>Add the first payment host to start.</p>@if (data()!.can.manage) {<a class="btn primary" routerLink="/hosts/new">Add host</a>}</div>
         } @else if (!filtered().length) {
-          <div class="empty-state"><div class="icon-tile"><app-icon name="search" /></div><h3>No partners match these filters.</h3><button type="button" class="btn" (click)="clear()">Clear filters</button></div>
+          <div class="empty-state"><div class="icon-tile"><app-icon name="search" /></div><h3>No hosts match these filters.</h3><button type="button" class="btn" (click)="clear()">Clear filters</button></div>
         } @else {
           <div class="table-wrap">
             <table class="data-table host-table">
-              <thead><tr><th scope="col">Partner</th><th scope="col">Country</th><th scope="col">Payment methods</th><th scope="col">Cost pricing</th><th scope="col">Status</th><th scope="col">In routing</th></tr></thead>
+              <thead><tr><th scope="col">Host</th><th scope="col">Country</th><th scope="col">Payment methods</th><th scope="col">Host pricing</th><th scope="col">Status</th><th scope="col">In routing</th></tr></thead>
               <tbody>
                 @for (h of pageRows(); track h.id) {
                   <tr class="clickable" (click)="open(h)">
-                    <td><a class="txn-id" [routerLink]="['/partners', h.id]" (click)="$event.stopPropagation()">{{ h.name }}</a><span class="sub-line">{{ typeLabel(h.hostType) }} · <span class="mono">{{ h.id }}</span></span></td>
+                    <td><a class="txn-id" [routerLink]="['/hosts', h.id]" (click)="$event.stopPropagation()">{{ h.name }}</a><span class="sub-line">{{ typeLabel(h.hostType) }} · <span class="mono">{{ h.id }}</span></span></td>
                     <td>{{ h.markets.join(', ') || '—' }}</td>
                     <td><div class="chips">@for (c of h.categories; track c.category) {<span class="chip">{{ c.category }} {{ c.count }}</span>} @empty {<span class="muted">None yet</span>}</div></td>
                     <td>
@@ -86,15 +87,15 @@ type Tab = 'partners' | 'activity';
     } @else {
       <section class="panel-card">
         <form class="host-filters" role="search" aria-label="Filter activity" (submit)="$event.preventDefault()">
-          <label class="fld">Partner<select class="f-input" (change)="aHost.set(v($event)); aPage.set(0)"><option value="">All partners</option>@for (h of data()!.hosts; track h.id) {<option [value]="h.id" [selected]="h.id === aHost()">{{ h.name }}</option>}</select></label>
+          <label class="fld">Host<select class="f-input" (change)="aHost.set(v($event)); aPage.set(0)"><option value="">All hosts</option>@for (h of data()!.hosts; track h.id) {<option [value]="h.id" [selected]="h.id === aHost()">{{ h.name }}</option>}</select></label>
         </form>
         @if (!activityRows().length) {
           <div class="empty-state"><h3>No activity yet.</h3></div>
         } @else {
           <div class="table-wrap">
             <table class="data-table host-table">
-              <thead><tr><th scope="col">Date and Time</th><th scope="col">Partner</th><th scope="col">Activity</th><th scope="col">Performed By</th><th scope="col">Details</th></tr></thead>
-              <tbody>@for (a of activityPage(); track a.id) {<tr><td class="mono">{{ when(a.timestamp) }}</td><td><a [routerLink]="['/partners', a.hostId]">{{ a.hostName }}</a></td><td><strong>{{ a.action }}</strong></td><td>{{ a.performedBy }}</td><td class="wrap">{{ a.details }}</td></tr>}</tbody>
+              <thead><tr><th scope="col">Date and Time</th><th scope="col">Host</th><th scope="col">Activity</th><th scope="col">Performed By</th><th scope="col">Details</th></tr></thead>
+              <tbody>@for (a of activityPage(); track a.id) {<tr><td class="mono">{{ when(a.timestamp) }}</td><td><a [routerLink]="['/hosts', a.hostId]">{{ a.hostName }}</a></td><td><strong>{{ a.action }}</strong></td><td>{{ a.performedBy }}</td><td class="wrap">{{ a.details }}</td></tr>}</tbody>
             </table>
           </div>
           <app-pager [total]="activityRows().length" [(page)]="aPage" [(pageSize)]="aPageSize" />
@@ -112,7 +113,7 @@ export class PartnersPage {
   private readonly route = inject(ActivatedRoute);
   private readonly params = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
 
-  protected readonly tab = computed<Tab>(() => (this.params().get('tab') === 'activity' ? 'activity' : 'partners'));
+  protected readonly tab = computed<Tab>(() => (this.params().get('tab') === 'activity' ? 'activity' : 'hosts'));
   protected readonly countries = hostCountries();
   protected readonly categories = PAYMENT_CATEGORIES;
   protected readonly statusLabel = HOST_STATUS_LABEL;
@@ -171,7 +172,7 @@ export class PartnersPage {
     }
   }
 
-  /** Where the partner sits in routing, e.g. "VA #2 · Bank Transfer 70 %". */
+  /** Where the host sits in routing, e.g. "VA #2 · Bank Transfer 70 %". */
   protected inRouting(h: HostView): string {
     const r = this.routing();
     if (!r) return '—';
@@ -202,6 +203,6 @@ export class PartnersPage {
   }
 
   protected open(h: HostView) {
-    void this.router.navigate(['/partners', h.id]);
+    void this.router.navigate(['/hosts', h.id]);
   }
 }

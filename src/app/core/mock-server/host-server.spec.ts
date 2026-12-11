@@ -7,7 +7,8 @@ import { currentCode, signIn } from './testing/sign-in';
 
 // Host Management. Seed: six sample hosts (HARSYA, WINPAY, LINKQU, Public Bank, Saigon PayLink,
 // CIMB Collect). One status per host (Draft · Active · Disabled · Maintenance) plus a setup
-// checklist. MOBI-TECHOPS manages; others view.
+// checklist. MOBI-TECHOPS and Customer Support (MOBI-CS) manage; others view. Host pricing and
+// cashback: Customer Support submits, FinOps (TANJUNG-ADMIN) decides with its own current code.
 
 describe('Host Management', () => {
   let now: number;
@@ -39,12 +40,15 @@ describe('Host Management', () => {
     flow, methodCode, subMerchantId: null, vaBanks: [], technique: 'variable_rate', currency: 'VND', mdrPct: 0.6, fixedFee: null, minimumFee: null,
     volumePeriod: null, tiers: null, historical: null, subscription: null, promotion: null, startDate: today(), endDate: null, ...over,
   });
-  /** Tech Ops submits cost pricing for both sample methods; FinOps (TANJUNG-ADMIN's team) approves. */
+  /** FinOps decides with its own current authenticator code. */
+  const decide = async (id: string, item: 'cost-pricing' | 'cashbacks', refId: string, body: object) =>
+    call<any>('POST', `/api/hosts/${id}/${item}/${refId}/decision`, { ...body, code: await code('TANJUNG-ADMIN') }, 'TANJUNG-ADMIN');
+  /** Customer Support submits host pricing for both sample methods; FinOps approves. */
   const priceAll = async (id: string) => {
     for (const [m, flow] of [['vietqr', 'payin'], ['bank_transfer_payout', 'payout']] as const) {
-      const v = (await call<any>('POST', `/api/hosts/${id}/cost-pricing`, { country: 'VN', draft: draftFor(m, flow, flow === 'payout' ? { technique: 'fixed_fee', mdrPct: null, fixedFee: 5000 } : {}), editOf: null })).body;
+      const v = (await call<any>('POST', `/api/hosts/${id}/cost-pricing`, { country: 'VN', draft: draftFor(m, flow, flow === 'payout' ? { technique: 'fixed_fee', mdrPct: null, fixedFee: 5000 } : {}), editOf: null }, 'MOBI-CS')).body;
       expect(v.status).toBe('pending_approval');
-      expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v.id}/decision`, { decision: 'approve' }, 'TANJUNG-ADMIN')).body.status).toBe('active');
+      expect((await decide(id, 'cost-pricing', v.id, { decision: 'approve' })).body.status).toBe('active');
     }
   };
   const input = (over: Partial<HostDraftInput> = {}): HostDraftInput => ({
@@ -89,8 +93,10 @@ describe('Host Management', () => {
     expect(risk.status).toBe(200);
     expect(risk.body.can.manage).toBe(false);
     expect((await call('POST', '/api/hosts', input(), 'MOBI-RISK')).body).toMatchObject({ code: 'ROLE_NOT_PERMITTED' });
-    // The prototype admin manages only while viewing as Tech Ops.
-    expect((await call<HostListResponse>('GET', '/api/hosts', null, 'MOBI-ADMIN', 'sales')).body.can.manage).toBe(false);
+    // The prototype admin manages only while viewing as Tech Ops or Customer Support.
+    expect((await call<HostListResponse>('GET', '/api/hosts', null, 'MOBI-ADMIN', 'risk')).body.can.manage).toBe(false);
+    expect((await call<HostListResponse>('GET', '/api/hosts', null, 'MOBI-ADMIN', 'sales')).body.can.manage).toBe(true);
+    expect((await call<HostListResponse>('GET', '/api/hosts', null, 'MOBI-CS')).body.can.manage).toBe(true);
     expect((await call<HostListResponse>('GET', '/api/hosts', null, 'MOBI-ADMIN', 'techops')).body.can.manage).toBe(true);
     expect((await call('GET', '/api/hosts', null, 'NUSANTARA-MERCHANT')).status).toBe(403);
   });
@@ -100,16 +106,16 @@ describe('Host Management', () => {
     expect(bad.status).toBe(422);
     const fields = (bad.body.errors as { field: string; message: string }[]).map((e) => e.field);
     expect(fields).toEqual(expect.arrayContaining(['basic.name', 'basic.hostCode', 'basic.hostType', 'capabilities']));
-    expect(bad.body.errors.find((e: any) => e.field === 'basic.hostCode').message).toBe('HARSYA is already used by another partner. Choose a unique code.');
+    expect(bad.body.errors.find((e: any) => e.field === 'basic.hostCode').message).toBe('HARSYA is already used by another host. Choose a unique code.');
 
     const r = await call<HostDetailResponse>('POST', '/api/hosts', input());
     expect(r.status).toBe(201);
     expect(r.body.host).toMatchObject({ id: 'PTR-VN-002', hostCode: 'MEKONG', draft: false, status: 'disabled' });
     expect(r.body.host.checklist.filter((c) => !c.done).map((c) => c.id)).toEqual(['pricing']);
-    expect(r.body.enableBlockers).toEqual(['Get cost pricing approved by FinOps for every Available payment method.']);
+    expect(r.body.enableBlockers).toEqual(['Get host pricing approved by FinOps for every Available payment method.']);
     expect(r.body.capabilities.map((c) => [c.paymentMethodName, c.paymentFlow, c.supportedCurrencies])).toEqual([['VietQR', 'payin', ['VND']], ['Bank Transfer', 'payout', ['VND']]]);
     expect(r.body.integration!.missing).toEqual([]);
-    expect(r.body.activity.map((a) => a.action)).toEqual(expect.arrayContaining(['Partner created', 'Payment methods added', 'Integration details updated']));
+    expect(r.body.activity.map((a) => a.action)).toEqual(expect.arrayContaining(['Host created', 'Payment methods added', 'Integration details updated']));
     // Payment methods must come from the country catalogue.
     const unknown = await call('POST', '/api/hosts', input({ basic: { ...input().basic, hostCode: 'X2' }, capabilities: [{ countryCode: 'VN', paymentMethodCode: 'fpx', availabilityStatus: 'available' }] }));
     expect(unknown.body.errors[0].message).toBe('Choose a payment method configured for Vietnam.');
@@ -123,7 +129,7 @@ describe('Host Management', () => {
     expect(d.body.host.checklist.filter((c) => c.done)).toEqual([]);
     const done = await call<HostDetailResponse>('PUT', `/api/hosts/${d.body.host.id}`, input({ basic: { ...input().basic, name: 'Draft Host', hostCode: 'DRAFT1' } }));
     expect(done.body.host.draft).toBe(false);
-    expect(done.body.activity).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'Partner set up', details: 'Draft completed and saved.' })]));
+    expect(done.body.activity).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'Host set up', details: 'Draft completed and saved.' })]));
   });
 
   it('never stores credentials: anything that looks like a secret is refused', async () => {
@@ -141,7 +147,7 @@ describe('Host Management', () => {
     expect(await at('http://api.mekongpay.example', 'production')).toBe('Production endpoints must use https.');
     expect(await at('https://sandbox.mekongpay.example', 'production')).toContain('looks like a test URL');
     const sandbox = (await call<HostDetailResponse>('POST', '/api/hosts', input({ integration: { ...input().integration!, apiBaseUrl: 'https://sandbox.mekongpay.example', environment: 'sandbox' } }))).body;
-    expect(sandbox.enableBlockers).toEqual(['Set the Production endpoint: a Sandbox endpoint cannot take live payments.', 'Get cost pricing approved by FinOps for every Available payment method.']);
+    expect(sandbox.enableBlockers).toEqual(['Set the Production endpoint: a Sandbox endpoint cannot take live payments.', 'Get host pricing approved by FinOps for every Available payment method.']);
   });
 
   it('manages capabilities one by one: disabling a method never disables the host', async () => {
@@ -167,19 +173,19 @@ describe('Host Management', () => {
 
     const created = (await call<HostDetailResponse>('POST', '/api/hosts', input())).body;
     const id = created.host.id;
-    expect((await call('POST', `/api/hosts/${id}/status`, { action: 'enable' })).body.message).toBe('Get cost pricing approved by FinOps for every Available payment method.');
+    expect((await call('POST', `/api/hosts/${id}/status`, { action: 'enable' })).body.message).toBe('Get host pricing approved by FinOps for every Available payment method.');
     await priceAll(id);
     expect((await call('POST', `/api/hosts/${id}/status`, { action: 'enable' })).body).toMatchObject({ code: 'MFA_CODE_REQUIRED' });
     const on = await call<HostDetailResponse>('POST', `/api/hosts/${id}/status`, { action: 'enable', code: await code() });
     expect(on.body.host.status).toBe('active');
-    expect(on.body.activity[0]).toMatchObject({ action: 'Partner enabled' });
+    expect(on.body.activity[0]).toMatchObject({ action: 'Host enabled' });
 
     expect((await call('POST', `/api/hosts/${id}/status`, { action: 'maintenance', reason: 'x', code: await code() })).body.message).toBe('Enter a reason (at least 5 characters).');
     const m = await call<HostDetailResponse>('POST', `/api/hosts/${id}/status`, { action: 'maintenance', reason: 'Provider upgrade tonight', until: now + 3600_000, code: await code() });
     expect(m.body.host.status).toBe('maintenance');
     expect(m.body.host.maintenance).toMatchObject({ reason: 'Provider upgrade tonight' });
     const back = await call<HostDetailResponse>('POST', `/api/hosts/${id}/status`, { action: 'enable', code: await code() });
-    expect(back.body.activity[0].action).toBe('Partner re-enabled');
+    expect(back.body.activity[0].action).toBe('Host re-enabled');
 
     expect((await call('POST', `/api/hosts/${id}/status`, { action: 'disable', reason: 'Provider outage on VA', code: await code() })).body.message).toBe('Confirm that the host stops being eligible for routing.');
     const off = await call<HostDetailResponse>('POST', `/api/hosts/${id}/status`, { action: 'disable', reason: 'Provider outage on VA', confirm: true, code: await code() });
@@ -203,36 +209,124 @@ describe('Host Management', () => {
     expect((await call('PUT', `/api/hosts/${h.id}`, same({ basic: { ...same({}).basic, description: 'Updated description' } }))).status).toBe(200);
   });
 
-  it('cost pricing: Tech Ops submits with the merchant pricing rules, FinOps decides, versions never overlap', async () => {
+  it('host pricing: Customer Support submits with the merchant pricing rules, FinOps decides, versions never overlap', async () => {
     const id = (await call<HostDetailResponse>('POST', '/api/hosts', input())).body.host.id;
-    const set = (draft: object, editOf: string | null = null, login = 'MOBI-TECHOPS') => call<any>('POST', `/api/hosts/${id}/cost-pricing`, { country: 'VN', draft, editOf }, login);
+    const set = (draft: object, editOf: string | null = null, login = 'MOBI-CS', extra: object = {}) => call<any>('POST', `/api/hosts/${id}/cost-pricing`, { country: 'VN', draft, editOf, ...extra }, login);
     expect((await set(draftFor('vietqr', 'payin'), null, 'MOBI-RISK')).body.code).toBe('ROLE_NOT_PERMITTED');
+    // Tech Ops manages the host but does not submit pricing (CS is the maker).
+    expect((await set(draftFor('vietqr', 'payin'), null, 'MOBI-TECHOPS')).body.code).toBe('ROLE_NOT_PERMITTED');
     expect((await set(draftFor('momo', 'payin'))).body.message).toContain("isn't registered");
     expect((await set(draftFor('vietqr', 'payin', { startDate: '2020-01-01' }))).body.message).toContain("can't be in the past");
     const tiers = [{ minVolume: 0, maxVolume: 500_000_000, mdrPct: 0.6, fixedFee: 0 }, { minVolume: 500_000_000, maxVolume: null, mdrPct: 0.45, fixedFee: 0 }];
-    const v1 = (await set(draftFor('vietqr', 'payin', { technique: 'volume_based', mdrPct: null, volumePeriod: 'monthly', tiers }))).body;
+    // Host tiers need one basis, start at 0 and end open-ended.
+    expect((await set(draftFor('vietqr', 'payin', { technique: 'volume_based', mdrPct: null, volumePeriod: 'monthly', tiers }))).body.message).toContain('percentage rate or a fixed fee');
+    expect((await set(draftFor('vietqr', 'payin', { technique: 'volume_based', mdrPct: null, tiers: [{ ...tiers[0], minVolume: 1 }, tiers[1]] }), null, 'MOBI-CS', { tierBasis: 'percentage' })).body.message).toContain('must start at 0');
+    const v1 = (await set(draftFor('vietqr', 'payin', { technique: 'volume_based', mdrPct: null, volumePeriod: 'daily', tiers }), null, 'MOBI-CS', { tierBasis: 'percentage' })).body;
+    expect(v1).toMatchObject({ tierBasis: 'percentage', volumePeriod: 'monthly', createdRole: 'cs' });
     expect(v1).toMatchObject({ version: 1, status: 'pending_approval', hostId: id, country: 'VN', technique: 'volume_based' });
     expect((await set(draftFor('vietqr', 'payin'))).body.code).toBe('PRICING_PENDING');
     // Only FinOps decides, and a rejection needs a reason.
-    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v1.id}/decision`, { decision: 'approve' })).body.code).toBe('ROLE_NOT_PERMITTED');
-    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v1.id}/decision`, { decision: 'reject' }, 'TANJUNG-ADMIN')).status).toBe(422);
-    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v1.id}/decision`, { decision: 'approve' }, 'TANJUNG-ADMIN')).body.status).toBe('active');
+    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v1.id}/decision`, { decision: 'approve' }, 'MOBI-CS')).body.code).toBe('ROLE_NOT_PERMITTED');
+    expect((await decide(id, 'cost-pricing', v1.id, { decision: 'reject', reason: 'no' })).status).toBe(422);
+    // The approver's own current code is required.
+    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v1.id}/decision`, { decision: 'approve', code: '000000' }, 'TANJUNG-ADMIN')).status).toBeGreaterThanOrEqual(400);
+    expect((await decide(id, 'cost-pricing', v1.id, { decision: 'approve', reason: 'Matches the signed rate card' })).body).toMatchObject({ status: 'active', approvalComment: 'Matches the signed rate card' });
     let d = await detail(id);
     expect(d.methodCosts.find((c) => c.methodCode === 'vietqr')!.current!.id).toBe(v1.id);
     expect(d.host.cost).toEqual({ priced: 1, total: 2, pending: 0 });
     // A change keeps the model; it starts later and the version in effect ends the day before.
     expect((await set(draftFor('vietqr', 'payin'), v1.id)).body.message).toContain('cannot be changed');
     const later = new Date(now + 10 * 86_400_000).toISOString().slice(0, 10);
-    const v2 = (await set(draftFor('vietqr', 'payin', { technique: 'volume_based', mdrPct: null, volumePeriod: 'monthly', tiers, startDate: later }), v1.id)).body;
-    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v2.id}/decision`, { decision: 'approve' }, 'TANJUNG-ADMIN')).body.status).toBe('scheduled');
+    const v2 = (await set(draftFor('vietqr', 'payin', { technique: 'volume_based', mdrPct: null, volumePeriod: 'monthly', tiers, startDate: later }), v1.id, 'MOBI-CS', { tierBasis: 'percentage' })).body;
+    expect((await decide(id, 'cost-pricing', v2.id, { decision: 'approve' })).body.status).toBe('scheduled');
     d = await detail(id);
     expect(d.methodCosts.find((c) => c.methodCode === 'vietqr')).toMatchObject({ current: { id: v1.id }, scheduled: { id: v2.id } });
     // Withdraw a pending one.
     const v3 = (await set(draftFor('bank_transfer_payout', 'payout', { technique: 'fixed_fee', mdrPct: null, fixedFee: 5000 }))).body;
-    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v3.id}/cancel`)).body.status).toBe('cancelled');
+    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v3.id}/cancel`, null, 'MOBI-CS')).body.status).toBe('cancelled');
     // Shown in the Approvals inbox while pending.
     const v4 = (await set(draftFor('bank_transfer_payout', 'payout', { technique: 'fixed_fee', mdrPct: null, fixedFee: 4800 }))).body;
-    expect(server.costApprovals().find((a) => a.id === v4.id)).toMatchObject({ status: 'pending', hostName: 'Mekong Pay', country: 'VN' });
+    expect(server.costApprovals().find((a) => a.id === v4.id)).toMatchObject({ item: 'pricing', status: 'pending', hostName: 'Mekong Pay', country: 'VN', requestedRole: 'cs' });
+    // USD is allowed for a fixed fee only; the local amount is fixed from the daily rate.
+    expect((await call<any>('POST', `/api/hosts/${id}/cost-pricing/${v4.id}/cancel`, null, 'MOBI-CS')).body.status).toBe('cancelled');
+    const usd = (await set(draftFor('bank_transfer_payout', 'payout', { technique: 'fixed_fee', mdrPct: null, fixedFee: 0.2, currency: 'USD' }))).body;
+    expect(usd).toMatchObject({ currency: 'USD', usd: { fixedFeeUsd: 0.2 } });
+    const pct = (await set(draftFor('vietqr', 'payin', { currency: 'USD', startDate: new Date(now + 30 * 86_400_000).toISOString().slice(0, 10) }), v2.id)).body;
+    expect(pct.code ?? pct.currency).not.toBe('USD');
+  });
+
+  it('ends host pricing from a future date with FinOps approval; it never ends retroactively', async () => {
+    const h = await byCode('HARSYA');
+    const qris = (await detail(h.id)).methodCosts.find((c) => c.methodCode === 'qris')!.current!;
+    const end = (startDate: string) => call<any>('POST', `/api/hosts/${h.id}/cost-pricing`, { country: 'ID', enabled: false, editOf: qris.id, draft: { ...draftFor('qris', 'payin'), startDate } }, 'MOBI-CS');
+    expect((await end(today())).body.message).toContain('tomorrow at the earliest');
+    const later = new Date(now + 5 * 86_400_000).toISOString().slice(0, 10);
+    const off = (await end(later)).body;
+    expect(off).toMatchObject({ enabled: false, status: 'pending_approval', technique: qris.technique });
+    expect((await decide(h.id, 'cost-pricing', off.id, { decision: 'approve' })).body.status).toBe('scheduled');
+    const c = (await detail(h.id)).methodCosts.find((x) => x.methodCode === 'qris')!;
+    expect(c.current!.id).toBe(qris.id);
+    expect(c.endsOn).toBe(later);
+    const audit = (await call<any[]>('GET', '/api/hosts/pricing/audit', null, 'MOBI-RISK')).body;
+    expect(audit[0]).toMatchObject({ action: 'turned_off', item: 'pricing', hostName: 'HARSYA', user: expect.stringContaining('FinOps') });
+  });
+
+  it('cashback: unconditional or conditional, FinOps approves, one at a time per method, forward only', async () => {
+    const h = await byCode('PBB');
+    const draft = (over: object = {}) => ({ country: 'MY', flow: 'payin', methodCode: 'fpx', enabled: true, type: 'unconditional', amount: 0.1, currency: 'MYR', condition: null, startDate: today(), endDate: null, ...over });
+    const set = (d: object, editOf: string | null = null, login = 'MOBI-CS') => call<any>('POST', `/api/hosts/${h.id}/cashbacks`, { draft: d, editOf }, login);
+    expect((await set(draft(), null, 'MOBI-TECHOPS')).body.code).toBe('ROLE_NOT_PERMITTED');
+    expect((await set(draft({ amount: 0 }))).body.message).toContain('greater than 0');
+    expect((await set(draft({ type: 'conditional' }))).status).toBe(422);
+    const c1 = (await set(draft({ type: 'conditional', condition: { metric: 'transaction_count', op: '>', value: 1000, evaluationPeriod: 'quarterly' } }))).body;
+    expect(c1).toMatchObject({ status: 'pending_approval', version: 1, type: 'conditional', condition: { evaluationPeriod: 'quarterly' } });
+    expect((await set(draft())).body.code).toBe('PRICING_PENDING');
+    expect((await decide(h.id, 'cashbacks', c1.id, { decision: 'approve' })).body.status).toBe('active');
+    expect((await detail(h.id)).methodCosts.find((x) => x.methodCode === 'fpx')!.cashback.current!.id).toBe(c1.id);
+    // Turning it off needs a future date and approval.
+    expect((await set(draft({ enabled: false, startDate: today() }), c1.id)).body.message).toContain('tomorrow at the earliest');
+    const off = (await set(draft({ enabled: false, startDate: new Date(now + 2 * 86_400_000).toISOString().slice(0, 10) }), c1.id)).body;
+    expect(off).toMatchObject({ enabled: false, type: 'conditional' });
+    expect((await decide(h.id, 'cashbacks', off.id, { decision: 'reject', reason: 'Contract still running' })).body).toMatchObject({ status: 'rejected', rejectionReason: 'Contract still running' });
+    // The submitter cannot decide their own change.
+    const c2 = (await set(draft({ methodCode: 'cards', amount: 0.5 }))).body;
+    expect((await call<any>('POST', `/api/hosts/${h.id}/cashbacks/${c2.id}/cancel`, null, 'MOBI-CS')).body.status).toBe('cancelled');
+    expect(server.costApprovals().filter((a) => a.item === 'cashback' && a.hostId === h.id).map((a) => a.status).sort()).toEqual(['approved', 'rejected']);
+  });
+
+  it('Host Pricing tab: every host and method with pricing and cashback; history shows only what took effect', async () => {
+    const o = (await call<any>('GET', '/api/hosts/pricing', null, 'MOBI-CS')).body;
+    expect(o.can).toEqual({ editPricing: true, decidePricing: false });
+    expect(o.sampleData).toBe(true);
+    expect(o.pending).toBe(2);
+    const harsya = o.rows.find((r: any) => r.hostName === 'HARSYA' && r.methodCode === 'qris');
+    expect(harsya.cost.cashback.current).toMatchObject({ type: 'conditional', amount: 150 });
+    expect(o.rows.find((r: any) => r.hostName === 'WINPAY' && r.methodCode === 'va').cost.cashback.pending).toMatchObject({ type: 'unconditional' });
+    expect((await call<any>('GET', '/api/hosts/pricing', null, 'TANJUNG-ADMIN')).body.can).toEqual({ editPricing: false, decidePricing: true });
+    const hist = (await call<any[]>('GET', '/api/hosts/pricing/history')).body;
+    expect(hist.every((r) => r.approvedBy)).toBe(true);
+    expect(hist.some((r) => r.hostName === 'WINPAY' && r.version === 2)).toBe(false);
+    expect(hist.filter((r) => r.item === 'cashback').map((r) => r.hostName)).toEqual(['HARSYA']);
+    const audit = (await call<any[]>('GET', '/api/hosts/pricing/audit')).body;
+    expect(new Set(audit.map((a) => a.action))).toEqual(new Set(['submitted', 'approved']));
+    expect(audit.every((a) => a.previous && a.next && a.role)).toBe(true);
+    expect((await call('GET', '/api/hosts/pricing', null, 'NUSANTARA-MERCHANT')).status).toBe(403);
+  });
+
+  it('upgrades stored v3 data without losing hosts or pricing', async () => {
+    await list();
+    const db = JSON.parse(storage.getItem('mobi.gp.hostdb')!);
+    db.hosts[0].notes = 'Kept after upgrade';
+    db.activity.push({ id: 'ACT-99999', hostId: db.hosts[0].id, hostName: db.hosts[0].name, action: 'Partner enabled', performedBy: 'x', timestamp: now, details: '' });
+    delete db.cashbacks;
+    delete db.audit;
+    storage.setItem('mobi.gp.hostdb', JSON.stringify({ ...db, version: 3 }));
+    server = new HostServer({ storage, auth, now: () => now });
+    const h = (await detail(db.hosts[0].id));
+    expect(h.host.notes).toBe('Kept after upgrade');
+    expect(h.cashbacks).toEqual([]);
+    expect(h.activity.some((a) => a.action === 'Host enabled')).toBe(true);
+    expect((await call<any[]>('GET', '/api/hosts/pricing/audit')).body).toEqual([]);
   });
 
   it('secrets are write-only: only the last 4 characters are kept, and setting one needs a code', async () => {

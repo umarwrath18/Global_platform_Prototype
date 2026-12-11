@@ -31,7 +31,7 @@ import { SecretField } from './secret-field';
 
 type Section = 'details' | 'methods' | 'integration' | 'review';
 const SECTIONS: Section[] = ['details', 'methods', 'integration', 'review'];
-const LABEL: Record<Section, string> = { details: 'Partner details', methods: 'Payment methods', integration: 'Integration', review: 'Review' };
+const LABEL: Record<Section, string> = { details: 'Host details', methods: 'Payment methods', integration: 'Integration', review: 'Review' };
 const URL_RE = /^https?:\/\/[a-z0-9.-]+(:\d+)?(\/\S*)?$/i;
 
 interface Method {
@@ -41,8 +41,8 @@ interface Method {
 }
 
 /**
- * Partner setup (like a country application): sections on the left with their state, one section
- * at a time, Save, then Review. A draft partner is finished here; an existing partner is edited here.
+ * Host setup (like a country application): sections on the left with their state, one section
+ * at a time, Save, then Review. A draft host is finished here; an existing host is edited here.
  */
 @Component({
   selector: 'app-partner-setup',
@@ -52,12 +52,12 @@ interface Method {
   template: `
 <main class="page">
   <ol class="crumbs">
-    <li><a routerLink="/partners">Partners</a></li>
-    @if (d(); as x) {<li><a [routerLink]="['/partners', x.host.id]">{{ x.host.name }}</a></li>}
+    <li><a routerLink="/hosts">Hosts</a></li>
+    @if (d(); as x) {<li><a [routerLink]="['/hosts', x.host.id]">{{ x.host.name }}</a></li>}
     <li aria-current="page">Setup</li>
   </ol>
   @if (loadError(); as e) {
-    <div class="empty-state" role="alert"><div class="icon-tile"><app-icon name="alert-circle" /></div><h3>We couldn't load this partner</h3><p>{{ e }}</p><a class="btn" routerLink="/partners">Back to Partners</a></div>
+    <div class="empty-state" role="alert"><div class="icon-tile"><app-icon name="alert-circle" /></div><h3>We couldn't load this host</h3><p>{{ e }}</p><a class="btn" routerLink="/hosts">Back to Hosts</a></div>
   } @else if (d(); as x) {
     <div class="portal-head">
       <div>
@@ -66,7 +66,7 @@ interface Method {
       </div>
     </div>
     @if (created()) {<div class="alert success compact" role="status"><app-icon name="check-circle" /><div><strong>{{ x.host.id }} created as a draft.</strong> Add its payment methods and integration, then finish setup.</div></div>}
-    @if (!x.can.manage) {<div class="alert warning compact" role="status"><app-icon name="info" /><div>View only. Tech Ops sets up partners.</div></div>}
+    @if (!x.can.manage) {<div class="alert warning compact" role="status"><app-icon name="info" /><div>View only. Tech Ops sets up hosts.</div></div>}
 
     <div class="wizard">
       <nav class="steps" aria-label="Setup sections">
@@ -99,10 +99,10 @@ interface Method {
           @switch (section()) {
             @case ('details') {
               <div class="f-grid">
-                <div class="f-field"><label for="s-name">Partner name <span class="req">*</span></label><input id="s-name" class="f-input" maxlength="80" [class.invalid]="err('basic.name')" [value]="name()" (input)="name.set(v($event))" />@if (err('basic.name'); as m) {<p class="f-error">{{ m }}</p>}</div>
-                <div class="f-field"><label for="s-code">Partner code <span class="req">*</span></label><input id="s-code" class="f-input mono" maxlength="20" [class.invalid]="err('basic.hostCode')" [value]="code()" (input)="code.set(v($event).toUpperCase())" />@if (err('basic.hostCode'); as m) {<p class="f-error">{{ m }}</p>}</div>
-                <div class="f-field"><label for="s-type">Partner type <span class="req">*</span></label>
-                  <select id="s-type" class="f-input" [class.invalid]="err('basic.hostType')" (change)="type.set(v($event))"><option value="" [selected]="!type()">Select partner type</option>@for (t of types; track t.id) {<option [value]="t.id" [selected]="t.id === type()">{{ t.label }}</option>}</select>
+                <div class="f-field"><label for="s-name">Host name <span class="req">*</span></label><input id="s-name" class="f-input" maxlength="80" [class.invalid]="err('basic.name')" [value]="name()" (input)="name.set(v($event))" />@if (err('basic.name'); as m) {<p class="f-error">{{ m }}</p>}</div>
+                <div class="f-field"><label for="s-code">Host code <span class="req">*</span></label><input id="s-code" class="f-input mono" maxlength="20" [class.invalid]="err('basic.hostCode')" [value]="code()" (input)="code.set(v($event).toUpperCase())" />@if (err('basic.hostCode'); as m) {<p class="f-error">{{ m }}</p>}</div>
+                <div class="f-field"><label for="s-type">Host type <span class="req">*</span></label>
+                  <select id="s-type" class="f-input" [class.invalid]="err('basic.hostType')" (change)="type.set(v($event))"><option value="" [selected]="!type()">Select host type</option>@for (t of types; track t.id) {<option [value]="t.id" [selected]="t.id === type()">{{ t.label }}</option>}</select>
                   @if (err('basic.hostType'); as m) {<p class="f-error">{{ m }}</p>}</div>
                 <div class="f-field"><label for="s-country">Country of registration <span class="req">*</span></label>
                   <select id="s-country" class="f-input" [class.invalid]="err('basic.registrationCountry')" (change)="regCountry.set(v($event))"><option value="" [selected]="!regCountry()">Select country</option>@for (c of regCountries; track c.code) {<option [value]="c.code" [selected]="c.code === regCountry()">{{ c.name }}</option>}</select>
@@ -111,7 +111,7 @@ interface Method {
                 <div class="f-field"><label for="s-phone">Operations phone <span class="req">*</span></label><input id="s-phone" class="f-input" type="tel" maxlength="30" [class.invalid]="err('basic.contactPhone')" [value]="phone()" (input)="phone.set(v($event))" />@if (err('basic.contactPhone'); as m) {<p class="f-error">{{ m }}</p>}</div>
                 <div class="f-field"><label for="s-owner">Internal owner <span class="req">*</span></label><input id="s-owner" class="f-input" maxlength="80" [class.invalid]="err('basic.ownerTeam')" [value]="owner()" (input)="owner.set(v($event))" />@if (err('basic.ownerTeam'); as m) {<p class="f-error">{{ m }}</p>}</div>
                 <div class="f-field"><label for="s-esc">Escalation contact (optional)</label><input id="s-esc" class="f-input" maxlength="120" [value]="escalation()" (input)="escalation.set(v($event))" placeholder="Name, email or phone" /></div>
-                <div class="f-field full"><label for="s-desc">Description (optional)</label><input id="s-desc" class="f-input" maxlength="300" [value]="description()" (input)="description.set(v($event))" placeholder="What this partner does for Mobi" /></div>
+                <div class="f-field full"><label for="s-desc">Description (optional)</label><input id="s-desc" class="f-input" maxlength="300" [value]="description()" (input)="description.set(v($event))" placeholder="What this host does for Mobi" /></div>
                 <div class="f-field full"><label for="s-notes">Notes (optional)</label><textarea id="s-notes" class="f-input" rows="2" maxlength="1000" [value]="notes()" (input)="notes.set(v($event))"></textarea></div>
               </div>
             }
@@ -138,7 +138,7 @@ interface Method {
                 }
               </div>
               @if (err('capabilities'); as m) {<p class="f-error" role="alert">{{ m }}</p>}
-              <p class="f-hint">New methods start <strong>Available</strong>. Switch each one on or off later from the partner's page without changing the partner. Removing a method keeps its cost pricing history.</p>
+              <p class="f-hint">New methods start <strong>Available</strong>. Switch each one on or off later from the host's page without changing the host. Removing a method keeps its host pricing history.</p>
             }
 
             @case ('integration') {
@@ -149,7 +149,7 @@ interface Method {
                 <div class="f-field"><label for="i-name">Integration name <span class="req">*</span></label><input id="i-name" class="f-input" maxlength="80" [value]="iName()" (input)="iName.set(v($event))" placeholder="e.g. Mekong Pay Collections API" /></div>
                 <div class="f-field"><label for="i-env">Environment <span class="req">*</span></label>
                   <select id="i-env" class="f-input" (change)="env.set($any(v($event)))">@for (e of envs; track e) {<option [value]="e" [selected]="e === env()">{{ envLabel[e] }}</option>}</select>
-                  <p class="f-hint">A partner can be enabled only on Production.</p></div>
+                  <p class="f-hint">A host can be enabled only on Production.</p></div>
                 <div class="f-field"><label for="i-version">API version (optional)</label><input id="i-version" class="f-input" maxlength="20" [value]="apiVersion()" (input)="apiVersion.set(v($event))" /></div>
                 <div class="f-field full"><label for="i-url">API base URL <span class="req">*</span></label><input id="i-url" class="f-input mono" maxlength="300" [class.invalid]="err('integration.apiBaseUrl')" [value]="url()" (input)="url.set(v($event))" placeholder="https://api.partner.example/v1" />@if (err('integration.apiBaseUrl'); as m) {<p class="f-error">{{ m }}</p>}</div>
                 <div class="f-field"><label for="i-auth">Authentication <span class="req">*</span></label>
@@ -180,17 +180,17 @@ interface Method {
               <div class="f-grid pt-more">
                 <div class="f-field"><label for="i-timeout">Request timeout (seconds)</label><input id="i-timeout" class="f-input" inputmode="numeric" maxlength="3" [class.invalid]="err('integration.timeoutSeconds')" [value]="timeout()" (input)="timeout.set(v($event))" />@if (err('integration.timeoutSeconds'); as m) {<p class="f-error">{{ m }}</p>}</div>
                 <div class="f-field"><label for="i-conn">Callback URL, IP allowlist, ports</label><input id="i-conn" class="f-input" maxlength="500" [value]="conn()" (input)="conn.set(v($event))" /></div>
-                <div class="f-field"><label for="i-portal">Partner portal username (optional)</label><input id="i-portal" class="f-input" maxlength="80" [value]="portalUser()" (input)="portalUser.set(v($event))" autocomplete="off" /><p class="f-hint">Mobi's login to the partner's own portal.</p></div>
-                <div class="f-field"><span class="f-label">Partner portal password (optional)</span><app-secret-field [detail]="x" kind="portalPassword" label="Partner portal password" [compact]="true" (changed)="onSecret($event)" /></div>
+                <div class="f-field"><label for="i-portal">Host portal username (optional)</label><input id="i-portal" class="f-input" maxlength="80" [value]="portalUser()" (input)="portalUser.set(v($event))" autocomplete="off" /><p class="f-hint">Mobi's login to the host's own portal.</p></div>
+                <div class="f-field"><span class="f-label">Host portal password (optional)</span><app-secret-field [detail]="x" kind="portalPassword" label="Host portal password" [compact]="true" (changed)="onSecret($event)" /></div>
                 <div class="f-field full"><label for="i-notes">Integration notes (optional)</label><textarea id="i-notes" class="f-input" rows="2" maxlength="1000" [value]="iNotes()" (input)="iNotes.set(v($event))"></textarea></div>
               </div>
             }
 
             @case ('review') {
               @if (tried() && completeCount() < 3) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>Finish the sections marked missing before {{ x.host.status === 'draft' ? 'finishing setup' : 'saving' }}.</div></div>}
-              <section class="sheet-section"><h3>Partner details</h3>
+              <section class="sheet-section"><h3>Host details</h3>
                 <dl class="sheet-dl">
-                  <div><dt>Partner</dt><dd>{{ name() || '—' }} · <span class="mono">{{ code() || '—' }}</span></dd></div>
+                  <div><dt>Host</dt><dd>{{ name() || '—' }} · <span class="mono">{{ code() || '—' }}</span></dd></div>
                   <div><dt>Type · country</dt><dd>{{ type() ? typeLabel($any(type())) : '—' }} · {{ regCountry() ? cname(regCountry()) : '—' }}</dd></div>
                   <div><dt>Operations contact</dt><dd>{{ email() || '—' }}<span class="sub-line">{{ phone() }}</span></dd></div>
                   <div><dt>Internal owner</dt><dd>{{ owner() || '—' }}</dd></div>
@@ -211,7 +211,7 @@ interface Method {
                 </dl>
                 <button type="button" class="btn sm ghost" (click)="go('integration')">Edit</button>
               </section>
-              <div class="alert info compact" role="note"><app-icon name="info" /><div>@if (x.host.status === 'draft') {After setup the partner is <strong>Disabled</strong>. Next, set each payment method's <strong>cost pricing</strong> on the partner's page (FinOps approves it), then enable the partner and add it to routes.} @else {Saving updates the partner straight away. Cost pricing is changed on the partner's page.}</div></div>
+              <div class="alert info compact" role="note"><app-icon name="info" /><div>@if (x.host.status === 'draft') {After setup the host is <strong>Disabled</strong>. Next, set each payment method's <strong>host pricing</strong> on the host's page (FinOps approves it), then enable the host and add it to routes.} @else {Saving updates the host straight away. Host pricing is changed on the host's page.}</div></div>
             }
           }
         </div>
@@ -230,7 +230,7 @@ interface Method {
       </section>
     </div>
   } @else {
-    <div class="skeleton-rows" aria-busy="true" aria-label="Loading partner"><span></span><span></span><span></span></div>
+    <div class="skeleton-rows" aria-busy="true" aria-label="Loading host"><span></span><span></span><span></span></div>
   }
 </main>
   `,
@@ -246,9 +246,9 @@ export class PartnerSetup {
   protected readonly sections = SECTIONS;
   protected readonly label = LABEL;
   protected readonly hint: Record<Section, string> = {
-    details: 'Who the partner is and who to contact.',
-    methods: 'What the partner processes, per country. From each country’s catalogue.',
-    integration: 'How Mobi’s integration layer reaches the partner.',
+    details: 'Who the host is and who to contact.',
+    methods: 'What the host processes, per country. From each country’s catalogue.',
+    integration: 'How Mobi’s integration layer reaches the host.',
     review: 'Check everything before saving.',
   };
   protected readonly types = HOST_TYPES;
@@ -454,7 +454,7 @@ export class PartnerSetup {
     };
   }
 
-  /** Save the partner as it is now. A draft stays a draft until Finish setup. */
+  /** Save the host as it is now. A draft stays a draft until Finish setup. */
   protected async save(next: boolean) {
     const x = this.d();
     if (!x) return;
@@ -467,7 +467,7 @@ export class PartnerSetup {
     this.tried.set(true);
     if (this.completeCount() < 3) return;
     const wasDraft = this.d()?.host.status === 'draft';
-    if (await this.send(false)) void this.router.navigate(['/partners', this.id()], { queryParams: { saved: wasDraft ? 'setup' : 'edit' } });
+    if (await this.send(false)) void this.router.navigate(['/hosts', this.id()], { queryParams: { saved: wasDraft ? 'setup' : 'edit' } });
   }
 
   private async send(draft: boolean): Promise<boolean> {

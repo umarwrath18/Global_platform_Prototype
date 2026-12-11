@@ -139,7 +139,7 @@ export const DEMO_ACCOUNT_GUIDE: { loginId: string; scenario: string; portal?: '
   { loginId: 'MOBI-CS', scenario: 'Customer Support (Mei Ling Wong) · register merchants, setup and go-live, unblock merchant users · MFA on' },
   { loginId: 'TANJUNG-ADMIN', scenario: 'FinOps · MFA on' },
   { loginId: 'MOBI-SECURITY', scenario: 'Security Admin (Tech) · unblock and reset Mobi staff · MFA on' },
-  { loginId: 'MOBI-TECHOPS', scenario: 'Tech Ops · Partners, Routing, unblock merchant users · MFA on' },
+  { loginId: 'MOBI-TECHOPS', scenario: 'Tech Ops · Hosts, Routing, unblock merchant users · MFA on' },
   { loginId: 'MOBI-ADMIN', scenario: 'Prototype admin · can switch teams with "View as" · MFA on' },
   { loginId: 'TANJUNG-VIEWER', scenario: 'Viewer (Customer Support) · MFA on' },
   { loginId: 'LUMI-ADMIN', scenario: 'Account with no active countries · MFA not set up yet' },

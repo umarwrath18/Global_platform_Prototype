@@ -1,5 +1,9 @@
 # Partner Management (November 2026)
 
+> **Update (December 2026):** Partners are now called **Hosts** (`/hosts`). Host pricing and cashback
+> follow `pricing-engine-v1-host-pricing.md`. Customer Support submits pricing and FinOps approves it,
+> and Customer Support can also manage hosts. Where this page conflicts with that one, that one wins.
+
 Replaces Host Management. A **partner** is a payment provider Mobi connects to (bank, gateway,
 aggregator, e-wallet provider). One record holds who they are, what they process, how Mobi connects
 to them, what they charge Mobi (**cost pricing**) and where they sit in **routing**. Screens reuse

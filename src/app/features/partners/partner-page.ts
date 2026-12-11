@@ -18,7 +18,8 @@ import {
   PAYMENT_FLOW_LABEL,
 } from '../../core/hosts/hosts';
 import { countryName, ONBOARDING_COUNTRIES } from '../../core/merchants/onboarding-config';
-import { countryProducts, fmtDay, PricingDraft, pricingHeadline, pricingSummary, PricingVersion, ProductPricingView, techniqueLabel } from '../../core/merchants/products';
+import { countryProducts, fmtDay, PricingDraft, pricingHeadline, pricingSummary, PricingVersion, ProductPricingView, techniqueLabel, usdRateFor } from '../../core/merchants/products';
+import type { TierBasis } from '../../core/hosts/host-pricing';
 import { OverrideView, RouteView, RoutingResponse } from '../../core/routing/routing';
 import { RoutingApi } from '../../core/routing/routing-api.service';
 import { Icon } from '../../shared/icon';
@@ -28,6 +29,8 @@ import { availabilityTone, fmtWhen, statusTone } from '../hosts/host-ui';
 import { PricingEditor, PricingPreset } from '../products/pricing-editor';
 import { RouteSheet } from '../routing/route-sheet';
 import { SecretField } from './secret-field';
+import { CashbackSheet, EndPricingSheet, HostDecisionSheet, HostDecisionTarget, HostMethodRef } from './host-pricing-sheets';
+import { cashbackSummary, HostCashback } from '../../core/hosts/host-pricing';
 
 interface Row {
   cap: HostCapabilityView;
@@ -37,19 +40,19 @@ interface Row {
 }
 
 /**
- * A partner's page (like a merchant's): payment methods with their cost pricing and routing
- * position, routing, integration and credentials, partner details, the setup checklist and history.
+ * A host's page (like a merchant's): payment methods with their host pricing and routing
+ * position, routing, integration and credentials, host details, the setup checklist and history.
  */
 @Component({
   selector: 'app-partner-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Icon, SideSheet, HostActionSheet, PricingEditor, RouteSheet, SecretField],
+  imports: [RouterLink, Icon, SideSheet, HostActionSheet, PricingEditor, RouteSheet, SecretField, HostDecisionSheet, CashbackSheet, EndPricingSheet],
   styleUrls: ['../merchants/merchant-detail.scss', './partners.scss'],
   template: `
 <main class="page">
-  <ol class="crumbs"><li><a routerLink="/partners">Partners</a></li><li aria-current="page">{{ d()?.host?.name ?? id() }}</li></ol>
+  <ol class="crumbs"><li><a routerLink="/hosts">Hosts</a></li><li aria-current="page">{{ d()?.host?.name ?? id() }}</li></ol>
   @if (error(); as e) {
-    <div class="empty-state" role="alert"><div class="icon-tile"><app-icon name="alert-circle" /></div><h3>{{ notFound() ? 'Partner not found' : "We couldn't load this partner" }}</h3><p>{{ e }}</p><a class="btn" routerLink="/partners">Back to Partners</a></div>
+    <div class="empty-state" role="alert"><div class="icon-tile"><app-icon name="alert-circle" /></div><h3>{{ notFound() ? 'Host not found' : "We couldn't load this host" }}</h3><p>{{ e }}</p><a class="btn" routerLink="/hosts">Back to Hosts</a></div>
   } @else if (d(); as x) {
     @let h = x.host;
     <div class="portal-head">
@@ -60,9 +63,9 @@ interface Row {
       @if (x.can.manage) {
         <div class="actions">
           @if (h.status === 'draft') {
-            <a class="btn primary" [routerLink]="['/partners', h.id, 'setup']">Continue setup</a>
+            <a class="btn primary" [routerLink]="['/hosts', h.id, 'setup']">Continue setup</a>
           } @else {
-            <a class="btn" [routerLink]="['/partners', h.id, 'setup']"><app-icon name="edit" [size]="14" />Edit</a>
+            <a class="btn" [routerLink]="['/hosts', h.id, 'setup']"><app-icon name="edit" [size]="14" />Edit</a>
             @if (h.status === 'active') {
               <button type="button" class="btn" (click)="act.set('maintenance')">Maintenance</button>
               <button type="button" class="btn danger-outline" (click)="act.set('disable')">Disable</button>
@@ -81,17 +84,17 @@ interface Row {
     @if (savedNote(); as n) {<div class="alert success compact" role="status"><app-icon name="check-circle" /><div>{{ n }}</div></div>}
     @if (h.maintenance; as m) {<div class="alert warning compact" role="note"><app-icon name="clock" /><div><strong>Under maintenance</strong> since {{ when(m.since) }} by {{ m.by }}: {{ m.reason }}@if (m.until) { · expected end {{ when(m.until) }}}</div></div>}
     @if (h.status === 'disabled' && h.disabledReason) {<div class="alert info compact" role="note"><app-icon name="info" /><div><strong>Disabled.</strong> {{ h.disabledReason }}</div></div>}
-    @if (x.can.decidePricing && pendingCount()) {<div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div><strong>{{ pendingCount() }} cost pricing change{{ pendingCount() === 1 ? '' : 's' }} waiting for FinOps.</strong> Review them under Payment methods &amp; cost.</div></div>}
+    @if (x.can.decidePricing && pendingCount()) {<div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div><strong>{{ pendingCount() }} host pricing or cashback change{{ pendingCount() === 1 ? '' : 's' }} waiting for FinOps.</strong> Review them under Payment methods, pricing &amp; cashback.</div></div>}
 
     <div class="layout">
       <div class="col-main">
         <section class="panel-card" id="pricing">
-          <div class="panel-head"><div><h2>Payment methods &amp; cost</h2><p>What {{ h.name }} processes, what it charges Mobi, and where it sits in routing.</p></div>
-            @if (x.can.manage) {<a class="btn sm" [routerLink]="['/partners', h.id, 'setup']" [queryParams]="{ section: 'methods' }"><app-icon name="plus" [size]="14" />Add or remove methods</a>}</div>
+          <div class="panel-head"><div><h2>Payment methods, pricing &amp; cashback</h2><p>What {{ h.name }} processes, what it charges Mobi, the cashback it gives Mobi, and where it sits in routing. <a routerLink="/hosts/pricing" [queryParams]="{ host: h.id }">All host pricing</a></p></div>
+            @if (x.can.manage) {<a class="btn sm" [routerLink]="['/hosts', h.id, 'setup']" [queryParams]="{ section: 'methods' }"><app-icon name="plus" [size]="14" />Add or remove methods</a>}</div>
           @if (rows().length) {
             <div class="table-wrap">
               <table class="data-table pt-table">
-                <thead><tr><th scope="col">Payment method</th><th scope="col">Cost to Mobi</th><th scope="col">Routing</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+                <thead><tr><th scope="col">Payment method</th><th scope="col">Host pricing</th><th scope="col">Cashback</th><th scope="col">Routing</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
                 <tbody>
                   @for (r of rows(); track r.cap.id) {
                     <tr>
@@ -105,20 +108,42 @@ interface Row {
                           <span class="status warning">Not set</span>
                         }
                         @if (r.cost.scheduled && r.cost.current; as _) {<span class="sub-line">Next: {{ head(r.cost.scheduled!) }} from {{ day(r.cost.scheduled!.startDate) }}</span>}
-                        @if (r.cost.pending; as p) {<span class="sub-line warn-text">Waiting for FinOps: {{ head(p) }} from {{ day(p.startDate) }}</span>}
+                        @if (r.cost.endsOn; as e) {<span class="sub-line warn-text">Ends: none from {{ day(e) }}</span>}
+                        @if (r.cost.pending; as p) {<span class="sub-line warn-text">Waiting for FinOps: {{ p.enabled === false ? 'end pricing' : head(p) }} from {{ day(p.startDate) }}</span>}
+                        @if (x.can.decidePricing && r.cost.pending) {<button type="button" class="btn sm primary pt-inline" (click)="decideFor.set({ ref: ref(r), target: { item: 'pricing', v: r.cost.pending! } })">Review</button>}
+                        @if (x.can.editPricing) {
+                          <span class="pt-links">
+                            @if (r.cost.pending) {
+                              <button type="button" class="link-button" (click)="withdraw(r.cost.pending!)" [disabled]="busy()">Withdraw</button>
+                            } @else {
+                              <button type="button" class="link-button" (click)="openCost(r)">{{ r.cost.current || r.cost.scheduled ? 'Change' : 'Set pricing' }}</button>
+                              @if (r.cost.current && !r.cost.endsOn) {<button type="button" class="link-button" (click)="endFor.set({ ref: ref(r), v: r.cost.current! })">End pricing</button>}
+                            }
+                          </span>
+                        }
+                      </td>
+                      <td class="pt-wrap">
+                        @let cb = r.cost.cashback;
+                        @if (cb.current; as c) {<span class="pt-cost">{{ cbText(c) }}</span><span class="sub-line">{{ cbType(c) }} · v{{ c.version }} · from {{ day(c.startDate) }}{{ c.endDate ? ' to ' + day(c.endDate) : '' }}</span>}
+                        @else if (cb.scheduled; as c) {<span class="pt-cost">{{ cbText(c) }}</span><span class="sub-line">Starts {{ day(c.startDate) }}</span>}
+                        @else {<span class="muted">None</span>}
+                        @if (cb.pending; as p) {<span class="sub-line warn-text">Waiting for FinOps: {{ p.enabled ? cbText(p) : 'turn off' }} from {{ day(p.startDate) }}</span>}
+                        @if (x.can.decidePricing && cb.pending) {<button type="button" class="btn sm primary pt-inline" (click)="decideFor.set({ ref: ref(r), target: { item: 'cashback', v: cb.pending! } })">Review</button>}
+                        @if (x.can.editPricing) {
+                          <span class="pt-links">
+                            @if (cb.pending) {
+                              <button type="button" class="link-button" (click)="withdrawCashback(cb.pending!)" [disabled]="busy()">Withdraw</button>
+                            } @else {
+                              <button type="button" class="link-button" (click)="cashbackFor.set({ ref: ref(r), editOf: cb.current ?? cb.scheduled, off: false })">{{ cb.current || cb.scheduled ? 'Change' : 'Set cashback' }}</button>
+                              @if (cb.current; as c) {<button type="button" class="link-button" (click)="cashbackFor.set({ ref: ref(r), editOf: c, off: true })">Turn off</button>}
+                            }
+                          </span>
+                        }
                       </td>
                       <td class="pt-wrap">{{ r.routing }}</td>
                       <td>
                         <div class="row-actions">
-                          @if (r.cost.pending && x.can.decidePricing) {
-                            <button type="button" class="btn sm primary" (click)="review.set({ v: r.cost.pending!, row: r })">Review</button>
-                          }
                           @if (x.can.manage) {
-                            @if (r.cost.pending) {
-                              <button type="button" class="btn sm" (click)="withdraw(r.cost.pending!)" [disabled]="busy()">Withdraw</button>
-                            } @else {
-                              <button type="button" class="btn sm" (click)="openCost(r)">{{ r.cost.current || r.cost.scheduled ? 'Change cost' : 'Set cost' }}</button>
-                            }
                             @if (r.cap.availabilityStatus === 'disabled') {
                               <button type="button" class="btn sm" (click)="setAvail(r.cap, 'available')" [disabled]="busy()">Switch on</button>
                             } @else {
@@ -132,9 +157,9 @@ interface Row {
                 </tbody>
               </table>
             </div>
-            <p class="pt-foot">Cost pricing uses the same models and rules as merchant pricing. FinOps approves every change; the cost in effect stays until then. Switching a method off never changes the partner's status.</p>
+            <p class="pt-foot">Customer Support submits host pricing and cashback; FinOps approves every change, and what is in effect stays until then. Cashback is kept apart from host pricing. Switching a method off never changes the host's status.</p>
           } @else {
-            <div class="empty-state"><h3>No payment methods yet</h3>@if (x.can.manage) {<a class="btn primary" [routerLink]="['/partners', h.id, 'setup']" [queryParams]="{ section: 'methods' }">Add payment methods</a>}</div>
+            <div class="empty-state"><h3>No payment methods yet</h3>@if (x.can.manage) {<a class="btn primary" [routerLink]="['/hosts', h.id, 'setup']" [queryParams]="{ section: 'methods' }">Add payment methods</a>}</div>
           }
         </section>
 
@@ -161,7 +186,7 @@ interface Row {
         </section>
 
         <section class="panel-card">
-          <div class="panel-head"><div><h2>Integration</h2><p>How Mobi's integration layer reaches {{ h.name }}.</p></div>@if (x.can.manage) {<a class="btn sm" [routerLink]="['/partners', h.id, 'setup']" [queryParams]="{ section: 'integration' }"><app-icon name="edit" [size]="14" />Edit</a>}</div>
+          <div class="panel-head"><div><h2>Integration</h2><p>How Mobi's integration layer reaches {{ h.name }}.</p></div>@if (x.can.manage) {<a class="btn sm" [routerLink]="['/hosts', h.id, 'setup']" [queryParams]="{ section: 'integration' }"><app-icon name="edit" [size]="14" />Edit</a>}</div>
           <div class="panel-body">
             @if (x.integration; as i) {
               <dl class="kv">
@@ -170,14 +195,14 @@ interface Row {
                 <div><dt>Authentication</dt><dd>{{ i.authenticationType ? authLabel[i.authenticationType] : '—' }}</dd></div>
                 <div class="wide"><dt>API base URL</dt><dd class="mono truncate" [title]="i.apiBaseUrl">{{ i.apiBaseUrl || '—' }}</dd></div>
                 <div><dt>Details</dt><dd>@if (i.missing.length) {<span class="status warning">Incomplete</span><span class="sub-line">Missing: {{ i.missing.join(', ') }}</span>} @else {<span class="status success">Complete</span>}</dd></div>
-                <div><dt>Partner portal login</dt><dd>{{ i.portalUsername || '—' }}</dd></div>
+                <div><dt>Host portal login</dt><dd>{{ i.portalUsername || '—' }}</dd></div>
               </dl>
               <div class="pt-secrets">
                 @if (i.authenticationType === 'api_key' || i.authenticationType === 'api_key_secret' || i.authenticationType === 'oauth2') {
                   <app-secret-field [detail]="x" kind="apiKey" [label]="i.authenticationType === 'oauth2' ? 'Client secret' : 'API key'" (changed)="onChanged($event, 'Credential saved. It will not be shown again.')" />
                 }
                 @if (i.authenticationType === 'api_key_secret') {<app-secret-field [detail]="x" kind="secretKey" label="Secret key" (changed)="onChanged($event, 'Credential saved. It will not be shown again.')" />}
-                <app-secret-field [detail]="x" kind="portalPassword" label="Partner portal password" (changed)="onChanged($event, 'Credential saved. It will not be shown again.')" />
+                <app-secret-field [detail]="x" kind="portalPassword" label="Host portal password" (changed)="onChanged($event, 'Credential saved. It will not be shown again.')" />
               </div>
             } @else {
               <p class="muted">No integration details yet.</p>
@@ -186,11 +211,11 @@ interface Row {
         </section>
 
         <section class="panel-card">
-          <div class="panel-head"><div><h2>Partner details</h2><p>Who {{ h.name }} is and who to contact.</p></div>@if (x.can.manage) {<a class="btn sm" [routerLink]="['/partners', h.id, 'setup']"><app-icon name="edit" [size]="14" />Edit</a>}</div>
+          <div class="panel-head"><div><h2>Host details</h2><p>Who {{ h.name }} is and who to contact.</p></div>@if (x.can.manage) {<a class="btn sm" [routerLink]="['/hosts', h.id, 'setup']"><app-icon name="edit" [size]="14" />Edit</a>}</div>
           <div class="panel-body">
             <dl class="kv">
-              <div><dt>Partner code</dt><dd class="mono">{{ h.hostCode }}</dd></div>
-              <div><dt>Partner type</dt><dd>{{ typeLabel(h.hostType) }}</dd></div>
+              <div><dt>Host code</dt><dd class="mono">{{ h.hostCode }}</dd></div>
+              <div><dt>Host type</dt><dd>{{ typeLabel(h.hostType) }}</dd></div>
               <div><dt>Country of registration</dt><dd>{{ h.registrationCountry ? cname(h.registrationCountry) : '—' }}</dd></div>
               <div><dt>Operations email</dt><dd class="truncate" [title]="h.contactEmail">{{ h.contactEmail || '—' }}</dd></div>
               <div><dt>Operations phone</dt><dd>{{ h.contactPhone || '—' }}</dd></div>
@@ -205,7 +230,7 @@ interface Row {
 
       <aside class="col-side">
         <section class="panel-card">
-          <div class="panel-head"><div><h2>Setup checklist</h2><p>{{ h.status === 'active' || h.status === 'maintenance' ? 'Everything a live partner needs.' : 'All of these before it can be enabled.' }}</p></div></div>
+          <div class="panel-head"><div><h2>Setup checklist</h2><p>{{ h.status === 'active' || h.status === 'maintenance' ? 'Everything a live host needs.' : 'All of these before it can be enabled.' }}</p></div></div>
           <div class="panel-body">
             <ul class="pt-check">
               @for (c of h.checklist; track c.id) {<li [class.done]="c.done"><app-icon [name]="c.done ? 'check-circle' : 'alert-circle'" [size]="16" /><span>{{ c.label }}</span></li>}
@@ -226,35 +251,16 @@ interface Row {
 
     @if (act(); as a) {<app-host-action-sheet [detail]="x" [action]="a" (done)="onChanged($event.detail, $event.message)" (closed)="act.set(null)" />}
     @if (costFor(); as c) {
-      <app-side-sheet size="editor" label="Cost pricing editor" (dismiss)="ed.requestClose()">
+      <app-side-sheet size="editor" label="Host pricing editor" (dismiss)="ed.requestClose()">
         <app-pricing-editor #ed [view]="c.view" [preset]="c.preset" variant="cost" [costSubmit]="c.submit" (saved)="onCostSaved()" (closed)="costFor.set(null)" />
       </app-side-sheet>
     }
-    @if (review(); as rv) {
-      <app-side-sheet [label]="'Review cost pricing'" (dismiss)="closeReview()">
-        <header class="sheet-head">
-          <div class="sheet-titles"><p class="sheet-eyebrow">FinOps · Partner cost pricing</p><h2 class="sheet-title">Review {{ rv.row.cap.paymentMethodName }} cost</h2><p class="sheet-sub">{{ h.name }} · {{ rv.row.cap.countryName }} · v{{ rv.v.version }}</p></div>
-          <button type="button" class="sheet-close" (click)="closeReview()" aria-label="Close"><app-icon name="x" [size]="18" /></button>
-        </header>
-        <div class="sheet-body">
-          <div class="pt-compare">
-            <div><span class="hero-label">In effect now</span>@if (rv.row.cost.current; as c) {<p class="hero-value">{{ head(c) }}</p><p class="hero-sub">{{ summary(c) }}</p>} @else {<p class="hero-value">None</p>}</div>
-            <div class="new"><span class="hero-label">Proposed · from {{ day(rv.v.startDate) }}</span><p class="hero-value">{{ head(rv.v) }}</p><p class="hero-sub">{{ summary(rv.v) }}</p></div>
-          </div>
-          <dl class="sheet-dl"><div><dt>Submitted</dt><dd>{{ when(rv.v.createdAt) }} · {{ rv.v.createdBy }}</dd></div><div><dt>Model</dt><dd>{{ techLabel(rv.v.technique) }}</dd></div><div><dt>Effective</dt><dd>{{ day(rv.v.startDate) }}{{ rv.v.endDate ? ' to ' + day(rv.v.endDate) : ' onwards' }}</dd></div></dl>
-          <div class="f-field"><label for="rv-reason">Reason <span class="muted">(required to reject)</span></label><textarea id="rv-reason" class="f-input" rows="3" maxlength="1000" [value]="reason()" (input)="reason.set($any($event.target).value)"></textarea></div>
-          @if (reviewError(); as e) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>}
-        </div>
-        <footer class="sheet-foot">
-          <span class="sheet-foot-note">The cost in effect stays until you approve.</span>
-          <button type="button" class="btn danger-outline" (click)="decide('reject')" [disabled]="busy()">Reject</button>
-          <button type="button" class="btn primary" (click)="decide('approve')" [disabled]="busy()">@if (busy()) {<span class="spinner" aria-hidden="true"></span>}Approve</button>
-        </footer>
-      </app-side-sheet>
-    }
+    @if (decideFor(); as df) {<app-host-decision-sheet [ref]="df.ref" [target]="df.target" (done)="onPricingDone($event); decideFor.set(null)" (closed)="decideFor.set(null)" />}
+    @if (cashbackFor(); as cf) {<app-cashback-sheet [ref]="cf.ref" [editOf]="cf.editOf" [turnOff]="cf.off" [today]="x.today" (done)="onPricingDone($event); cashbackFor.set(null)" (closed)="cashbackFor.set(null)" />}
+    @if (endFor(); as ef) {<app-end-pricing-sheet [ref]="ef.ref" [version]="ef.v" [today]="x.today" (done)="onPricingDone($event); endFor.set(null)" (closed)="endFor.set(null)" />}
     @if (routeSheet(); as r) {<app-route-sheet [view]="r" (done)="onRouteSaved()" (closed)="routeSheet.set(null)" />}
   } @else {
-    <div class="skeleton-rows" aria-busy="true" aria-label="Loading partner"><span></span><span></span><span></span><span></span></div>
+    <div class="skeleton-rows" aria-busy="true" aria-label="Loading host"><span></span><span></span><span></span><span></span></div>
   }
 </main>
   `,
@@ -288,18 +294,20 @@ export class PartnerPage {
   protected readonly toast = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly act = signal<HostAction | null>(null);
-  protected readonly costFor = signal<{ view: ProductPricingView; preset: PricingPreset; submit: (draft: PricingDraft, editOf: string | null) => Promise<PricingVersion> } | null>(null);
-  protected readonly review = signal<{ v: CostVersion; row: Row } | null>(null);
-  protected readonly reason = signal('');
-  protected readonly reviewError = signal<string | null>(null);
+  protected readonly costFor = signal<{ view: ProductPricingView; preset: PricingPreset; submit: (draft: PricingDraft, editOf: string | null, extra: { tierBasis: TierBasis | null }) => Promise<PricingVersion> } | null>(null);
+  protected readonly decideFor = signal<{ ref: HostMethodRef; target: HostDecisionTarget } | null>(null);
+  protected readonly cashbackFor = signal<{ ref: HostMethodRef; editOf: HostCashback | null; off: boolean } | null>(null);
+  protected readonly endFor = signal<{ ref: HostMethodRef; v: CostVersion } | null>(null);
+  protected readonly cbText = (c: HostCashback) => cashbackSummary(c);
+  protected readonly cbType = (c: HostCashback) => (c.type === 'conditional' ? 'Conditional' : 'Unconditional');
   protected readonly routeSheet = signal<RouteView | null>(null);
   protected readonly historyCount = signal(12);
 
   protected readonly savedNote = computed(() => {
     const s = this.params().get('saved');
-    return s === 'setup' ? 'Setup finished. Next: set cost pricing for each payment method (FinOps approves it), then enable the partner.' : s === 'edit' ? 'Changes saved.' : null;
+    return s === 'setup' ? 'Setup finished. Next: set host pricing for each payment method (FinOps approves it), then enable the host.' : s === 'edit' ? 'Changes saved.' : null;
   });
-  protected readonly pendingCount = computed(() => (this.d()?.methodCosts ?? []).filter((c) => c.pending).length);
+  protected readonly pendingCount = computed(() => (this.d()?.methodCosts ?? []).reduce((n, c) => n + (c.pending ? 1 : 0) + (c.cashback.pending ? 1 : 0), 0));
   protected readonly routingManage = computed(() => !!this.routing()?.can.manage);
 
   private readonly myRouteViews = computed(() => {
@@ -314,7 +322,7 @@ export class PartnerPage {
       const rt = view.route;
       const i = rt ? rt.hosts.findIndex((h) => h.hostId === id) : -1;
       const opt = view.options.find((o) => o.hostId === id);
-      const others = (rt?.hosts ?? []).map((h) => view.options.find((o) => o.hostId === h.hostId)?.name ?? 'Removed partner');
+      const others = (rt?.hosts ?? []).map((h) => view.options.find((o) => o.hostId === h.hostId)?.name ?? 'Removed host');
       let badge = '—';
       let text = 'No route yet for this method.';
       let warn = false;
@@ -349,7 +357,7 @@ export class PartnerPage {
     if (!x) return [];
     const routes = this.myRoutes();
     return x.capabilities.map((cap) => {
-      const cost = x.methodCosts.find((c) => c.country === cap.countryCode && c.methodCode === cap.paymentMethodCode) ?? { country: cap.countryCode, methodCode: cap.paymentMethodCode, current: null, scheduled: null, pending: null };
+      const cost = x.methodCosts.find((c) => c.country === cap.countryCode && c.methodCode === cap.paymentMethodCode) ?? { country: cap.countryCode, methodCode: cap.paymentMethodCode, current: null, scheduled: null, pending: null, endsOn: null, cashback: { current: null, scheduled: null, pending: null } };
       const r = routes.find((y) => y.view.country === cap.countryCode && y.view.methodCode === cap.paymentMethodCode);
       return {
         cap,
@@ -397,7 +405,7 @@ export class PartnerPage {
     if (!x || this.busy()) return;
     this.busy.set(true);
     try {
-      this.onChanged(await this.api.setAvailability(x.host.id, cap.id, to), to === 'disabled' ? `${cap.paymentMethodName} switched off; the partner is unchanged` : `${cap.paymentMethodName} switched on`);
+      this.onChanged(await this.api.setAvailability(x.host.id, cap.id, to), to === 'disabled' ? `${cap.paymentMethodName} switched off; the host is unchanged` : `${cap.paymentMethodName} switched on`);
     } catch (e) {
       this.flash(toHostError(e).message ?? "We couldn't change the payment method.");
     } finally {
@@ -405,7 +413,7 @@ export class PartnerPage {
     }
   }
 
-  /** Opens the merchant pricing editor in cost mode, scoped to this partner and the method's country. */
+  /** Opens the merchant pricing editor in cost mode, scoped to this host and the method's country. */
   protected openCost(r: Row) {
     const x = this.d()!;
     const country = r.cap.countryCode;
@@ -419,12 +427,12 @@ export class PartnerPage {
       status: 'operational', mode: 'change', suspended: false, notice: '', inferred: false, methods,
       config: { applicationId: `${x.host.id}:${country}`, products: methods.map((m) => ({ methodCode: m.code, flow: m.flow, enabled: true })), settlement: {}, revision: 0, savedAt: null, savedBy: null },
       versions, charges: [], subMerchants: [], gaps: [], gapCount: 0, can: { editProducts: false, editPricing: true, decidePricing: false, deactivate: false }, productsMessage: null, pricingMessage: null,
-      usdRate: 1, usdRateInfo: null, today: x.today, now: Date.now(),
+      usdRate: usdRateFor(cfg.currency, x.today)?.rate ?? 1, usdRateInfo: usdRateFor(cfg.currency, x.today), today: x.today, now: Date.now(),
     };
     this.costFor.set({
       view,
       preset: { flow: r.cap.paymentFlow, methodCode: r.cap.paymentMethodCode, editOf: editOf?.id ?? null },
-      submit: (draft, edit) => this.api.setCost(x.host.id, country, draft, edit),
+      submit: (draft, edit, extra) => this.api.setCost(x.host.id, country, draft, edit, extra),
     });
   }
 
@@ -434,12 +442,12 @@ export class PartnerPage {
   }
 
   protected async withdraw(v: CostVersion) {
-    if (!confirm(`Withdraw cost pricing v${v.version}? The cost in effect stays as it is.`)) return;
+    if (!confirm(`Withdraw host pricing v${v.version}? The cost in effect stays as it is.`)) return;
     this.busy.set(true);
     try {
       await this.api.cancelCost(this.id(), v.id);
       this.d.set(await this.api.detail(this.id()));
-      this.flash(`Cost pricing v${v.version} withdrawn`);
+      this.flash(`Host pricing v${v.version} withdrawn`);
     } catch (e) {
       this.flash(toHostError(e).message ?? "We couldn't withdraw it.");
     } finally {
@@ -447,27 +455,25 @@ export class PartnerPage {
     }
   }
 
-  protected closeReview() {
-    if (this.busy()) return;
-    this.review.set(null);
-    this.reason.set('');
-    this.reviewError.set(null);
+  protected ref(r: Row): HostMethodRef {
+    const x = this.d()!;
+    return { hostId: x.host.id, hostName: x.host.name, country: r.cap.countryCode, countryName: r.cap.countryName, currency: ONBOARDING_COUNTRIES[r.cap.countryCode]?.currency ?? '', flow: r.cap.paymentFlow, methodCode: r.cap.paymentMethodCode, methodName: r.cap.paymentMethodName, cost: r.cost };
   }
 
-  protected async decide(decision: 'approve' | 'reject') {
-    const rv = this.review();
-    if (!rv) return;
-    if (decision === 'reject' && this.reason().trim().length < 5) return this.reviewError.set('Give the reason for rejecting (at least 5 characters).');
+  protected async onPricingDone(message: string) {
+    this.d.set(await this.api.detail(this.id()));
+    this.flash(message);
+  }
+
+  protected async withdrawCashback(c: HostCashback) {
+    if (!confirm(`Withdraw cashback v${c.version}? The cashback in effect stays as it is.`)) return;
     this.busy.set(true);
-    this.reviewError.set(null);
     try {
-      await this.api.decideCost(this.id(), rv.v.id, decision, this.reason().trim());
-      this.busy.set(false);
-      this.closeReview();
+      await this.api.cancelCashback(this.id(), c.id);
       this.d.set(await this.api.detail(this.id()));
-      this.flash(decision === 'approve' ? `${rv.row.cap.paymentMethodName} cost v${rv.v.version} approved` : `${rv.row.cap.paymentMethodName} cost v${rv.v.version} rejected; the cost in effect is unchanged`);
+      this.flash(`Cashback v${c.version} withdrawn`);
     } catch (e) {
-      this.reviewError.set(toHostError(e).message ?? "We couldn't record the decision.");
+      this.flash(toHostError(e).message ?? "We couldn't withdraw it.");
     } finally {
       this.busy.set(false);
     }

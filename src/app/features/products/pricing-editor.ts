@@ -31,6 +31,7 @@ import {
   groupMethods,
 } from '../../core/merchants/products';
 import { countryName } from '../../core/merchants/onboarding-config';
+import { TIER_BASIS_LABEL, TierBasis, validateHostTiers } from '../../core/hosts/host-pricing';
 import { Icon } from '../../shared/icon';
 import { DecimalPipe } from '@angular/common';
 
@@ -78,10 +79,10 @@ export class PricingEditor implements OnInit, AfterViewInit {
   /** `mid`: from Product & Payment Config (§8.5). `merchant`: from Merchant Pricing (§7.4). Both open in a side sheet. */
   readonly variant = input<'mid' | 'merchant' | 'cost'>('mid');
   /**
-   * Partner cost pricing (variant 'cost'): saves through this instead of merchant pricing. Same
+   * Host pricing (variant 'cost'): saves through this instead of merchant pricing. Same
    * models, rules and calculator; no sub-merchants or secondary charges; FinOps approves.
    */
-  readonly costSubmit = input<((draft: PricingDraft, editOf: string | null) => Promise<PricingVersion>) | null>(null);
+  readonly costSubmit = input<((draft: PricingDraft, editOf: string | null, extra: { tierBasis: TierBasis | null }) => Promise<PricingVersion>) | null>(null);
   readonly saved = output<{ version: PricingVersion; view: ProductPricingView }>();
   readonly closed = output<void>();
 
@@ -107,10 +108,10 @@ export class PricingEditor implements OnInit, AfterViewInit {
   protected readonly codeError = signal<string | null>(null);
   private readonly codePrompt = viewChild(CodePrompt);
   protected readonly day = displayDate;
-  protected readonly eyebrow = computed(() => (this.variant() === 'cost' ? 'Partner cost pricing · what the partner charges Mobi' : this.variant() === 'merchant' ? 'Merchant Pricing' : 'Product & Payment Config'));
+  protected readonly eyebrow = computed(() => (this.variant() === 'cost' ? 'Host pricing · what the host charges Mobi' : this.variant() === 'merchant' ? 'Merchant Pricing' : 'Product & Payment Config'));
   protected readonly cost = computed(() => this.variant() === 'cost');
   /** Who the pricing is for, in scope lists. */
-  protected readonly party = computed(() => (this.cost() ? 'Partner' : 'Merchant'));
+  protected readonly party = computed(() => (this.cost() ? 'Host' : 'Merchant'));
 
   // Scope
   protected readonly flow = signal<ProductFlow>('payin');
@@ -127,6 +128,9 @@ export class PricingEditor implements OnInit, AfterViewInit {
   protected readonly minimumFee = signal('0');
   protected readonly currency = signal('');
   protected readonly volumePeriod = signal<VolumePeriod>('monthly');
+  /** Host pricing (cost mode): every Volume-Based tier is a percentage or a fixed fee, never both. */
+  protected readonly tierBasis = signal<TierBasis>('percentage');
+  protected readonly tierBases = Object.entries(TIER_BASIS_LABEL) as [TierBasis, string][];
   protected readonly tiers = signal<{ min: string; max: string; mdr: string; fee: string }[]>([]);
   protected readonly startDate = signal('');
   protected readonly endChecked = signal(false);
@@ -158,7 +162,7 @@ export class PricingEditor implements OnInit, AfterViewInit {
   protected readonly subtitle = computed(() => (this.cost() ? `${this.view().merchantName} · ${countryName(this.view().country)}` : `${this.view().merchantName} - ${this.view().mid ? `MID ${this.view().mid}` : this.view().applicationId}`));
   protected readonly title = computed(() =>
     this.cost()
-      ? this.editing() ? `Change cost pricing (new version of v${this.editing()!.version})` : 'Set cost pricing'
+      ? this.editing() ? `Change host pricing (new version of v${this.editing()!.version})` : 'Set host pricing'
       : this.editing() ? `Edit Pricing (new version of v${this.editing()!.version})` : 'Configure Primary Pricing',
   );
   protected readonly settlement = computed(() => (this.flow() === 'payin' ? (this.view().config.settlement[this.methodCode()] ?? null) : null));
@@ -178,8 +182,16 @@ export class PricingEditor implements OnInit, AfterViewInit {
       mdrPct: t === 'variable_rate' || t === 'variable_plus_fixed' || t === 'higher_of' ? (n(this.mdr()) ?? NaN) : null,
       fixedFee: t === 'fixed_fee' || t === 'variable_plus_fixed' ? (n(this.fixedFee()) ?? NaN) : null,
       minimumFee: t === 'variable_rate' || t === 'higher_of' ? (n(this.minimumFee()) ?? 0) : null,
-      volumePeriod: t === 'volume_based' ? this.volumePeriod() : null,
-      tiers: t === 'volume_based' ? this.tiers().map((x) => ({ minVolume: n(x.min) ?? NaN, maxVolume: n(x.max), mdrPct: n(x.mdr) ?? NaN, fixedFee: n(x.fee) ?? 0 })) : null,
+      volumePeriod: t === 'volume_based' ? (this.cost() ? 'monthly' : this.volumePeriod()) : null,
+      tiers:
+        t !== 'volume_based'
+          ? null
+          : this.tiers().map((x) => {
+              const tier = { minVolume: n(x.min) ?? NaN, maxVolume: n(x.max), mdrPct: n(x.mdr) ?? NaN, fixedFee: n(x.fee) ?? 0 };
+              // Host tiers carry one basis only: the other field is 0.
+              if (this.cost()) return this.tierBasis() === 'percentage' ? { ...tier, fixedFee: 0 } : { ...tier, mdrPct: 0, fixedFee: n(x.fee) ?? NaN };
+              return tier;
+            }),
       historical: null,
       startDate: this.startDate(),
       endDate: this.endChecked() ? this.endDate() || null : null,
@@ -220,7 +232,7 @@ export class PricingEditor implements OnInit, AfterViewInit {
   protected volumePeriodLabel(p: VolumePeriod | null) {
     return p ? VOLUME_PERIOD_LABEL[p] : 'Monthly';
   }
-  protected readonly appliesTo = computed(() => (this.cost() ? 'Every payment Mobi sends through this partner' : (this.subName() ?? 'Master Merchant')));
+  protected readonly appliesTo = computed(() => (this.cost() ? 'Every payment Mobi sends through this host' : (this.subName() ?? 'Master Merchant')));
   /** Volume tiers as table rows; the one the calculator lands in is marked. */
   protected readonly tierRows = computed(() => {
     const vol = n(this.calcVolume()) ?? 0;
@@ -288,6 +300,8 @@ export class PricingEditor implements OnInit, AfterViewInit {
     if (e.fixedFee !== null) this.fixedFee.set(String(e.usd ? e.usd.fixedFeeUsd : e.fixedFee));
     if (e.minimumFee !== null) this.minimumFee.set(String(e.minimumFee));
     if (e.volumePeriod) this.volumePeriod.set(e.volumePeriod);
+    const basis = (e as PricingVersion & { tierBasis?: TierBasis | null }).tierBasis;
+    if (basis) this.tierBasis.set(basis);
     if (e.tiers) this.tiers.set(e.tiers.map((t) => ({ min: String(t.minVolume), max: t.maxVolume === null ? '' : String(t.maxVolume), mdr: String(t.mdrPct), fee: String(t.fixedFee) })));
     if (e.endDate) {
       this.endChecked.set(true);
@@ -384,7 +398,8 @@ export class PricingEditor implements OnInit, AfterViewInit {
 
   /** Step 3 → 4: validation box, then the overlap check (§7.4). */
   private checkRules(): boolean {
-    const issues: DraftIssue[] = validatePrimary(this.draft(), this.endChecked());
+    let issues: DraftIssue[] = validatePrimary(this.draft(), this.endChecked());
+    if (this.cost() && this.technique() === 'volume_based') issues = [...issues.filter((i) => i.field !== 'tiers'), ...validateHostTiers(this.draft().tiers ?? [], this.tierBasis())];
     if (this.startDate() && this.startDate() < this.view().today) issues.push({ field: 'startDate', message: "Start date can't be in the past" });
     this.errors.set([...new Set(issues.map((i) => i.message))]);
     if (issues.length) return false;
@@ -424,7 +439,7 @@ export class PricingEditor implements OnInit, AfterViewInit {
     try {
       const submit = this.costSubmit();
       if (submit) {
-        const version = await submit(this.draft(), this.editing()?.id ?? null);
+        const version = await submit(this.draft(), this.editing()?.id ?? null, { tierBasis: this.technique() === 'volume_based' ? this.tierBasis() : null });
         this.done.set(version);
         this.saved.emit({ version, view: this.view() });
         return;

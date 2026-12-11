@@ -202,12 +202,22 @@
 
             @if (t === 'volume_based') {
               <div class="f-row">
+                @if (cost()) {
+                  <div class="f-field">
+                    <label for="pe-basis">Tier basis <span class="req">*</span></label>
+                    <select id="pe-basis" class="f-input" (change)="tierBasis.set($any($event.target).value)">
+                      @for (b of tierBases; track b[0]) {<option [value]="b[0]" [selected]="b[0] === tierBasis()">{{ b[1] }}</option>}
+                    </select>
+                    <p class="f-hint">Volume = the host's calendar-month GPV for this method. From is exclusive, To inclusive; the first tier starts at 0.</p>
+                  </div>
+                } @else {
                 <div class="f-field">
                   <label for="pe-vp">Volume Period</label>
                   <select id="pe-vp" class="f-input" (change)="volumePeriod.set($any($event.target).value)">
                     @for (p of volumePeriods; track p[0]) {<option [value]="p[0]" [selected]="p[0] === volumePeriod()">{{ p[1] }}</option>}
                   </select>
                 </div>
+                }
                 <div class="f-field"><span class="f-label">Currency</span><p class="f-static">{{ local() }}</p></div>
               </div>
               <fieldset class="tiers">
@@ -215,10 +225,10 @@
                 @for (tier of tiers(); track $index; let i = $index) {
                   <div class="tier">
                     <span class="tier-n">Tier {{ i + 1 }}</span>
-                    <label>Min Volume<input class="f-input" type="number" min="0" [value]="tier.min" (input)="setTier(i, 'min', $any($event.target).value)" /></label>
-                    <label>Max Volume<input class="f-input" type="number" min="0" placeholder="No limit" [value]="tier.max" (input)="setTier(i, 'max', $any($event.target).value)" /></label>
-                    <label>MDR %<input class="f-input" type="number" step="0.01" min="0" [value]="tier.mdr" (input)="setTier(i, 'mdr', $any($event.target).value)" /></label>
-                    <label>Fixed Fee<input class="f-input" type="number" step="0.01" min="0" [value]="tier.fee" (input)="setTier(i, 'fee', $any($event.target).value)" /></label>
+                    <label>{{ cost() ? 'Volume From' : 'Min Volume' }}<input class="f-input" type="number" min="0" [value]="tier.min" (input)="setTier(i, 'min', $any($event.target).value)" /></label>
+                    <label>{{ cost() ? 'Volume To' : 'Max Volume' }}<input class="f-input" type="number" min="0" placeholder="No limit" [value]="tier.max" (input)="setTier(i, 'max', $any($event.target).value)" /></label>
+                    @if (!cost() || tierBasis() === 'percentage') {<label>{{ cost() ? 'Rate %' : 'MDR %' }}<input class="f-input" type="number" step="0.01" min="0" [value]="tier.mdr" (input)="setTier(i, 'mdr', $any($event.target).value)" /></label>}
+                    @if (!cost() || tierBasis() === 'fixed_fee') {<label>Fixed Fee<input class="f-input" type="number" step="0.01" min="0" [value]="tier.fee" (input)="setTier(i, 'fee', $any($event.target).value)" /></label>}
                     @if (tiers().length > 1) {<button type="button" class="btn sm ghost" (click)="removeTier(i)" [attr.aria-label]="'Remove tier ' + (i + 1)"><app-icon name="trash" [size]="14" /></button>}
                   </div>
                 }

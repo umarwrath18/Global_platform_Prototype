@@ -142,11 +142,13 @@ export class RoutingServer {
     if (caller.merchantId) fail(403, 'ROLE_NOT_PERMITTED', 'Merchant users have no access to Routing.');
     const team = caller.team ?? null;
     const techOps = team === 'techops' || (team === 'admin' && roleHeader === 'techops');
-    return { manage: techOps && !caller.readOnly, label: `${caller.name} (${techOps ? 'Tech Ops' : TEAM_LABEL[team ?? ''] ?? 'Mobi'})` };
+    // Customer Support also manages routing (Pricing Engine PRD v1.0 decision).
+    const cs = team === 'cs' || team === 'sales' || (team === 'admin' && (roleHeader === 'cs' || roleHeader === 'sales'));
+    return { manage: (techOps || cs) && !caller.readOnly, label: `${caller.name} (${techOps ? 'Tech Ops' : cs ? 'Customer Support' : TEAM_LABEL[team ?? ''] ?? 'Mobi'})` };
   }
 
   private async guarded<T>(who: Who, token: string | null, body: any, check: () => T, run: (input: T) => unknown, status = 200): Promise<Reply> {
-    if (!who.manage) fail(403, 'ROLE_NOT_PERMITTED', 'Only Tech Ops can change routing.');
+    if (!who.manage) fail(403, 'ROLE_NOT_PERMITTED', 'Only Tech Ops or Customer Support can change routing.');
     const input = check();
     if (!this.opts.auth.stepUp) fail(503, 'SERVICE_UNAVAILABLE', 'Re-authentication is not available.');
     try {
