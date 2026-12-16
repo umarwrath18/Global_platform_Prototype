@@ -5,7 +5,7 @@
 
 ## How it works in the repo
 
-- `scripts/vercel-build.mjs` writes `environment.json` (`name`, `commit`, `branch`) from `APP_ENV` (default `production`).
+- `scripts/vercel-build.mjs` writes `environment.json` automatically: the production deployment (`main`) = production, the `staging` branch = staging, any other branch = preview. No Vercel setting is needed; `APP_ENV` is an optional override.
 - Both apps show a small amber banner (`staging · <commit>`) for anything other than production. Local runs show a grey `local` banner. Production shows nothing.
 - All simulated data lives in the browser's storage, which is per website address. Staging and production are different addresses, so their data never mixes.
 

@@ -27,8 +27,9 @@ if (portal === 'internal') {
   console.log('Copied the Merchant Portal → dist/vercel/merchant');
 }
 
-// Which environment this deployment is (production | staging). Set APP_ENV per Vercel environment
-// or branch; it defaults to production. The app shows a banner for anything but production.
-const appEnv = (process.env.APP_ENV ?? 'production').trim().toLowerCase();
+// Which environment this deployment is. Automatic on Vercel: the production deployment (main) is
+// production, the `staging` branch is staging, any other branch is a preview. APP_ENV overrides. The app shows a banner for anything but production.
+const branch = process.env.VERCEL_GIT_COMMIT_REF ?? '';
+const appEnv = (process.env.APP_ENV ?? (process.env.VERCEL_ENV === 'production' ? 'production' : branch === 'staging' ? 'staging' : process.env.VERCEL_ENV === 'preview' ? 'preview' : 'production')).trim().toLowerCase();
 writeFileSync('dist/vercel/environment.json', JSON.stringify({ name: appEnv, commit: process.env.VERCEL_GIT_COMMIT_SHA ?? '', branch: process.env.VERCEL_GIT_COMMIT_REF ?? '' }));
 console.log(`Environment: ${appEnv}`);
