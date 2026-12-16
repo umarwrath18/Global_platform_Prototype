@@ -252,4 +252,38 @@ describe('go-live and live MIDs', () => {
       expect(db().entities!.find((e) => e.id === 'ME-000090')!.lifecycleStatus).toBe('active');
     });
   });
+
+  describe('Batch 3', () => {
+    it('go-live starts a first-transaction check that CS confirms', async () => {
+      await prepareVietnam();
+      const live = (await goLive('APP-2026-0007')).body;
+      expect(live.firstTransaction).toEqual({ status: 'awaiting' });
+      const done = (await ready('APP-2026-0007', { action: 'confirm_first_transaction' })).body;
+      expect(done.firstTransaction).toMatchObject({ status: 'confirmed', by: 'Sarah Lim' });
+      expect((await ready('APP-2026-0007', { action: 'confirm_first_transaction' })).status).toBe(409);
+    });
+
+    it('a CS callback URL change on a live business waits for the merchant; the live URL is untouched', async () => {
+      await prepareVietnam();
+      await ready('APP-2026-0007', { action: 'set_ipn', url: 'https://old.example.com/ipn' });
+      await goLive('APP-2026-0007');
+      const res = await ready('APP-2026-0007', { action: 'set_ipn', url: 'https://new.example.com/ipn' });
+      expect(res.status).toBe(200);
+      expect(res.body.data.transaction.ipnCallbackUrl).toBe('https://old.example.com/ipn');
+      expect(res.body.ipnChange).toMatchObject({ url: 'https://new.example.com/ipn', test: null });
+    });
+
+    it('refuses a decision on a stale version, and a Risk claim is recorded and released', async () => {
+      const id = (await call<CountryApplication>('POST', '/api/merchants/GM-109001/applications', { country: 'VN' })).body.id;
+      const sub = (await call<CountryApplication>('POST', `/api/applications/${id}/submit`, { data: completeApplicationData('VN', 'Nusantara Home Retail Sdn Bhd') })).body;
+      const claimed = await call<CountryApplication>('POST', `/api/applications/${id}/claim`, {}, 'risk');
+      expect(claimed.body.claim).toMatchObject({ by: expect.any(String) });
+      const stale = await call('POST', `/api/applications/${id}/review`, { decision: 'approve', evidenceReviewed: true, expectedVersion: sub.updatedAt - 1 }, 'risk');
+      expect(stale.status).toBe(409);
+      expect(stale.body.code).toBe('STALE_VERSION');
+      expect((await call<CountryApplication>('POST', `/api/applications/${id}/release`, {}, 'risk')).body.claim).toBeNull();
+      const ok = await call<CountryApplication>('POST', `/api/applications/${id}/review`, { decision: 'approve', evidenceReviewed: true, expectedVersion: sub.updatedAt }, 'risk');
+      expect(ok.status).toBe(200);
+    });
+  });
 });

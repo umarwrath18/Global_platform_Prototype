@@ -257,3 +257,11 @@ Mobi application form PDF is read for real.
 - **Suspended business (B5):** the business stays visible but read-only. Callback URL changes, webhook tests and key roll/revoke are refused with a message pointing to support@mobi.xyz. The portal shows a banner per business on hold; staff see "X of Y businesses suspended" on the merchant list and detail. Fraud/compliance holds use the neutral review wording.
 - **Company change warning (D8):** when a business switches between the merchant's company and a different company, existing directors, bank details and documents are kept and a warning is shown on the Registered company name field. Nothing is auto-cleared.
 - **Rename (after approval):** CS requests a *Business name* change (3-100 characters, unique per merchant and country ignoring case, spaces and accents). Risk approves it in Approvals.
+
+## Onboarding rules added in Batch 3
+
+- **Version check:** Risk decisions and go-live actions send the version the screen loaded. If the application changed since, the server answers 409 `STALE_VERSION` and the screen asks the user to reload.
+- **Risk claim:** Risk can *Claim it* on a pending review; another Risk user is blocked from deciding until it is released, taken over, or 30 minutes pass. Decisions clear the claim. There is no supervisor role yet, so any Risk user can take over (it is logged).
+- **Callback URL on a live business:** when CS sets a new production URL, the current URL stays live and the merchant sees the proposal in Portal → Webhooks. They send a test, then confirm with an authenticator code (or decline). Confirm is refused until a test passes. CS sees a note on the Go-live panel while it is waiting.
+- **First live transaction:** go-live puts the business in "Live · awaiting first transaction". CS confirms it from the Go-live panel once the first real payment is seen. Businesses live before this change have no such state.
+- **Environments:** see `docs/environments.md`.

@@ -69,6 +69,23 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
                   }
                 </div>
               }
+              @if (w.pendingChange; as pc) {
+                <div class="wh-pending" role="status">
+                  <strong>Mobi support proposed a new production callback URL</strong>
+                  <code class="wh-url">{{ pc.url }}</code>
+                  <p class="muted">Your current URL stays live until you test the new one and confirm it.</p>
+                  @if (pcConfirming() === w.applicationId) {
+                    <app-code-prompt title="Confirm it's you" message="Enter a code from your authenticator app to switch to the new callback URL." confirmLabel="Use new URL" [busy]="busy()" [error]="codeError()" (confirmed)="pendingAct(w, 'confirm', $event)" (cancelled)="pcConfirming.set(null)" />
+                  } @else if (!closure.readOnly() && !w.hold) {
+                    <div class="wh-actions">
+                      <button type="button" class="btn" (click)="pendingAct(w, 'test')" [disabled]="busy()"><app-icon name="send" [size]="14" />Send test notification</button>
+                      <button type="button" class="btn primary" (click)="pcConfirming.set(w.applicationId)" [disabled]="busy() || !pc.tested">Use the new URL</button>
+                      <button type="button" class="btn" (click)="pendingAct(w, 'decline')" [disabled]="busy()">Decline</button>
+                    </div>
+                    @if (!pc.tested) {<p class="muted">Send a successful test before you can switch.</p>}
+                  }
+                </div>
+              }
               <div class="wh-sandbox">
                 <span class="wh-label">Sandbox callback URL · optional, used only for testing with your sandbox keys. It is separate from the production URL above.</span>
                 @if (sbEditing() === w.applicationId) {
@@ -158,6 +175,7 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
     .wh-sim { margin: 0; padding: 0 20px 18px; font-size: 12px; color: var(--text-muted); }
     .wh-alert { margin: 0 20px 12px; }
     .wh-label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--text-muted); }
+    .wh-pending { margin-top: 14px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
     .wh-sandbox { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
     .wh-methods { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
     .wh-methods ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 10px; }
@@ -193,6 +211,29 @@ export class WebhooksPanel {
     this.error.set(null);
     this.sbDraft.set(w.sandboxUrl);
     this.sbEditing.set(w.applicationId);
+  }
+
+  protected readonly pcConfirming = signal<string | null>(null);
+
+  protected async pendingAct(w: WebhookSetting, act: 'test' | 'confirm' | 'decline', code?: string) {
+    this.busy.set(true);
+    this.error.set(null);
+    this.codeError.set(null);
+    try {
+      this.replace(await this.api.pendingWebhook(w.applicationId, act, code));
+      if (act !== 'test') this.pcConfirming.set(null);
+      if (act === 'confirm') this.toast.set(`The new callback URL for ${w.countryName} · ${w.accountName} is now live.`);
+    } catch (e: any) {
+      const b = e?.error ?? {};
+      if (b.code === 'MFA_CODE_REQUIRED') this.pcConfirming.set(w.applicationId);
+      else if (this.pcConfirming() && codeProblem(b.code, b.attemptsRemaining)) this.codeError.set(codeProblem(b.code, b.attemptsRemaining));
+      else {
+        this.pcConfirming.set(null);
+        this.error.set(b.message ?? 'Something went wrong. Please try again.');
+      }
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected async saveSandbox(w: WebhookSetting) {

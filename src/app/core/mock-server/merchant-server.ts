@@ -38,7 +38,7 @@ import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } fr
 import { chargeInEffect, chargeSummary, fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, SecondaryCharge, todayIso } from '../merchants/products';
 import { cancelCharge, chargesOf, checkChargeDecision, decideCharge, setCharge } from './secondary-charges';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
-import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, BUSINESS_NAME_MAX, BUSINESS_NAME_MIN, MAX_BUSINESSES_PER_MERCHANT, normaliseBusinessName, READINESS_STATUSES, seesNotification } from '../merchants/merchant-models';
+import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, BUSINESS_NAME_MAX, BUSINESS_NAME_MIN, CLAIM_LAPSE_MS, MAX_BUSINESSES_PER_MERCHANT, normaliseBusinessName, READINESS_STATUSES, seesNotification } from '../merchants/merchant-models';
 import type { DemoEmail, MerchantAccess } from './auth-server';
 import { ApprovalItem, ChangeRequest, ChangeRequestRecord, describeChange, FieldChange, ProfileEvent } from '../merchants/change-requests';
 import { EMPTY_MCC_CATALOGUE, MccAuditEvent, MccCatalogue, MccCatalogueEntry, MccChangeRequest, mccCountryCheck, mccIssue, mccLabel, MccRef } from '../merchants/mcc';
@@ -367,6 +367,9 @@ export class MerchantServer {
         if (id && sub === 'mcc-requests' && subId && action === 'decision' && m === 'POST') return ok(this.decideMccChange(id, subId, body, caller, role));
       }
       if (resource === 'applications') {
+        if (id && m !== 'GET') this.checkVersion(id, sub, body);
+        if (id && sub === 'claim' && m === 'POST') return ok(this.claim(id, body, caller, role));
+        if (id && sub === 'release' && m === 'POST') return ok(this.release(id, caller, role));
         if (!id && m === 'GET') return ok(this.listApplications(query));
         if (id && !sub && m === 'GET') return ok(this.applicationDetail(id));
         if (id && !sub && m === 'PUT') return ok(this.saveDraft(id, body, caller, role));
@@ -1189,6 +1192,8 @@ export class MerchantServer {
     const app = this.findApplication(db, id);
     const merchant = this.findMerchant(db, app.merchantId);
     if (app.status !== 'pending_risk_review') fail(409, 'INVALID_TRANSITION', { message: 'Only applications pending Risk review can be decided.' });
+    const heldBy = this.claimHeldByOther(app, caller);
+    if (heldBy) fail(409, 'CLAIMED_BY_OTHER', { message: `${heldBy.by} is reviewing this application. Ask them to release it, or take it over first.` });
     const req: ReviewRequest = {
       decision: body?.decision,
       comment: str(body?.comment, 2000).trim(),
@@ -1215,6 +1220,7 @@ export class MerchantServer {
     const cname = ONBOARDING_COUNTRIES[app.country].name;
     app.updatedAt = this.now();
     if (req.decision === 'approve') {
+      app.claim = null;
       app.status = 'risk_approved';
       this.event(app, caller, role, 'Approved by Risk', from, app.status, req.comment || undefined);
       this.notify(db, 'approved', app, merchant, ['cs'], {
@@ -1223,6 +1229,7 @@ export class MerchantServer {
         to: [TEAM_MAILBOX.sales, TEAM_MAILBOX.cs],
       });
     } else if (req.decision === 'return') {
+      app.claim = null;
       app.status = 'returned';
       app.corrections = { reason: req.comment, sections: req.sections! };
       this.event(app, caller, role, 'Returned for correction', from, app.status, req.comment, req.sections);
@@ -1232,6 +1239,7 @@ export class MerchantServer {
         to: [TEAM_MAILBOX.sales],
       });
     } else {
+      app.claim = null;
       app.status = 'rejected';
       this.event(app, caller, role, 'Rejected by Risk', from, app.status, req.comment);
       this.notify(db, 'rejected', app, merchant, ['cs'], {
@@ -1424,6 +1432,13 @@ export class MerchantServer {
         if (!sandbox) await code();
         return ok(this.setWebhookUrl(gmid, id, body?.url, caller, body?.method, sandbox ? 'sandbox' : 'production'));
       }
+      if (res === 'webhooks' && id && act === 'pending-test' && m === 'POST') return ok(this.pendingWebhook(gmid, id, 'test', caller));
+      if (res === 'webhooks' && id && act === 'pending-decline' && m === 'POST') return ok(this.pendingWebhook(gmid, id, 'decline', caller));
+      if (res === 'webhooks' && id && act === 'pending-confirm' && m === 'POST') {
+        this.selfApplication(gmid, id);
+        await code();
+        return ok(this.pendingWebhook(gmid, id, 'confirm', caller));
+      }
       if (res === 'webhooks' && id && act === 'test' && m === 'POST') return ok(this.testWebhook(gmid, id, caller, body?.method, body?.environment === 'sandbox' ? 'sandbox' : 'production'));
       if (res === 'sub-merchants' && !id && m === 'GET') {
         const db = this.load();
@@ -1452,8 +1467,38 @@ export class MerchantServer {
     if (hold) fail(409, 'BUSINESS_ON_HOLD', { message: `${hold.title}. You can view it, but you can't change it right now. Contact support@mobi.xyz.` });
   }
 
+  /** The merchant tests, confirms or declines a callback URL CS proposed. Only a passing test can be confirmed. */
+  private pendingWebhook(gmid: string, appId: string, act: 'test' | 'confirm' | 'decline', caller: Caller): WebhookSetting {
+    const db = this.load();
+    const app = this.selfApplication(gmid, appId, db);
+    this.requireNotOnHold(db, app);
+    const p = app.ipnChange ?? fail(409, 'INVALID_TRANSITION', { message: 'There is no callback URL change waiting.' });
+    if (act === 'decline') {
+      app.ipnChange = null;
+      this.event(app, caller, 'merchant', 'Proposed callback URL declined; the current URL stays live', null, null, p.url);
+    } else if (act === 'test') {
+      let host = '';
+      try {
+        host = new URL(p.url).hostname;
+      } catch {
+        host = '';
+      }
+      const ok = !!host && !host.endsWith('.invalid');
+      p.test = { at: this.now(), by: caller.name, url: p.url, ok, detail: ok ? 'Delivered test event: HTTP 200 (simulated)' : `Couldn't connect to ${host || p.url} (simulated)` };
+      this.event(app, caller, 'merchant', ok ? 'Test notification delivered to the proposed callback URL' : 'Test notification to the proposed callback URL failed', null, null, p.test.detail);
+    } else {
+      if (!p.test?.ok || p.test.url !== p.url) fail(409, 'TEST_REQUIRED', { message: 'Test the new callback URL first. It goes live only after a successful test.' });
+      this.applyIpn(db, app, p.url, caller, 'merchant');
+      app.webhookTest = p.test;
+      app.ipnChange = null;
+    }
+    app.updatedAt = this.now();
+    this.save(db);
+    return this.webhookView(app, db);
+  }
+
   private webhookView(app: CountryApplication, db: MerchantDb): WebhookSetting {
-    return { applicationId: app.id, accountName: accountNameOf(app), country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', hold: app.status === 'operational' ? businessHold(db, app.merchantId, app.country) : null, url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null, sandboxUrl: app.data.transaction.ipnCallbackUrlSandbox ?? '', sandboxLastTest: app.webhookTestSandbox ?? null, methods: this.ipnMethods(db, app) };
+    return { applicationId: app.id, accountName: accountNameOf(app), country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', hold: app.status === 'operational' ? businessHold(db, app.merchantId, app.country) : null, url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null, pendingChange: app.ipnChange ? { url: app.ipnChange.url, requestedBy: app.ipnChange.requestedBy, at: app.ipnChange.at, tested: !!app.ipnChange.test?.ok } : null, sandboxUrl: app.data.transaction.ipnCallbackUrlSandbox ?? '', sandboxLastTest: app.webhookTestSandbox ?? null, methods: this.ipnMethods(db, app) };
   }
 
   /** The business's switched-on payment methods (pay-in and payout) and where each one's notifications go. */
@@ -1654,6 +1699,12 @@ export class MerchantServer {
       case 'start_integration':
         move('keys_generated', 'integration', 'Merchant integration started');
         break;
+      case 'confirm_first_transaction': {
+        if (app.status !== 'operational' || app.firstTransaction?.status !== 'awaiting') fail(409, 'INVALID_TRANSITION', { message: 'This business is not waiting for a first live transaction.' });
+        app.firstTransaction = { status: 'confirmed', at: this.now(), by: caller.name };
+        this.event(app, caller, role, 'First live transaction confirmed', null, null);
+        break;
+      }
       case 'step_back': {
         // Before go-live only. After go-live use suspension. Sandbox keys stay; integration and go-live checks reopen.
         if (!['keys_generated', 'integration', 'go_live_verification'].includes(app.status)) {
@@ -1668,6 +1719,7 @@ export class MerchantServer {
         break;
       }
       case 'set_ipn':
+        if (this.proposeIpn(db, app, body, caller, role)) break;
         this.applyIpn(db, app, body.url, caller, role, (body as { method?: string }).method, (body as { environment?: string }).environment === 'sandbox' ? 'sandbox' : 'production');
         break;
       case 'request_go_live':
@@ -1689,10 +1741,31 @@ export class MerchantServer {
    * The IPN callback URL is a technical setting: Customer Support changes it directly,
    * during readiness and after go-live, and every change is recorded. No Risk approval.
    */
+  /**
+   * A live business with a production callback URL: staff propose the new one, the current URL
+   * stays live, and the merchant tests and confirms. Returns true when it was handled this way.
+   */
+  private proposeIpn(db: MerchantDb, app: CountryApplication, body: any, caller: Caller, role: StaffRole): boolean {
+    const production = body?.environment !== 'sandbox' && !(typeof body?.method === 'string' && body.method);
+    if (!(production && app.status === 'operational' && app.data.transaction.ipnCallbackUrl)) return false;
+    const url = str(body?.url, 600).trim();
+    const problem = ipnIssue(url);
+    if (problem) fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'transaction', field: 'transaction.ipnCallbackUrl', message: problem }], message: problem });
+    if (url === app.data.transaction.ipnCallbackUrl) fail(422, 'VALIDATION_FAILED', { message: 'That is already the live callback URL.' });
+    app.ipnChange = { url, requestedBy: caller.name, at: this.now(), test: null };
+    app.updatedAt = this.now();
+    this.event(app, caller, role, 'Callback URL change proposed; the current URL stays live until the merchant confirms', null, null, url);
+    return true;
+  }
+
   private setIpn(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
     if (role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support can change the IPN callback URL.' });
     const db = this.load();
     const app = this.findApplication(db, id);
+    if (this.proposeIpn(db, app, body, caller, role)) {
+      this.save(db);
+      return app;
+    }
     this.applyIpn(db, app, body?.url, caller, role, body?.method, body?.environment === 'sandbox' ? 'sandbox' : 'production');
     this.save(db);
     return app;
@@ -1818,6 +1891,7 @@ export class MerchantServer {
     m.linkedAccountId = accountId;
     m.updatedAt = now;
     app.status = 'operational';
+    app.firstTransaction = { status: 'awaiting' };
     this.event(app, caller, role, 'Go-live verified; country is operational', 'go_live_verification', 'operational');
     this.event(app, null, 'system', `${cname} activated on Global Account ${accountId}${created ? ' (account created)' : ''}`, null, null);
     this.event(app, null, 'system', `Live MID ${mid.mid} issued for ${cname}`, null, null);
@@ -2162,6 +2236,51 @@ export class MerchantServer {
 
   private findMerchant(db: MerchantDb, id: string): MerchantRecord {
     return db.merchants.find((m) => m.id === id) ?? fail(404, 'NOT_FOUND', { message: `No Global Merchant ${id}.` });
+  }
+
+  /**
+   * Optimistic-lock check for the high-impact actions (submit, Risk decision, go-live, callback URL).
+   * A client that sends `expectedVersion` (the application's updatedAt it last loaded) is refused if
+   * the application changed since. Callers that send none are not checked.
+   */
+  private checkVersion(id: string, sub: string | undefined, body: any) {
+    const expected = body?.expectedVersion;
+    if (typeof expected !== 'number') return;
+    const guarded = sub === 'submit' || sub === 'review' || sub === 'ipn' || (sub === 'readiness' && ['request_go_live', 'confirm_go_live', 'set_ipn'].includes(body?.action));
+    if (!guarded) return;
+    const app = this.findApplication(this.load(), id);
+    if (app.updatedAt !== expected) fail(409, 'STALE_VERSION', { message: `${id} was changed by someone else since you opened it. Reload to see the latest, then try again.` });
+  }
+
+  private claimHeldByOther(app: CountryApplication, caller: Caller) {
+    const c = app.claim;
+    return c && c.userId !== caller.userId && this.now() - c.at < CLAIM_LAPSE_MS ? c : null;
+  }
+
+  /** Risk takes an application so two reviewers don't work on it at once. `takeOver` replaces a live claim. */
+  private claim(id: string, body: any, caller: Caller, role: StaffRole): CountryApplication {
+    this.requireRole(role, 'risk');
+    const db = this.load();
+    const app = this.findApplication(db, id);
+    if (app.status !== 'pending_risk_review') fail(409, 'INVALID_TRANSITION', { message: 'Only applications pending Risk review can be claimed.' });
+    const other = this.claimHeldByOther(app, caller);
+    if (other && body?.takeOver !== true) fail(409, 'CLAIMED_BY_OTHER', { message: `${other.by} is reviewing this application.` });
+    app.claim = { by: caller.name, userId: caller.userId, at: this.now() };
+    this.event(app, caller, role, other ? `Review taken over from ${other.by}` : 'Review claimed', null, null);
+    this.save(db);
+    return app;
+  }
+
+  private release(id: string, caller: Caller, role: StaffRole): CountryApplication {
+    this.requireRole(role, 'risk');
+    const db = this.load();
+    const app = this.findApplication(db, id);
+    const other = this.claimHeldByOther(app, caller);
+    if (other) fail(409, 'CLAIMED_BY_OTHER', { message: `${other.by} is reviewing this application.` });
+    if (app.claim) this.event(app, caller, role, 'Review released', null, null);
+    app.claim = null;
+    this.save(db);
+    return app;
   }
 
   private findApplication(db: MerchantDb, id: string): CountryApplication {

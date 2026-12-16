@@ -7,6 +7,16 @@
     </div>
   </div>
   <div class="panel-body">
+    <div class="hint-line">
+      @if (a.claim; as c) {
+        <app-icon name="users" [size]="14" />Being reviewed by {{ c.by }}.
+        <button type="button" class="link-button" (click)="claim('release')">Release</button>
+        <button type="button" class="link-button" (click)="claim('takeover')">Take over</button>
+      } @else {
+        <app-icon name="users" [size]="14" />Nobody has claimed this review.
+        <button type="button" class="link-button" (click)="claim('claim')">Claim it</button>
+      }
+    </div>
     @if (lastReturn(); as r) {
       <div class="alert compact" role="note">
         <app-icon name="info" />

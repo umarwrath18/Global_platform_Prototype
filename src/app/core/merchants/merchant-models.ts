@@ -83,6 +83,8 @@ export interface CreateMerchantRequest {
 }
 
 /** Most businesses (country applications that are not rejected) one Global Merchant can have in the MVP. */
+/** A Risk claim lapses after this long without being released. */
+export const CLAIM_LAPSE_MS = 30 * 60_000;
 export const MAX_BUSINESSES_PER_MERCHANT = 20;
 export const BUSINESS_NAME_MIN = 3;
 export const BUSINESS_NAME_MAX = 100;
@@ -349,6 +351,8 @@ export interface WebhookSetting {
   /** Production callback URL (required before go-live; changes need an authenticator code). */
   url: string;
   lastTest: WebhookTest | null;
+  /** A URL Customer Support proposed; the current one stays live until the merchant tests and confirms it. */
+  pendingChange: { url: string; requestedBy: string; at: number; tested: boolean } | null;
   /** Separate sandbox callback URL for testing (optional; no code needed). Empty when not set. */
   sandboxUrl: string;
   sandboxLastTest: WebhookTest | null;
@@ -408,6 +412,12 @@ export interface CountryApplication {
   blockListMatch?: BlockListMatch | null;
   /** Account name, company and MCC (several accounts per country). */
   account?: MerchantAccountInfo | null;
+  /** After go-live: awaiting until CS sees the first real transaction and confirms it. Absent on businesses that went live before this check. */
+  firstTransaction?: { status: 'awaiting' | 'confirmed'; at?: number; by?: string } | null;
+  /** A callback URL change asked for by CS on a live business. The current URL stays live until the merchant tests and confirms this one. */
+  ipnChange?: { url: string; requestedBy: string; at: number; test: WebhookTest | null } | null;
+  /** Risk reviewer working on this application; others are blocked from deciding until it is released or lapses. */
+  claim?: { by: string; userId: string; at: number } | null;
   /** Warn-only: the company just changed, so directors, bank details and documents may belong to the other company. Never auto-cleared. */
   companyChangeWarning?: string | null;
   /** The merchant's last test notification (Merchant Portal → API keys → Webhooks). */
@@ -546,6 +556,7 @@ export type ReadinessAction =
   | { action: 'start_configuration' }
   | { action: 'set_item'; stage: ReadinessStage; key: string; done: boolean }
   | { action: 'generate_keys' }
+  | { action: 'confirm_first_transaction' }
   | { action: 'confirm_onboarding' }
   | { action: 'start_integration' }
   /** Customer Support returns the country to Product & Payment Config before go-live. Needs a reason. */
@@ -608,6 +619,8 @@ export interface PortalNotification {
 export type MerchantApiErrorCode =
   | 'CONNECTION_TYPE_LOCKED'
   | 'BUSINESS_ON_HOLD'
+  | 'STALE_VERSION'
+  | 'CLAIMED_BY_OTHER'
   | 'BUSINESS_LIMIT_REACHED'
   | 'SAME_PERSON'
   | 'MERCHANT_TERMINATED'
@@ -633,6 +646,7 @@ export type MerchantApiErrorCode =
   | 'APPLICATION_INCOMPLETE'
   | 'CHECKLIST_INCOMPLETE'
   | 'IPN_REQUIRED'
+  | 'TEST_REQUIRED'
   | 'MERCHANT_SUSPENDED'
   | 'PERMISSION_REQUIRED'
   | 'CONFIG_CONFLICT'

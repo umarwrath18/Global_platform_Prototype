@@ -14,6 +14,24 @@
       @if (!errorAt()) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>}
     }
 
+    @if (a.status === 'operational' && a.firstTransaction; as ft) {
+      <div class="start">
+        @if (ft.status === 'awaiting') {
+          <p><span class="tag warn">Live · awaiting first transaction</span> Check that the first real payment came through and the merchant's callback received it.</p>
+          @if (canAct()) {
+            <button type="button" class="btn primary" (click)="run({ action: 'confirm_first_transaction' }, 'confirm_first_transaction', 'First live transaction confirmed')" [disabled]="!!busy()">
+              @if (busy() === 'confirm_first_transaction') {<span class="spinner" aria-hidden="true"></span>}Confirm first transaction
+            </button>
+          }
+        } @else {
+          <p><app-icon name="check-circle" [size]="14" />First live transaction confirmed by {{ ft.by }}.</p>
+        }
+      </div>
+    }
+    @if (a.ipnChange; as c) {
+      <p class="hint-line"><app-icon name="info" [size]="14" />A new callback URL ({{ c.url }}) is waiting for the merchant to test and confirm. The current URL stays live.</p>
+    }
+
     @if (a.status === 'risk_approved' && canAct()) {
       <div class="start">
         <p>Approved by Risk and ready for setup in {{ cfg().name }}.</p>

@@ -55,6 +55,11 @@ export class MerchantSelfApi {
     return firstValueFrom(this.http.post<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}/test`, { ...(method ? { method } : {}), ...(environment ? { environment } : {}) }));
   }
 
+  /** Customer Support proposed a new production callback URL: test it, confirm it (needs a code) or decline it. */
+  pendingWebhook(applicationId: string, act: 'test' | 'confirm' | 'decline', code?: string) {
+    return firstValueFrom(this.http.post<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}/pending-${act}`, code ? { code } : {}));
+  }
+
   subMerchants() {
     return firstValueFrom(this.http.get<{ items: SubMerchantView[]; options: PortalSubMerchantOptions }>('/api/merchant-self/sub-merchants'));
   }

@@ -1,11 +1,12 @@
 import { Component } from '@angular/core';
+import { EnvBadge } from './shared/env-badge';
 import { RouterOutlet } from '@angular/router';
 import { DemoAuthenticator } from './shared/demo-authenticator';
 import { DemoInbox } from './shared/demo-inbox';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, DemoInbox, DemoAuthenticator],
-  template: `<router-outlet /><app-demo-inbox /><app-demo-authenticator />`,
+  imports: [EnvBadge, RouterOutlet, DemoInbox, DemoAuthenticator],
+  template: `<app-env-badge /><router-outlet /><app-demo-inbox /><app-demo-authenticator />`,
 })
 export class App {}

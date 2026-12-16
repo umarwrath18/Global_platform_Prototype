@@ -4,7 +4,7 @@
 // Each Vercel project sets PORTAL in Settings → Environment Variables. The chosen build is
 // copied to dist/vercel, the single output directory vercel.json points to.
 import { execSync } from 'node:child_process';
-import { cpSync, rmSync } from 'node:fs';
+import { cpSync, rmSync, writeFileSync } from 'node:fs';
 
 const portal = (process.env.PORTAL ?? 'internal').trim().toLowerCase();
 const project = { internal: 'global-platform', merchant: 'merchant-portal' }[portal];
@@ -26,3 +26,9 @@ if (portal === 'internal') {
   cpSync('dist/merchant-embedded/browser', 'dist/vercel/merchant', { recursive: true });
   console.log('Copied the Merchant Portal → dist/vercel/merchant');
 }
+
+// Which environment this deployment is (production | staging). Set APP_ENV per Vercel environment
+// or branch; it defaults to production. The app shows a banner for anything but production.
+const appEnv = (process.env.APP_ENV ?? 'production').trim().toLowerCase();
+writeFileSync('dist/vercel/environment.json', JSON.stringify({ name: appEnv, commit: process.env.VERCEL_GIT_COMMIT_SHA ?? '', branch: process.env.VERCEL_GIT_COMMIT_REF ?? '' }));
+console.log(`Environment: ${appEnv}`);

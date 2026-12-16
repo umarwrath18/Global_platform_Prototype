@@ -173,12 +173,22 @@ export class MerchantApi {
     return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/submit`, { data, comment }, { headers: this.headers }), true);
   }
 
-  review(id: string, req: ReviewRequest) {
-    return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/review`, req, { headers: this.headers }), true);
+  /** `expectedVersion` is the application's updatedAt when it was loaded; the server refuses if it changed since. */
+  review(id: string, req: ReviewRequest, expectedVersion?: number) {
+    return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/review`, expectedVersion === undefined ? req : { ...req, expectedVersion }, { headers: this.headers }), true);
   }
 
-  readiness(id: string, action: ReadinessAction) {
-    return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/readiness`, action, { headers: this.headers }), true);
+  readiness(id: string, action: ReadinessAction, expectedVersion?: number) {
+    return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/readiness`, expectedVersion === undefined ? action : { ...action, expectedVersion }, { headers: this.headers }), true);
+  }
+
+  /** Risk takes an application so two reviewers don't decide it at once. */
+  claimReview(id: string, takeOver = false) {
+    return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/claim`, { takeOver }, { headers: this.headers }), true);
+  }
+
+  releaseReview(id: string) {
+    return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/release`, {}, { headers: this.headers }), true);
   }
 
   // ------------------------------------------ Change requests and approvals

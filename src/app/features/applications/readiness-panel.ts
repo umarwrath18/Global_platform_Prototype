@@ -162,7 +162,7 @@ export class ReadinessPanel {
     this.error.set(null);
     this.errorAt.set(null);
     try {
-      const app = await this.api.readiness(this.application().id, action);
+      const app = await this.api.readiness(this.application().id, action, ['request_go_live', 'confirm_go_live'].includes(action.action) ? this.application().updatedAt : undefined);
       if (action.action === 'confirm_go_live') void this.auth.refresh();
       this.changed.emit({ application: app, message });
     } catch (e) {
