@@ -6,46 +6,37 @@ import {
   CERTAINTY_LABEL,
   CLASSIFICATION_LABEL,
   ErrorTaxonomyResponse,
-  MappingView,
   MATCH_LABEL,
-  MobiErrorView,
   RETRIABLE_LABEL,
-  UNMAPPED_STATUS_LABEL,
-  UnmappedStatus,
-  UnmappedView,
 } from '../../core/errors/error-taxonomy';
 import { Icon } from '../../shared/icon';
 import { Pager } from '../../shared/pager';
 import { fmtWhen } from '../hosts/host-ui';
-import { ImportSheet, MappingSheet, MobiErrorSheet, UnmappedSheet } from './error-sheets';
+import { ImportSheet } from './error-sheets';
 
-type Tab = 'errors' | 'mappings' | 'unmapped';
+type Tab = 'errors' | 'mappings';
 
 /**
- * Error codes (PRD: Mobi Error Taxonomy & Host Error Mapping). Mobi Error Master, Host Error Mapping,
- * and the unmapped register (`?tab=`). Each record keeps its own change history in its sheet. Every internal team except Security Admin can
- * view; only Tech Ops changes anything. Classification and retriable eligibility are reference data:
+ * Error codes (PRD: Mobi Error Taxonomy & Host Error Mapping). Mobi Error Master and Host Error Mapping
+ * (`?tab=`), read-only tables. Rows don't open a sheet; the only change path is the mappings CSV import (Tech Ops).
+ * Every internal team except Security Admin can view. Classification and retriable eligibility are reference data:
  * nothing retries or re-routes a payment because of them.
  */
 @Component({
   selector: 'app-error-codes-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, Icon, Pager, MobiErrorSheet, MappingSheet, ImportSheet, UnmappedSheet],
+  imports: [RouterLink, Icon, Pager, ImportSheet],
   styleUrls: ['../hosts/hosts.scss', './errors.scss'],
   template: `
 <main class="page host-page">
   <div class="host-head">
     <div>
-      <h1>Error codes <span class="sample-tag" title="Sample catalogue and mappings. No live host traffic is read in this prototype.">Sample data</span>@if (data() && !data()!.can.manage) { <span class="view-only-tag" title="Only Tech Ops can change error codes and mappings.">View only</span>}</h1>
-      <p>Standard Mobi errors, how each host's errors map to them, and host errors that aren't mapped yet.</p>
+      <h1>Error codes <span class="sample-tag" title="Sample catalogue and mappings. No live host traffic is read in this prototype.">Sample data</span>@if (data() && !data()!.can.manage) { <span class="view-only-tag" title="Only Tech Ops can import mappings.">View only</span>}</h1>
+      <p>Standard Mobi errors and how each host's errors map to them.</p>
     </div>
-    @if (data()?.can?.manage) {
+    @if (data()?.can?.manage && tab() === 'mappings') {
       <div class="actions">
-        @if (tab() === 'errors') {<button type="button" class="btn primary" (click)="errorSheet.set({ e: null, edit: true })"><app-icon name="plus" [size]="16" />Add Mobi error</button>}
-        @if (tab() === 'mappings') {
-          <button type="button" class="btn" (click)="importOpen.set(true)"><app-icon name="upload" [size]="16" />Import</button>
-          <button type="button" class="btn primary" (click)="mappingSheet.set({ m: null, edit: true, prefill: null })"><app-icon name="plus" [size]="16" />Add mapping</button>
-        }
+        <button type="button" class="btn primary" (click)="importOpen.set(true)"><app-icon name="upload" [size]="16" />Import</button>
       </div>
     }
   </div>
@@ -65,14 +56,13 @@ type Tab = 'errors' | 'mappings' | 'unmapped';
     <nav class="host-tabs" aria-label="Error codes">
       <a [routerLink]="[]" [queryParams]="{ tab: null }" [class.on]="tab() === 'errors'" [attr.aria-current]="tab() === 'errors' ? 'page' : null">Mobi errors</a>
       <a [routerLink]="[]" [queryParams]="{ tab: 'mappings' }" [class.on]="tab() === 'mappings'" [attr.aria-current]="tab() === 'mappings' ? 'page' : null">Host mappings</a>
-      <a [routerLink]="[]" [queryParams]="{ tab: 'unmapped' }" [class.on]="tab() === 'unmapped'" [attr.aria-current]="tab() === 'unmapped' ? 'page' : null">Unmapped @if (d.summary.unmappedOpen) {<span class="er-count">{{ d.summary.unmappedOpen }}</span>}</a>
     </nav>
 
     @switch (tab()) {
       @case ('errors') {
         <section class="panel-card">
           <form class="host-filters" role="search" aria-label="Filter Mobi errors" (submit)="$event.preventDefault()">
-            <label class="fld search">Search<input class="f-input" type="search" placeholder="Code or message" [value]="eQ()" (input)="eQ.set(v($event)); ePage.set(0)" /></label>
+            <label class="fld search">Search<input class="f-input" type="search" placeholder="Code, message or description" [value]="eQ()" (input)="eQ.set(v($event)); ePage.set(0)" /></label>
             <label class="fld">Classification<select class="f-input" (change)="eClass.set(v($event)); ePage.set(0)"><option value="">All</option>@for (k of classKeys; track k) {<option [value]="k" [selected]="k === eClass()">{{ classLabel[k] }}</option>}</select></label>
             <label class="fld">Retriable<select class="f-input" (change)="eRetry.set(v($event)); ePage.set(0)"><option value="">All</option>@for (k of retryKeys; track k) {<option [value]="k" [selected]="k === eRetry()">{{ retryLabel[k] }}</option>}</select></label>
             <label class="fld">Outcome certainty<select class="f-input" (change)="eCert.set(v($event)); ePage.set(0)"><option value="">All</option>@for (k of certKeys; track k) {<option [value]="k" [selected]="k === eCert()">{{ certLabel[k] }}</option>}</select></label>
@@ -83,12 +73,13 @@ type Tab = 'errors' | 'mappings' | 'unmapped';
           } @else {
             <div class="table-wrap">
               <table class="data-table host-table er-table">
-                <thead><tr><th scope="col">Code</th><th scope="col">Message</th><th scope="col">Classification</th><th scope="col">Retriable</th><th scope="col">Status</th><th scope="col">Last updated</th></tr></thead>
+                <thead><tr><th scope="col">Code</th><th scope="col">Message</th><th scope="col">Description</th><th scope="col">Classification</th><th scope="col">Retriable</th><th scope="col">Status</th><th scope="col">Last updated</th></tr></thead>
                 <tbody>
                   @for (e of errorsPage(); track e.code) {
-                    <tr class="clickable" tabindex="0" (click)="errorSheet.set({ e, edit: false })" (keydown.enter)="errorSheet.set({ e, edit: false })">
+                    <tr>
                       <td><strong class="mono">{{ e.code }}</strong></td>
                       <td class="wrap"><strong>{{ e.message }}</strong><span class="sub-line">{{ e.category }}</span></td>
+                      <td class="wrap">{{ e.description }}</td>
                       <td><span class="er-class" [class.tech]="e.classification === 'technical'">{{ classLabel[e.classification] }}</span></td>
                       <td><span class="er-retry" [class]="'er-retry r-' + e.retriable">{{ retryLabel[e.retriable] }}</span></td>
                       <td><span [class]="e.status === 'active' ? 'status success' : 'status'">{{ e.status === 'active' ? 'Active' : 'Inactive' }}</span></td>
@@ -121,7 +112,7 @@ type Tab = 'errors' | 'mappings' | 'unmapped';
                 <thead><tr><th scope="col">Host</th><th scope="col">Host error</th><th scope="col">Mobi error</th><th scope="col">Classification</th><th scope="col">Retriable</th><th scope="col">Status</th><th scope="col">Last updated</th></tr></thead>
                 <tbody>
                   @for (m of mappingsPage(); track m.id) {
-                    <tr class="clickable" tabindex="0" (click)="mappingSheet.set({ m, edit: false, prefill: null })" (keydown.enter)="mappingSheet.set({ m, edit: false, prefill: null })">
+                    <tr>
                       <td><strong>{{ m.hostName }}</strong><span class="sub-line">{{ m.id }}</span></td>
                       <td class="wrap">@if (m.hostCode) {<strong class="mono">{{ m.hostCode }}</strong>{{ " " }}}<span>{{ m.hostMessage }}</span><span class="sub-line">Matched by {{ matchLabel[m.matchType].toLowerCase() }}</span></td>
                       <td class="wrap"><strong class="mono">{{ m.mobiErrorCode }}</strong> {{ m.mobiMessage }}@if (m.mobiStatus === 'inactive') {<span class="sub-line danger-text">Mobi error inactive</span>}</td>
@@ -139,51 +130,10 @@ type Tab = 'errors' | 'mappings' | 'unmapped';
         </section>
       }
 
-      @case ('unmapped') {
-        <p class="er-intro">Host errors from failed transactions that no active mapping resolves. They keep the host's own code and (masked) message and stay <strong>Unclassified</strong>: never Technical or Non-technical, never retriable Yes or No, until they're mapped.</p>
-        <section class="panel-card">
-          <form class="host-filters" role="search" aria-label="Filter unmapped errors" (submit)="$event.preventDefault()">
-            <label class="fld search">Search<input class="f-input" type="search" placeholder="Host code or message" [value]="uQ()" (input)="uQ.set(v($event)); uPage.set(0)" /></label>
-            <label class="fld">Host<select class="f-input" (change)="uHost.set(v($event)); uPage.set(0)"><option value="">All hosts</option>@for (h of unmappedHosts(); track h) {<option [value]="h" [selected]="h === uHost()">{{ h }}</option>}</select></label>
-            <label class="fld">Status<select class="f-input" (change)="uStatus.set(v($event)); uPage.set(0)"><option value="open" [selected]="uStatus() === 'open'">Open (new or under review)</option><option value="" [selected]="uStatus() === ''">All</option>@for (k of unmappedKeys; track k) {<option [value]="k" [selected]="k === uStatus()">{{ unmappedLabel[k] }}</option>}</select></label>
-          </form>
-          @if (!unmappedFiltered().length) {
-            <div class="empty-state"><div class="icon-tile"><app-icon name="check-circle" /></div><h3>{{ uStatus() === 'open' ? 'No open unmapped errors' : 'Nothing matches' }}</h3><p>{{ uStatus() === 'open' ? 'Every host error seen in failed transactions is mapped, ignored or waiting on nothing.' : 'Try another filter.' }}</p></div>
-          } @else {
-            <div class="table-wrap">
-              <table class="data-table host-table er-table">
-                <thead><tr><th scope="col">Host</th><th scope="col">Scope</th><th scope="col">Host error</th><th scope="col">Seen</th><th scope="col">Sample transaction</th><th scope="col">Status</th></tr></thead>
-                <tbody>
-                  @for (u of unmappedPage(); track u.id) {
-                    <tr class="clickable" tabindex="0" (click)="unmappedSheet.set(u)" (keydown.enter)="unmappedSheet.set(u)">
-                      <td class="wrap"><strong>{{ u.hostName }}</strong><span class="sub-line">{{ u.id }}</span></td>
-                      <td class="wrap">{{ u.countryName }} · {{ u.methodName }} · {{ u.flow === 'payin' ? 'Pay-in' : 'Payout' }}</td>
-                      <td class="wrap">@if (u.hostCode) {<strong class="mono">{{ u.hostCode }}</strong>{{ " " }}}{{ u.hostMessage || '(no message)' }}<span class="sub-line">Unclassified</span></td>
-                      <td>{{ u.count }}×<span class="sub-line">Last {{ when(u.lastSeen) }}</span></td>
-                      <td><a class="row-link mono" routerLink="/transactions" [queryParams]="{ flow: u.sample.flow, txn: u.sample.transactionId, range: '30d' }" (click)="$event.stopPropagation()">{{ u.sample.transactionId }}</a></td>
-                      <td><span [class]="unmappedTone(u.status)">{{ unmappedLabel[u.status] }}</span>@if (u.status === 'mapped' && u.mappingId) {<span class="sub-line">by {{ u.mappingId }}</span>}</td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </div>
-            <app-pager [total]="unmappedFiltered().length" [(page)]="uPage" [(pageSize)]="uPageSize" />
-          }
-        </section>
-      }
     }
 
-    @if (errorSheet(); as s) {
-      <app-mobi-error-sheet [data]="d" [existing]="s.e" [startInEdit]="s.edit" (saved)="onErrorSaved($event, !!s.e)" (openMapping)="openMapping($event)" (closed)="errorSheet.set(null)" />
-    }
-    @if (mappingSheet(); as s) {
-      <app-mapping-sheet [data]="d" [existing]="s.m" [startInEdit]="s.edit" [prefill]="s.prefill" (saved)="onMappingSaved($event, !!s.m)" (closed)="mappingSheet.set(null)" />
-    }
     @if (importOpen()) {
       <app-import-sheet (imported)="onImported($event)" (closed)="importOpen.set(false)" />
-    }
-    @if (unmappedSheet(); as u) {
-      <app-unmapped-sheet [item]="u" [can]="d.can" (changed)="onUnmappedChanged($event)" (mapNow)="mapNow($event)" (closed)="unmappedSheet.set(null)" />
     }
   }
 </main>
@@ -194,7 +144,7 @@ export class ErrorCodesPage {
   private readonly route = inject(ActivatedRoute);
   private readonly params = toSignal(this.route.queryParamMap, { initialValue: this.route.snapshot.queryParamMap });
 
-  protected readonly tab = computed<Tab>(() => (['mappings', 'unmapped'].includes(this.params().get('tab') ?? '') ? (this.params().get('tab') as Tab) : 'errors'));
+  protected readonly tab = computed<Tab>(() => (['mappings'].includes(this.params().get('tab') ?? '') ? (this.params().get('tab') as Tab) : 'errors'));
   protected readonly classLabel = CLASSIFICATION_LABEL;
   protected readonly classKeys = Object.keys(CLASSIFICATION_LABEL) as (keyof typeof CLASSIFICATION_LABEL)[];
   protected readonly retryLabel = RETRIABLE_LABEL;
@@ -202,20 +152,14 @@ export class ErrorCodesPage {
   protected readonly certLabel = CERTAINTY_LABEL;
   protected readonly certKeys = Object.keys(CERTAINTY_LABEL) as (keyof typeof CERTAINTY_LABEL)[];
   protected readonly matchLabel = MATCH_LABEL;
-  protected readonly unmappedLabel = UNMAPPED_STATUS_LABEL;
-  protected readonly unmappedKeys = Object.keys(UNMAPPED_STATUS_LABEL) as UnmappedStatus[];
   protected readonly when = fmtWhen;
 
-  private linkedId: string | null = null;
   protected readonly data = signal<ErrorTaxonomyResponse | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly forbidden = signal(false);
   protected readonly toast = signal<string | null>(null);
 
-  protected readonly errorSheet = signal<{ e: MobiErrorView | null; edit: boolean } | null>(null);
-  protected readonly mappingSheet = signal<{ m: MappingView | null; edit: boolean; prefill: UnmappedView | null } | null>(null);
   protected readonly importOpen = signal(false);
-  protected readonly unmappedSheet = signal<UnmappedView | null>(null);
 
   protected readonly eQ = signal('');
   protected readonly eClass = signal('');
@@ -233,17 +177,11 @@ export class ErrorCodesPage {
   protected readonly mPage = signal(0);
   protected readonly mPageSize = signal(25);
 
-  protected readonly uQ = signal('');
-  protected readonly uHost = signal('');
-  protected readonly uStatus = signal('open');
-  protected readonly uPage = signal(0);
-  protected readonly uPageSize = signal(25);
-
   protected readonly errorsFiltered = computed(() => {
     const q = this.eQ().trim().toLowerCase();
     return (this.data()?.errors ?? []).filter(
       (e) =>
-        (!q || e.code.toLowerCase().includes(q) || e.message.toLowerCase().includes(q)) &&
+        (!q || e.code.toLowerCase().includes(q) || e.message.toLowerCase().includes(q) || e.description.toLowerCase().includes(q)) &&
         (!this.eClass() || e.classification === this.eClass()) &&
         (!this.eRetry() || e.retriable === this.eRetry()) &&
         (!this.eCert() || e.certainty === this.eCert()) &&
@@ -265,19 +203,6 @@ export class ErrorCodesPage {
   });
   protected readonly mappingsPage = computed(() => this.mappingsFiltered().slice(this.mPage() * this.mPageSize(), (this.mPage() + 1) * this.mPageSize()));
 
-  protected readonly unmappedHosts = computed(() => [...new Set((this.data()?.unmapped ?? []).map((u) => u.hostName))].sort());
-  protected readonly unmappedFiltered = computed(() => {
-    const q = this.uQ().trim().toLowerCase();
-    const st = this.uStatus();
-    return (this.data()?.unmapped ?? []).filter(
-      (u) =>
-        (!q || u.hostCode.toLowerCase().includes(q) || u.hostMessage.toLowerCase().includes(q)) &&
-        (!this.uHost() || u.hostName === this.uHost()) &&
-        (!st || (st === 'open' ? u.status === 'new' || u.status === 'under_review' : u.status === st)),
-    );
-  });
-  protected readonly unmappedPage = computed(() => this.unmappedFiltered().slice(this.uPage() * this.uPageSize(), (this.uPage() + 1) * this.uPageSize()));
-
   constructor() {
     effect(() => {
       this.tab();
@@ -290,16 +215,6 @@ export class ErrorCodesPage {
     try {
       const overview = await this.api.overview();
       this.data.set(overview);
-      // Deep link from a transaction: /error-codes?tab=unmapped&id=UE-…
-      const id = this.params().get('id');
-      if (id && id !== this.linkedId) {
-        this.linkedId = id;
-        const u = overview.unmapped.find((x) => x.id === id);
-        if (u) {
-          this.uStatus.set('');
-          this.unmappedSheet.set(u);
-        }
-      }
     } catch (e) {
       const err = toErrorApiError(e);
       if (err.code === 'ROLE_NOT_PERMITTED') this.forbidden.set(true);
@@ -311,41 +226,9 @@ export class ErrorCodesPage {
     return (e.target as HTMLInputElement).value;
   }
 
-  protected unmappedTone(s: UnmappedStatus) {
-    return { new: 'status warning', under_review: 'status info', mapped: 'status success', ignored: 'status' }[s];
-  }
-
-  protected openMapping(m: MappingView) {
-    this.errorSheet.set(null);
-    this.mappingSheet.set({ m, edit: false, prefill: null });
-  }
-
-  protected mapNow(u: UnmappedView) {
-    this.unmappedSheet.set(null);
-    this.mappingSheet.set({ m: null, edit: true, prefill: u });
-  }
-
-  protected onErrorSaved(e: MobiErrorView, edited: boolean) {
-    this.errorSheet.set(null);
-    this.flash(`${edited ? 'Saved' : 'Added'} ${e.code}: ${e.message}`);
-    void this.load();
-  }
-
-  protected onMappingSaved(m: MappingView, edited: boolean) {
-    this.mappingSheet.set(null);
-    this.flash(`${edited ? 'Mapping saved' : 'Mapping added'}: ${m.hostName} ${m.hostCode || '“' + m.hostMessage + '”'} → ${m.mobiErrorCode}`);
-    void this.load();
-  }
-
   protected onImported(saved: number) {
     this.importOpen.set(false);
     this.flash(`Imported ${saved} mapping${saved === 1 ? '' : 's'}.`);
-    void this.load();
-  }
-
-  protected onUnmappedChanged(u: UnmappedView) {
-    this.unmappedSheet.set(null);
-    this.flash(`${u.id}: ${UNMAPPED_STATUS_LABEL[u.status]}`);
     void this.load();
   }
 
