@@ -52,10 +52,10 @@ export function validateRegistrationNumber(registrationCountry: string, value: s
   return null;
 }
 
-/** Today's date as YYYY-MM-DD in local time. */
+/** Business date for onboarding rules: today in Malaysia (MYT, UTC+8) as YYYY-MM-DD, whatever the user's timezone. */
+export const ONBOARDING_TIMEZONE = 'Asia/Kuala_Lumpur';
 export function todayIso(now = Date.now()): string {
-  const d = new Date(now);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return new Intl.DateTimeFormat('en-CA', { timeZone: ONBOARDING_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
 }
 
 function validDate(v: string): boolean {

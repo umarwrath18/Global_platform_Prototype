@@ -40,6 +40,9 @@ export class NewMerchant {
   protected readonly error = signal<MerchantClientError | null>(null);
   protected readonly serverErrors = signal<Partial<Record<Field, string>>>({});
   protected readonly created = signal<GlobalMerchant | null>(null);
+  /** Why a possible duplicate (name, email or phone match) is a different organisation. Kept for Risk. */
+  protected readonly duplicateReason = signal('');
+  protected readonly reasonOk = computed(() => this.duplicateReason().trim().length >= 5);
   protected readonly regCountries = REGISTRATION_COUNTRIES;
 
   protected readonly regHint = computed(() => {
@@ -72,7 +75,10 @@ export class NewMerchant {
   protected set(field: Field, value: string) {
     this.draft.update((d) => ({ ...d, [field]: value }));
     this.serverErrors.update(({ [field]: _, ...rest }) => rest);
-    if (this.error()?.code === 'POSSIBLE_DUPLICATE' || this.error()?.code === 'DUPLICATE_MERCHANT') this.error.set(null);
+    if (this.error()?.code === 'POSSIBLE_DUPLICATE' || this.error()?.code === 'DUPLICATE_MERCHANT') {
+      this.error.set(null);
+      this.duplicateReason.set('');
+    }
   }
 
   protected touch(field: Field) {
@@ -97,6 +103,7 @@ export class NewMerchant {
           registrationNumber: d.registrationNumber.trim(),
           primaryContact: { name: d.name.trim(), email: d.email.trim(), phone: d.phone.trim() },
           confirmNotDuplicate,
+          ...(confirmNotDuplicate ? { duplicateReason: this.duplicateReason().trim() } : {}),
         }),
       );
     } catch (e) {

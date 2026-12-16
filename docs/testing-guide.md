@@ -225,6 +225,13 @@ file. Review the values, choose **Fill N fields**, and check the *From document*
 to see *Changed after pre-fill*, then open **Preview** to see what Risk will see. In Malaysia,
 **Upload SSM profile** shows the (simulated) SSM reading.
 
+## Onboarding rules added in Batch 1
+- **Duplicate contacts:** as `MOBI-CS` → **New merchant**. Using an existing contact email (for example `farah.ismail@tanjungtrading.example`) or phone shows "Is this the same business?". It never blocks: enter a reason (5+ characters) to continue. Risk sees the shared contact, and your reason, in the application's duplicate warnings. The same registration number in the same country is still a hard block.
+- **Business names:** 3 to 100 characters, unique per merchant and country ignoring case, spaces, punctuation and accents ("Café Shop" = "cafe shop"). A merchant can have at most 20 businesses.
+- **Malaysia time:** "today" for the incorporation date is the Malaysian date, wherever the user is.
+- **Direct connection:** an account that has sub-merchants can't be switched to Direct Merchant.
+- **Portal invitation:** can't be sent or resent while the merchant is suspended or terminated.
+
 ## Error codes (error taxonomy)
 - Sign in as `MOBI-TECHOPS` → **Error codes**. **Mobi errors** and **Host mappings** are read-only tables: rows don't open a side sheet, and there are no Add or Edit buttons.
 - **Mobi errors** columns: Code, Message, Description, Classification, Retriable (Yes or No only), Status, Last updated.

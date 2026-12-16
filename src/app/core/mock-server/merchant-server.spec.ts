@@ -64,7 +64,8 @@ describe('MerchantServer', () => {
 
     const similar = { legalName: 'ACME Learning', registrationCountry: 'MY', registrationNumber: '202401000002', primaryContact: { name: 'B', email: 'b@b.test', phone: '+60 12 000 0001' } };
     expect((await call('POST', '/api/merchants', similar)).body).toMatchObject({ code: 'POSSIBLE_DUPLICATE' });
-    expect((await call('POST', '/api/merchants', { ...similar, confirmNotDuplicate: true })).status).toBe(201);
+    expect((await call('POST', '/api/merchants', { ...similar, confirmNotDuplicate: true })).status).toBe(422); // a reason is required
+    expect((await call('POST', '/api/merchants', { ...similar, confirmNotDuplicate: true, duplicateReason: 'Different brand, same naming style.' })).status).toBe(201);
   });
 
   it('validates the Global Merchant fields', async () => {

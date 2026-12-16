@@ -408,14 +408,14 @@
             </div>
           }
           <label class="f-label" for="biz-name">Business name <span class="req">*</span></label>
-          <input id="biz-name" class="f-input" maxlength="80" placeholder="e.g. Nusantara Online, Nusantara Kids" [value]="bizNameDraft()" (input)="bizNameDraft.set($any($event.target).value)" (keydown.enter)="startBusiness()" />
-          <p class="f-hint">How the merchant and Mobi will tell this business apart (it's also its trading name to start with). It gets its own application, Risk review, MID, bank account and pricing.</p>
+          <input id="biz-name" class="f-input" maxlength="100" placeholder="e.g. Nusantara Online, Nusantara Kids" [value]="bizNameDraft()" (input)="bizNameDraft.set($any($event.target).value)" (keydown.enter)="startBusiness()" />
+          <p class="f-hint">How the merchant and Mobi will tell this business apart (it's also its trading name to start with). 3 to 100 characters, unique for this merchant in the country. It gets its own application, Risk review, MID, bank account and pricing.</p>
           <div class="alert info compact" role="note"><app-icon name="info" /><div>The application opens with {{ d.merchant.legalName }}'s details. If this business is a separate company, change the registered company name and registration number in Business information. Risk then reviews it as a different company (full KYB).</div></div>
           @if (bizError(); as e) {<div class="alert danger compact" role="alert"><app-icon name="alert-circle" /><div>{{ e }}</div></div>}
         </div>
         <footer class="sheet-foot">
           <button type="button" class="btn" (click)="closeAddBusiness()" [disabled]="bizBusy()">Cancel</button>
-          <button type="button" class="btn primary" (click)="startBusiness()" [disabled]="bizBusy() || bizNameDraft().trim().length < 2">@if (bizBusy()) {<span class="spinner" aria-hidden="true"></span>}Start application<app-icon name="arrow-right" [size]="16" /></button>
+          <button type="button" class="btn primary" (click)="startBusiness()" [disabled]="bizBusy() || bizNameDraft().trim().length < 3">@if (bizBusy()) {<span class="spinner" aria-hidden="true"></span>}Start application<app-icon name="arrow-right" [size]="16" /></button>
         </footer>
       </app-side-sheet>
     }

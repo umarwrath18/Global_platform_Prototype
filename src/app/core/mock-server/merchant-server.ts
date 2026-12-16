@@ -38,7 +38,7 @@ import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } fr
 import { chargeInEffect, chargeSummary, fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, SecondaryCharge, todayIso } from '../merchants/products';
 import { cancelCharge, chargesOf, checkChargeDecision, decideCharge, setCharge } from './secondary-charges';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
-import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, seesNotification } from '../merchants/merchant-models';
+import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, BUSINESS_NAME_MAX, BUSINESS_NAME_MIN, MAX_BUSINESSES_PER_MERCHANT, normaliseBusinessName, seesNotification } from '../merchants/merchant-models';
 import type { DemoEmail, MerchantAccess } from './auth-server';
 import { ApprovalItem, ChangeRequest, ChangeRequestRecord, describeChange, FieldChange, ProfileEvent } from '../merchants/change-requests';
 import { EMPTY_MCC_CATALOGUE, MccAuditEvent, MccCatalogue, MccCatalogueEntry, MccChangeRequest, mccCountryCheck, mccIssue, mccLabel, MccRef } from '../merchants/mcc';
@@ -49,7 +49,7 @@ import { entityOfApplication, GoLiveIntent, goLiveBlocker, isRuleError, issueMid
 import { MigrationFlag, migrationFlags, MigrationLogEntry, normaliseMerchantDb, SCHEMA_REVISION } from './merchant-migrations';
 import { addDemoSubMerchants, buildMerchantSeed, buildSeedAdditions, SEED_ADDITION_MERCHANT_IDS } from './merchant-seed';
 import { accountOfSub, createPortalSubMerchant, portalSubMerchantOptions, portalSubMerchants, resubmitPortalSubMerchant, startSubMerchantReview } from './sub-merchants';
-import { createSubMerchant, goLiveSubMerchant, reviewSubMerchant, setSubMerchantCheck, SubMerchantContext, subMerchantsOf, subMerchantView, submitSubMerchant } from './sub-merchants';
+import { assertConnectionChangeAllowed, createSubMerchant, goLiveSubMerchant, reviewSubMerchant, setSubMerchantCheck, SubMerchantContext, subMerchantsOf, subMerchantView, submitSubMerchant } from './sub-merchants';
 import { approvalsFor, ChangeContext, decideChange, merchantRiskApproved, profileEvent, requestCountryChange, requestProfileChange, toChangeView, withdrawChange } from './change-requests';
 import { cancelDeactivation, cancelPricing, checkDeactivation, checkDeactivationAction, checkDecision, deactivateMethod, reactivateMethod, decidePricing, DERIVED_CHECKLIST, mdrHistory, merchantPricingList, onboardingGaps, pricingApprovals, pricingAuditLog, subMerchantPricing, ProductContext, productState, productView, runPricingJob, saveProducts, setPricing, syncDerivedChecklist } from './product-pricing';
 import { ApiError, fail } from './server-errors';
@@ -258,6 +258,10 @@ const normName = (s: string) =>
     .toLowerCase()
     .replace(/\b(sdn|bhd|berhad|pt|tbk|jsc|co|ltd|limited|inc|corp|corporation|llc|pte|company)\b/g, '')
     .replace(/[^a-z0-9]/g, '');
+
+const normEmail = (s: string) => s.trim().toLowerCase();
+/** Digits only, without the Malaysian country code or leading zero, so +60 12-345 6789 equals 012 345 6789. */
+const normPhone = (s: string) => s.replace(/\D/g, '').replace(/^(60|0)/, '');
 
 export function deriveGlobalStatus(apps: Pick<CountryApplication, 'status'>[]): GlobalMerchantStatus {
   if (apps.some((a) => a.status === 'operational')) return 'active';
@@ -677,10 +681,28 @@ export class MerchantServer {
     if (sameReg) {
       fail(409, 'DUPLICATE_MERCHANT', { existingMerchantId: sameReg.id, message: `${sameReg.legalName} (${sameReg.id}) already uses this registration number.` });
     }
-    // Soft stop: a very similar name may be the same organisation; the user must confirm.
+    // Soft stop: a similar name, or the same contact email or phone, may mean the same organisation.
+    // Never blocks on its own: CS confirms with a reason, which is kept and shown to Risk.
+    const matches: { kind: 'name' | 'email' | 'phone'; merchant: MerchantRecord }[] = [];
     const sameName = db.merchants.find((x) => normName(x.legalName) === normName(input.legalName));
-    if (sameName && body?.confirmNotDuplicate !== true) {
-      fail(409, 'POSSIBLE_DUPLICATE', { existingMerchantId: sameName.id, message: `${sameName.legalName} (${sameName.id}) has a similar name.` });
+    if (sameName) matches.push({ kind: 'name', merchant: sameName });
+    const sameEmail = db.merchants.find((x) => normEmail(x.primaryContact.email) === normEmail(input.primaryContact.email));
+    if (sameEmail) matches.push({ kind: 'email', merchant: sameEmail });
+    const samePhone = normPhone(input.primaryContact.phone) ? db.merchants.find((x) => normPhone(x.primaryContact.phone) === normPhone(input.primaryContact.phone)) : undefined;
+    if (samePhone) matches.push({ kind: 'phone', merchant: samePhone });
+    const describeMatches = matches.map((x) => ({ kind: x.kind, merchantId: x.merchant.id, legalName: x.merchant.legalName, status: x.merchant.lifecycleStatus ?? 'active' }));
+    const sentenceFor = (x: (typeof matches)[number]) =>
+      `${{ name: 'Similar name', email: 'Same contact email', phone: 'Same contact phone' }[x.kind]}: ${x.merchant.legalName} (${x.merchant.id}).`;
+    const duplicateReason = str(body?.duplicateReason, 300).trim();
+    let override: MerchantRecord['duplicateOverride'] = null;
+    if (matches.length) {
+      if (body?.confirmNotDuplicate !== true) {
+        fail(409, 'POSSIBLE_DUPLICATE', { existingMerchantId: matches[0].merchant.id, matches: describeMatches, message: matches.map(sentenceFor).join(' ') });
+      }
+      if (duplicateReason.length < 5) {
+        fail(422, 'VALIDATION_FAILED', { matches: describeMatches, errors: [{ section: 'business', field: 'duplicateReason', message: 'Say why this is a different organisation (at least 5 characters). Risk will see it.' }] });
+      }
+      override = { reason: duplicateReason, by: caller.name, at: this.now(), matches: matches.map(sentenceFor) };
     }
 
     const now = this.now();
@@ -691,6 +713,7 @@ export class MerchantServer {
       registrationNumber: input.registrationNumber,
       primaryContact: input.primaryContact,
       linkedAccountId: null,
+      ...(override ? { duplicateOverride: override } : {}),
       createdAt: now,
       updatedAt: now,
       createdBy: caller.name,
@@ -909,6 +932,18 @@ export class MerchantServer {
       });
       if (hits.length) duplicates.push(sentence('company registration number', hits));
     }
+    // Same main contact (email or phone) as another Global Merchant: a linked-merchant signal, never a decision.
+    const email = normEmail(merchant.primaryContact.email);
+    const phone = normPhone(merchant.primaryContact.phone);
+    for (const o of db.merchants) {
+      if (o.id === merchant.id) continue;
+      const shared = [email && normEmail(o.primaryContact.email) === email ? 'email' : '', phone && normPhone(o.primaryContact.phone) === phone ? 'phone' : ''].filter(Boolean);
+      if (!shared.length) continue;
+      const rejected = db.applications.some((a) => a.merchantId === o.id && a.status === 'rejected');
+      const state = o.lifecycleStatus === 'terminated' ? ' This merchant was terminated.' : o.lifecycleStatus === 'suspended' ? ' This merchant is suspended.' : rejected ? ' This merchant has a rejected application.' : '';
+      duplicates.push(`The main contact ${shared.join(' and ')} is also used by ${o.legalName} (${o.id}).${state}`);
+    }
+    if (merchant.duplicateOverride) duplicates.push(`Customer Support created this merchant after a possible-duplicate warning (${merchant.duplicateOverride.matches.join(' ')}) and said: “${merchant.duplicateOverride.reason}”.`);
     return { siblings, duplicates };
   }
 
@@ -961,11 +996,13 @@ export class MerchantServer {
     if (cfg.onboardingEnabled === false) fail(422, 'COUNTRY_NOT_SUPPORTED', { message: `New applications for ${cfg.name} are paused for this country.` });
     // Several merchant accounts per country: each one is a full application with its own MID. The
     // first may be unnamed (the main account); every further one needs a unique account name.
-    const accountName = str(body?.accountName, 80).trim();
+    const accountName = str(body?.accountName, BUSINESS_NAME_MAX + 50).trim();
     const different = body?.company === 'different';
     let account: CountryApplication['account'] = null;
     if (accountName || different) {
-      if (accountName.length < 2) fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'business', field: 'accountName', message: 'Name the account, e.g. "Online store" or the brand.' }] });
+      if (accountName.length < BUSINESS_NAME_MIN || accountName.length > BUSINESS_NAME_MAX) {
+        fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'business', field: 'accountName', message: `Name the business, ${BUSINESS_NAME_MIN} to ${BUSINESS_NAME_MAX} characters, e.g. "Online store" or the brand.` }] });
+      }
       let legalEntity: { legalName: string; registrationNumber: string } | null = null;
       if (different) {
         const legalName = str(body?.legalName, 160).trim();
@@ -984,12 +1021,16 @@ export class MerchantServer {
       fail(422, 'MCC_NOT_AVAILABLE', { message: `MCC ${accountMcc.code} is not available in ${cfg.name}. ${account ? 'Choose another MCC for this account in the form.' : `It's ${merchant.legalName}'s MCC, so it can't apply there.`}` });
     }
 
+    const liveBusinesses = db.applications.filter((a) => a.merchantId === merchantId && a.status !== 'rejected').length;
+    if (liveBusinesses >= MAX_BUSINESSES_PER_MERCHANT) {
+      fail(409, 'BUSINESS_LIMIT_REACHED', { message: `${merchant.legalName} already has ${liveBusinesses} businesses, the most one Global Merchant can have (${MAX_BUSINESSES_PER_MERCHANT}).` });
+    }
     const existing = db.applications.filter((a) => a.merchantId === merchantId && a.country === country);
     const open = existing.filter((a) => a.status !== 'rejected');
     if (open.length && !account) {
       fail(409, 'APPLICATION_EXISTS', { existingApplicationId: open[0].id, message: `${merchant.legalName} already has an account in ${cfg.name} (${open[0].id}). To open another one, give it an account name.` });
     }
-    const sameName = (a: CountryApplication) => accountNameOf(a).toLowerCase() === (accountName || merchant.legalName).toLowerCase();
+    const sameName = (a: CountryApplication) => normaliseBusinessName(accountNameOf(a)) === normaliseBusinessName(accountName || merchant.legalName);
     const clash = open.find(sameName);
     if (clash) fail(409, 'ACCOUNT_EXISTS', { existingApplicationId: clash.id, message: `${merchant.legalName} already has an account called “${accountNameOf(clash)}” in ${cfg.name}.` });
     const previous = existing.filter((a) => a.status === 'rejected' && sameName(a)).sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
@@ -1072,7 +1113,9 @@ export class MerchantServer {
     const db = this.load();
     const app = this.findApplication(db, id);
     if (!EDITABLE.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'This application can no longer be edited.' });
-    app.data = this.withUploaders(app, this.readData(app.country, body?.data), caller, role);
+    const nextData = this.readData(app.country, body?.data);
+    assertConnectionChangeAllowed(db, app, nextData.transaction.connectionType);
+    app.data = this.withUploaders(app, nextData, caller, role);
     this.syncCompany(app, this.findMerchant(db, app.merchantId), caller, role);
     app.updatedAt = this.now();
     // Collapse repeated saves into one history entry per editing session.
@@ -1245,6 +1288,8 @@ export class MerchantServer {
     const m = this.findMerchant(db, id);
     if (!this.opts.auth.merchantAccess || !this.opts.auth.inviteMerchantOwner || !this.opts.auth.resendMerchantInvite) fail(503, 'SERVICE_UNAVAILABLE', { message: 'Invitations are not available.' });
     if (!this.riskApproved(db, m.id)) fail(409, 'INVALID_TRANSITION', { message: `${m.legalName} gets portal access when Risk approves its first country.` });
+    // A suspended or terminated merchant gets no new invitation; the message doesn't say why (the reason stays internal).
+    if ((m.lifecycleStatus ?? 'active') !== 'active') fail(409, 'MERCHANT_SUSPENDED', { message: `A portal invitation can't be sent for ${m.legalName} right now. It can be sent once the merchant is active again.` });
     const current = await this.opts.auth.merchantAccess!(m.id);
     const linkBase = this.opts.portalLinkBase?.() ?? '/merchant';
     const by = `${caller.name} (Customer Support)`;
