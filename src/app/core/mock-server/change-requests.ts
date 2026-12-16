@@ -177,7 +177,7 @@ function readCountrySection(ctx: ChangeContext, app: CountryApplication, section
   let value = raw;
   if (section === 'bank') value = { ...(raw ?? {}), accountNumber: str(raw?.accountNumber, 120).trim() || app.data.bank['accountNumber'] || '' };
   // The IPN callback URL is changed directly (CS or Sales / Operations), never through Risk.
-  if (section === 'transaction') value = { ...(raw ?? {}), ipnCallbackUrl: app.data.transaction.ipnCallbackUrl, ipnByMethod: app.data.transaction.ipnByMethod };
+  if (section === 'transaction') value = { ...(raw ?? {}), ipnCallbackUrl: app.data.transaction.ipnCallbackUrl, ipnCallbackUrlSandbox: app.data.transaction.ipnCallbackUrlSandbox, ipnByMethod: app.data.transaction.ipnByMethod };
   const data = ctx.readData(app.country, { ...app.data, [section]: value });
   if (section === 'transaction') assertConnectionChangeAllowed(ctx.db, app, data.transaction.connectionType);
   const issues = validateApplication(app.country, data, merchant).filter((i) => i.section === section);

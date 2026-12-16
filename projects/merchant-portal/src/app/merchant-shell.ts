@@ -148,6 +148,12 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
               <div><strong>{{ p.scope === 'country' ? 'Business closed' : 'Sub-merchant closed' }}: {{ p.name }}.</strong> It no longer accepts payments. Any remaining balance will be paid after a 90-day holding period@if (p.holdEndsAt) { (ends {{ day(p.holdEndsAt) }})}. Contact support@mobi.xyz if you have questions.</div>
             </div>
           }
+          @for (h of holds(); track h.name) {
+            <div class="closed-banner" role="status">
+              <app-icon name="alert-circle" [size]="18" />
+              <div><strong>{{ h.name }}: {{ h.title }}.</strong> {{ h.message }}</div>
+            </div>
+          }
           @if (sandbox() !== null) {
             <div class="sandbox-banner" role="status">
               <app-icon name="info" [size]="18" />
@@ -185,6 +191,7 @@ export class MerchantShell {
   protected readonly finalMessage = MERCHANT_FINAL_MESSAGE;
   /** Businesses or sub-merchants terminated on their own and still in the holding period. */
   protected readonly openParts = computed(() => (this.closure.closure() ? [] : this.closure.parts().filter((p) => !p.closed && p.scope !== 'merchant')));
+  protected readonly holds = signal<{ name: string; title: string; message: string }[]>([]);
   protected readonly day = (t: number) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }).format(t);
 
   constructor() {
@@ -193,6 +200,7 @@ export class MerchantShell {
       (o) => {
         // A terminated merchant is never "in sandbox": show the closure instead.
         this.sandbox.set(o.live || o.closure ? null : o.countries.length ? ` (${o.countries.map((c) => `${c.name} · ${c.accountName}: ${c.label}`).join('; ')})` : '');
+        this.holds.set(o.countries.filter((c) => c.hold).map((c) => ({ name: `${c.name} · ${c.accountName}`, title: c.hold!.title.replace(/\.$/, ''), message: c.hold!.message })));
         this.closure.closure.set(o.closure ?? null);
         this.closure.parts.set(o.closedParts ?? []);
       },

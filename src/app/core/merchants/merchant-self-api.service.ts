@@ -3,13 +3,14 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { KeySetView, RevealedSecrets } from './api-keys';
 import { ApplicationStatus, WebhookSetting } from './merchant-models';
+import type { BusinessHold } from './suspensions';
 import { PortalSubMerchantOptions, PortalSubMerchantRequest, SubMerchantView } from './sub-merchants';
 
 export interface SelfOverview {
   merchant: { id: string; name: string };
   /** False until the first country goes live: the portal is sandbox only. */
   live: boolean;
-  countries: { code: string; applicationId: string; accountName: string; name: string; status: ApplicationStatus; label: string; live: boolean }[];
+  countries: { code: string; applicationId: string; accountName: string; name: string; status: ApplicationStatus; label: string; live: boolean; hold: BusinessHold | null }[];
   /** The merchant is terminated: the portal is view-only until the final payment after the holding period. */
   closure?: { holdEndsAt: number | null } | null;
   /** Businesses or sub-merchants closed on their own. */
@@ -46,12 +47,12 @@ export class MerchantSelfApi {
   }
 
   /** Default callback URL, or one payment method's own URL (empty = use the default). */
-  setWebhookUrl(applicationId: string, url: string, code?: string, method?: string) {
-    return firstValueFrom(this.http.put<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}`, { url, ...(method ? { method } : {}), ...(code ? { code } : {}) }));
+  setWebhookUrl(applicationId: string, url: string, code?: string, method?: string, environment?: 'sandbox') {
+    return firstValueFrom(this.http.put<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}`, { url, ...(method ? { method } : {}), ...(environment ? { environment } : {}), ...(code ? { code } : {}) }));
   }
 
-  testWebhook(applicationId: string, method?: string) {
-    return firstValueFrom(this.http.post<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}/test`, method ? { method } : {}));
+  testWebhook(applicationId: string, method?: string, environment?: 'sandbox') {
+    return firstValueFrom(this.http.post<WebhookSetting>(`/api/merchant-self/webhooks/${encodeURIComponent(applicationId)}/test`, { ...(method ? { method } : {}), ...(environment ? { environment } : {}) }));
   }
 
   subMerchants() {

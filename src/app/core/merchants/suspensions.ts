@@ -54,6 +54,19 @@ export const REACTIVATION_OUTCOMES = ['No issue found', 'Resolved with the merch
 /** The neutral message merchants see (never mentions fraud or suspension). */
 export const MERCHANT_REVIEW_TITLE = 'Your account is under review';
 export const MERCHANT_REVIEW_MESSAGE = 'Some services are paused while we complete a routine review. Contact support@mobi.xyz if you have questions.';
+/** Per business (one country MID) in the Merchant Portal: read-only, with the only contact route. */
+export const BUSINESS_REVIEW_TITLE = 'This business is under review';
+export const BUSINESS_REVIEW_MESSAGE = MERCHANT_REVIEW_MESSAGE;
+export const BUSINESS_PAUSED_TITLE = 'This business is paused';
+export const BUSINESS_PAUSED_MESSAGE = 'This business is paused as you asked. Contact support@mobi.xyz to restart it.';
+export const BUSINESS_SUSPENDED_TITLE = 'This business is currently suspended';
+export const BUSINESS_SUSPENDED_MESSAGE = "You can view this business's details, but you can't make changes or start new payments for it. Contact support@mobi.xyz if you have questions.";
+/** What the merchant sees on one business that is on hold (never the reason or case). */
+export interface BusinessHold {
+  kind: 'review' | 'paused' | 'suspended';
+  title: string;
+  message: string;
+}
 /** Merchant request: the merchant asked to pause its account. */
 export const MERCHANT_PAUSED_TITLE = 'Your account is paused';
 export const MERCHANT_PAUSED_MESSAGE = 'Your account is paused as you asked. Contact support@mobi.xyz to restart it.';

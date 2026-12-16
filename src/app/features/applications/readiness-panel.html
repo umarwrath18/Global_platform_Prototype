@@ -68,7 +68,7 @@
 
           @if (ipnEditable() && s.key === ipnStage()) {
             <div class="ipn" [class.missing]="!a.data.transaction.ipnCallbackUrl">
-              <label for="ipn-url"><strong>IPN callback URL</strong></label>
+              <label for="ipn-url"><strong>Production IPN callback URL</strong></label>
               @if (canEditIpn()) {
                 <div class="ipn-row">
                   <input id="ipn-url" class="f-input" type="url" placeholder="https://" [value]="ipnDraft() ?? a.data.transaction.ipnCallbackUrl" (input)="ipnDraft.set($any($event.target).value)" aria-describedby="ipn-help" />
@@ -86,6 +86,7 @@
                 <p class="hint">The merchant hasn't sent a test notification yet.</p>
               }
 
+              <p class="hint">Sandbox callback URL (set by the merchant for testing): <code>{{ a.data.transaction.ipnCallbackUrlSandbox || 'not set' }}</code>. Go-live needs the production URL above.</p>
               @if (ipnMethods().length) {
                 <div class="ipn-methods">
                   <p class="ipn-methods-head"><strong>Per payment method</strong> · Each method uses the URL above unless it has its own.</p>
@@ -178,6 +179,24 @@
                 @else if (!a.data.transaction.ipnCallbackUrl) {<span class="hint">Set the IPN callback URL above before go-live.</span>}
                 @else if (!allDone('go_live')) {<span class="hint">{{ strict ? 'Every check must pass first.' : 'Open checks will be marked complete.' }}</span>}
                 @if (errorAt() === 'confirm_go_live') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
+              </div>
+            }
+            @if (canStepBack() && s.key === currentStageKey()) {
+              <div class="stage-actions step-back">
+                @if (!stepBackOpen()) {
+                  <button type="button" class="btn ghost sm" [disabled]="!!busy()" (click)="stepBackOpen.set(true)"><app-icon name="arrow-left" [size]="14" />Step back to Product &amp; Payment Config</button>
+                } @else {
+                  <div class="alert warning compact" role="note"><app-icon name="alert-circle" /><div>Integration and go-live checks will reopen. The merchant's sandbox keys stay. Use this before go-live only.</div></div>
+                  <label class="f-label" for="step-back-reason">Why are you stepping back? <span class="req">*</span></label>
+                  <input id="step-back-reason" class="f-input" maxlength="500" placeholder="e.g. Settlement terms changed after the merchant's review" [value]="stepReason()" (input)="stepReason.set($any($event.target).value)" />
+                  <div class="alert-actions">
+                    <button type="button" class="btn primary sm" [disabled]="!!busy() || stepReason().trim().length < 5" (click)="stepBack()">
+                      @if (busy() === 'step_back') {<span class="spinner" aria-hidden="true"></span>}Step back
+                    </button>
+                    <button type="button" class="btn ghost sm" [disabled]="!!busy()" (click)="stepBackOpen.set(false)">Cancel</button>
+                  </div>
+                }
+                @if (errorAt() === 'step_back') {<div class="alert danger compact action-error" role="alert"><app-icon name="alert-circle" /><div>{{ error() }}</div></div>}
               </div>
             }
           }

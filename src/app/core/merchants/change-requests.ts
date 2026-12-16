@@ -121,7 +121,7 @@ const BUSINESS_LABEL: Record<keyof ApplicationData['business'], string> = {
 };
 
 /** The per-method callback URLs are technical settings, changed directly: not part of a change request. */
-const TRANSACTION_LABEL: Record<Exclude<keyof ApplicationData['transaction'], 'ipnByMethod'>, string> = {
+const TRANSACTION_LABEL: Record<Exclude<keyof ApplicationData['transaction'], 'ipnByMethod' | 'ipnCallbackUrlSandbox'>, string> = {
   dailyLimit: 'Daily transaction limit',
   minTransactionValue: 'Minimum transaction value',
   merchantCategory: 'Merchant category',

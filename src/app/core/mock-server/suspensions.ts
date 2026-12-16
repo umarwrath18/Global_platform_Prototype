@@ -2,6 +2,13 @@ import { ApprovalItem } from '../merchants/change-requests';
 import { MerchantLifecycleStatus, StaffRole } from '../merchants/merchant-models';
 import { ONBOARDING_COUNTRIES } from '../merchants/onboarding-config';
 import {
+  BUSINESS_PAUSED_MESSAGE,
+  BUSINESS_PAUSED_TITLE,
+  BUSINESS_REVIEW_MESSAGE,
+  BUSINESS_REVIEW_TITLE,
+  BUSINESS_SUSPENDED_MESSAGE,
+  BUSINESS_SUSPENDED_TITLE,
+  BusinessHold,
   CONTROL_CHIP,
   CONTROL_KEYS,
   DETECTED_BY,
@@ -109,6 +116,15 @@ export function transactionBlocks(db: MerchantDb, gmid: string, country: string)
       subMerchantId: s.scope === 'sub_merchant' ? s.subMerchantId! : '*',
       settlementHeld: held(s),
     }));
+}
+
+/** What the merchant sees on one business (country MID) that is on hold; null when it is not. Never says why. */
+export function businessHold(db: MerchantDb, gmid: string, country: string): BusinessHold | null {
+  const e = effectFor(db, gmid, country, null);
+  if (!e.suspended || !e.type) return null;
+  if (isFraudType(e.type) || e.type === 'compliance') return { kind: 'review', title: BUSINESS_REVIEW_TITLE, message: BUSINESS_REVIEW_MESSAGE };
+  if (e.type === 'merchant_request') return { kind: 'paused', title: BUSINESS_PAUSED_TITLE, message: BUSINESS_PAUSED_MESSAGE };
+  return { kind: 'suspended', title: BUSINESS_SUSPENDED_TITLE, message: BUSINESS_SUSPENDED_MESSAGE };
 }
 
 /** True when the merchant's portal is read only (an active fraud or compliance suspension anywhere). */

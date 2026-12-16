@@ -38,7 +38,7 @@ import { ONBOARDING_COUNTRIES, READINESS_CHECKLISTS, REGISTRATION_COUNTRIES } fr
 import { chargeInEffect, chargeSummary, fmtDay, periodText, PricingAuditEvent, pricingInEffect, pricingSummary, PricingVersion, ProductConfig, SecondaryCharge, todayIso } from '../merchants/products';
 import { cancelCharge, chargesOf, checkChargeDecision, decideCharge, setCharge } from './secondary-charges';
 import type { MerchantSettingsView } from '../merchants/merchant-portal';
-import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, BUSINESS_NAME_MAX, BUSINESS_NAME_MIN, MAX_BUSINESSES_PER_MERCHANT, normaliseBusinessName, seesNotification } from '../merchants/merchant-models';
+import { AccountContext, accountName as accountNameOf, APPLICATION_STATUS_LABEL, BUSINESS_NAME_MAX, BUSINESS_NAME_MIN, MAX_BUSINESSES_PER_MERCHANT, normaliseBusinessName, READINESS_STATUSES, seesNotification } from '../merchants/merchant-models';
 import type { DemoEmail, MerchantAccess } from './auth-server';
 import { ApprovalItem, ChangeRequest, ChangeRequestRecord, describeChange, FieldChange, ProfileEvent } from '../merchants/change-requests';
 import { EMPTY_MCC_CATALOGUE, MccAuditEvent, MccCatalogue, MccCatalogueEntry, MccChangeRequest, mccCountryCheck, mccIssue, mccLabel, MccRef } from '../merchants/mcc';
@@ -53,7 +53,7 @@ import { assertConnectionChangeAllowed, createSubMerchant, goLiveSubMerchant, re
 import { approvalsFor, ChangeContext, decideChange, merchantRiskApproved, profileEvent, requestCountryChange, requestProfileChange, toChangeView, withdrawChange } from './change-requests';
 import { cancelDeactivation, cancelPricing, checkDeactivation, checkDeactivationAction, checkDecision, deactivateMethod, reactivateMethod, decidePricing, DERIVED_CHECKLIST, mdrHistory, merchantPricingList, onboardingGaps, pricingApprovals, pricingAuditLog, subMerchantPricing, ProductContext, productState, productView, runPricingJob, saveProducts, setPricing, syncDerivedChecklist } from './product-pricing';
 import { ApiError, fail } from './server-errors';
-import { checkReactivation, checkReactivationDecision, checkReview, checkSettlementDecision, checkSuspend, decideReactivation, decideSettlement, effectFor, legacyReactivate, legacySuspend, merchantUnderReview, requestReactivation, requestSettlementRelease, review as reviewSuspension, suspend, SuspensionContext, suspensionsOf, transactionBlocks } from './suspensions';
+import { businessHold, checkReactivation, checkReactivationDecision, checkReview, checkSettlementDecision, checkSuspend, decideReactivation, decideSettlement, effectFor, legacyReactivate, legacySuspend, merchantUnderReview, requestReactivation, requestSettlementRelease, review as reviewSuspension, suspend, SuspensionContext, suspensionsOf, transactionBlocks } from './suspensions';
 import type { Suspension } from '../merchants/suspensions';
 import type { Termination } from '../merchants/terminations';
 import type { BlockEntry } from '../merchants/block-list';
@@ -1390,6 +1390,10 @@ export class MerchantServer {
         await code();
         const db = this.load();
         const k = findKeySet(db, gmid, id, this.now());
+        if (act !== 'collect' && k.applicationId) {
+          const owner = db.applications.find((x) => x.id === k.applicationId);
+          if (owner) this.requireNotOnHold(db, owner);
+        }
         const by = caller.name;
         let out: unknown;
         if (act === 'collect') out = collect(k, by, this.now());
@@ -1411,10 +1415,12 @@ export class MerchantServer {
       if (res === 'webhooks' && id && !act && m === 'PUT') {
         // Where payment notifications go is sensitive: a fresh authenticator code or passkey.
         this.selfApplication(gmid, id);
-        await code();
-        return ok(this.setWebhookUrl(gmid, id, body?.url, caller, body?.method));
+        // Sandbox is for testing and needs no code; where production notifications go is sensitive.
+        const sandbox = body?.environment === 'sandbox';
+        if (!sandbox) await code();
+        return ok(this.setWebhookUrl(gmid, id, body?.url, caller, body?.method, sandbox ? 'sandbox' : 'production'));
       }
-      if (res === 'webhooks' && id && act === 'test' && m === 'POST') return ok(this.testWebhook(gmid, id, caller, body?.method));
+      if (res === 'webhooks' && id && act === 'test' && m === 'POST') return ok(this.testWebhook(gmid, id, caller, body?.method, body?.environment === 'sandbox' ? 'sandbox' : 'production'));
       if (res === 'sub-merchants' && !id && m === 'GET') {
         const db = this.load();
         return ok({ items: portalSubMerchants(db, gmid, this.now()), options: portalSubMerchantOptions(db, gmid) });
@@ -1436,8 +1442,14 @@ export class MerchantServer {
     return app;
   }
 
+  /** A business on hold (suspended, paused or under review) can be viewed by the merchant but not changed. */
+  private requireNotOnHold(db: MerchantDb, app: CountryApplication) {
+    const hold = app.status === 'operational' ? businessHold(db, app.merchantId, app.country) : null;
+    if (hold) fail(409, 'BUSINESS_ON_HOLD', { message: `${hold.title}. You can view it, but you can't change it right now. Contact support@mobi.xyz.` });
+  }
+
   private webhookView(app: CountryApplication, db: MerchantDb): WebhookSetting {
-    return { applicationId: app.id, accountName: accountNameOf(app), country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null, methods: this.ipnMethods(db, app) };
+    return { applicationId: app.id, accountName: accountNameOf(app), country: app.country, countryName: ONBOARDING_COUNTRIES[app.country]?.name ?? app.country, live: app.status === 'operational', hold: app.status === 'operational' ? businessHold(db, app.merchantId, app.country) : null, url: app.data.transaction.ipnCallbackUrl, lastTest: app.webhookTest ?? null, sandboxUrl: app.data.transaction.ipnCallbackUrlSandbox ?? '', sandboxLastTest: app.webhookTestSandbox ?? null, methods: this.ipnMethods(db, app) };
   }
 
   /** The business's switched-on payment methods (pay-in and payout) and where each one's notifications go. */
@@ -1460,15 +1472,34 @@ export class MerchantServer {
     return db.applications.filter((a) => a.merchantId === gmid && MerchantServer.IPN_STATUSES.includes(a.status)).map((a) => this.webhookView(a, db));
   }
 
-  private setWebhookUrl(gmid: string, appId: string, url: unknown, caller: Caller, method?: unknown): WebhookSetting {
+  private setWebhookUrl(gmid: string, appId: string, url: unknown, caller: Caller, method?: unknown, environment: 'production' | 'sandbox' = 'production'): WebhookSetting {
     const db = this.load();
     const app = this.selfApplication(gmid, appId, db);
-    const change = this.applyIpn(db, app, url, caller, 'merchant', method);
+    this.requireNotOnHold(db, app);
+    const change = this.applyIpn(db, app, url, caller, 'merchant', method, environment);
     if (change) {
       const m = this.findMerchant(db, gmid);
-      const where = `${ONBOARDING_COUNTRIES[app.country]?.name ?? app.country}${change.methodName ? `, ${change.methodName}` : ''}`;
+      const where = `${ONBOARDING_COUNTRIES[app.country]?.name ?? app.country}${change.methodName ? `, ${change.methodName}` : ''}${environment === 'sandbox' ? ' (sandbox)' : ''}`;
       this.opts.sendMessage?.({ to: m.primaryContact.email, subject: `Mobi callback URL changed (${where})`, body: `${caller.name} changed where Mobi sends payment notifications for ${where} to ${change.to}. If this wasn't you, contact Mobi Customer Support now.` });
     }
+    this.save(db);
+    return this.webhookView(app, db);
+  }
+
+  /** SIMULATED test to the sandbox callback URL (same rules as production tests). */
+  private testSandboxWebhook(db: MerchantDb, app: CountryApplication, caller: Caller): WebhookSetting {
+    const url = app.data.transaction.ipnCallbackUrlSandbox;
+    if (!url) fail(409, 'IPN_REQUIRED', { message: 'Set the sandbox callback URL first.' });
+    let host = '';
+    try {
+      host = new URL(url!).hostname;
+    } catch {
+      host = '';
+    }
+    const ok = !!host && !host.endsWith('.invalid');
+    const eventId = `EVT-TEST-${randomToken(3).toUpperCase()}`;
+    app.webhookTestSandbox = { at: this.now(), by: caller.name, url: url!, ok, detail: ok ? `Delivered test event ${eventId}: HTTP 200 (simulated, sandbox)` : `Couldn't connect to ${host || url} (simulated, sandbox)` };
+    this.event(app, caller, 'merchant', ok ? 'Test notification delivered to the sandbox callback URL' : 'Test notification to the sandbox callback URL failed', null, null, app.webhookTestSandbox.detail);
     this.save(db);
     return this.webhookView(app, db);
   }
@@ -1477,9 +1508,11 @@ export class MerchantServer {
    * SIMULATED test notification: no request leaves this prototype. It succeeds for any https URL,
    * except hosts under the reserved ".invalid" domain, which show a connection failure.
    */
-  private testWebhook(gmid: string, appId: string, caller: Caller, method?: unknown): WebhookSetting {
+  private testWebhook(gmid: string, appId: string, caller: Caller, method?: unknown, environment: 'production' | 'sandbox' = 'production'): WebhookSetting {
     const db = this.load();
     const app = this.selfApplication(gmid, appId, db);
+    this.requireNotOnHold(db, app);
+    if (environment === 'sandbox') return this.testSandboxWebhook(db, app, caller);
     // A method with its own URL is tested on that URL; otherwise the default is tested.
     const own = typeof method === 'string' && method ? this.ipnMethods(db, app).find((x) => x.code === method) : null;
     if (typeof method === 'string' && method && !own) fail(422, 'VALIDATION_FAILED', { message: 'Choose a payment method that is switched on for this business.' });
@@ -1507,7 +1540,8 @@ export class MerchantServer {
   private selfOverview(gmid: string) {
     const db = this.load();
     const merchant = this.findMerchant(db, gmid);
-    const apps = db.applications.filter((a) => a.merchantId === gmid && a.status !== 'rejected');
+    // Only businesses Risk has approved: drafts, returned and pending ones are internal until then.
+    const apps = db.applications.filter((a) => a.merchantId === gmid && READINESS_STATUSES.includes(a.status));
     const t = (db.terminations ?? []).find((x) => x.gmid === gmid && x.scope === 'merchant' && x.status === 'terminated');
     // Businesses and sub-merchants closed on their own (the merchant itself is still open).
     const closedParts = (db.terminations ?? [])
@@ -1518,7 +1552,7 @@ export class MerchantServer {
       closure: t ? { holdEndsAt: t.holdEndsAt } : null,
       closedParts,
       live: apps.some((a) => a.status === 'operational'),
-      countries: apps.map((a) => ({ code: a.country, applicationId: a.id, accountName: accountNameOf(a), name: ONBOARDING_COUNTRIES[a.country]?.name ?? a.country, status: a.status, label: APPLICATION_STATUS_LABEL[a.status], live: a.status === 'operational' })),
+      countries: apps.map((a) => ({ code: a.country, applicationId: a.id, accountName: accountNameOf(a), name: ONBOARDING_COUNTRIES[a.country]?.name ?? a.country, status: a.status, label: APPLICATION_STATUS_LABEL[a.status], live: a.status === 'operational', hold: a.status === 'operational' ? businessHold(db, gmid, a.country) : null })),
     };
   }
 
@@ -1605,7 +1639,7 @@ export class MerchantServer {
         }
         requireDone('configuration');
         move('cs_configuration', 'keys_generated', 'Onboarding confirmed; merchant integrates with sandbox keys');
-        r.keySet = { reference: `KS-${randomToken(3).toUpperCase()}`, generatedAt: now, environment: 'sandbox', simulated: true };
+        r.keySet ??= { reference: `KS-${randomToken(3).toUpperCase()}`, generatedAt: now, environment: 'sandbox', simulated: true };
         this.notify(db, 'configuration_ready', app, merchant, ['cs'], {
           title: `Configuration ready: ${merchant.legalName} · ${cname}`,
           body: `Product & Payment Config is complete for ${app.id}. The merchant can integrate with sandbox keys from the Merchant Portal; production keys are issued at go-live.`,
@@ -1616,8 +1650,21 @@ export class MerchantServer {
       case 'start_integration':
         move('keys_generated', 'integration', 'Merchant integration started');
         break;
+      case 'step_back': {
+        // Before go-live only. After go-live use suspension. Sandbox keys stay; integration and go-live checks reopen.
+        if (!['keys_generated', 'integration', 'go_live_verification'].includes(app.status)) {
+          fail(409, 'INVALID_TRANSITION', { message: 'You can step back to Product & Payment Config after onboarding is confirmed and before go-live.' });
+        }
+        const reason = str((body as { reason?: unknown }).reason, 500).trim();
+        if (reason.length < 5) fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'business', field: 'reason', message: 'Say why (at least 5 characters). It is kept in the history.' }] });
+        const from = app.status;
+        for (const stage of ['integration', 'go_live'] as const) for (const item of r[stage]) Object.assign(item, { done: false, doneAt: null, doneBy: null });
+        app.status = 'cs_configuration';
+        this.event(app, caller, role, 'Stepped back to Product & Payment Config; integration and go-live checks reopened', from, 'cs_configuration', reason);
+        break;
+      }
       case 'set_ipn':
-        this.applyIpn(db, app, body.url, caller, role, (body as { method?: string }).method);
+        this.applyIpn(db, app, body.url, caller, role, (body as { method?: string }).method, (body as { environment?: string }).environment === 'sandbox' ? 'sandbox' : 'production');
         break;
       case 'request_go_live':
         requireDone('integration');
@@ -1642,7 +1689,7 @@ export class MerchantServer {
     if (role !== 'cs') fail(403, 'ROLE_NOT_PERMITTED', { message: 'Only Customer Support can change the IPN callback URL.' });
     const db = this.load();
     const app = this.findApplication(db, id);
-    this.applyIpn(db, app, body?.url, caller, role, body?.method);
+    this.applyIpn(db, app, body?.url, caller, role, body?.method, body?.environment === 'sandbox' ? 'sandbox' : 'production');
     this.save(db);
     return app;
   }
@@ -1652,10 +1699,23 @@ export class MerchantServer {
    * an empty URL (or the default's URL) means "same as the default". A changed URL needs a new test.
    * Returns what changed, or null when nothing did.
    */
-  private applyIpn(db: MerchantDb, app: CountryApplication, raw: unknown, caller: Caller, role: StaffRole | 'merchant', rawMethod?: unknown): { to: string; methodName: string | null } | null {
+  private applyIpn(db: MerchantDb, app: CountryApplication, raw: unknown, caller: Caller, role: StaffRole | 'merchant', rawMethod?: unknown, environment: 'production' | 'sandbox' = 'production'): { to: string; methodName: string | null } | null {
     if (!MerchantServer.IPN_STATUSES.includes(app.status)) fail(409, 'INVALID_TRANSITION', { message: 'The IPN callback URL can be changed once Risk has approved the application and setup has started.' });
     const url = str(raw, 600).trim();
     const t = app.data.transaction;
+    if (environment === 'sandbox') {
+      // The sandbox callback URL is separate from production: optional, no per-method URLs, never needed for go-live.
+      const problem = url ? ipnIssue(url) : null;
+      if (problem) fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'transaction', field: 'transaction.ipnCallbackUrlSandbox', message: problem }], message: problem });
+      const before = t.ipnCallbackUrlSandbox ?? '';
+      if (url === before) return null;
+      if (url) t.ipnCallbackUrlSandbox = url;
+      else delete t.ipnCallbackUrlSandbox;
+      app.webhookTestSandbox = null;
+      app.updatedAt = this.now();
+      this.event(app, caller, role, url ? `Sandbox callback URL ${before ? 'changed' : 'set'}` : 'Sandbox callback URL removed', null, null, `${before ? `${before} → ` : ''}${url || 'not set'}`);
+      return { to: url || '(not set)', methodName: null };
+    }
     const methodCode = typeof rawMethod === 'string' ? rawMethod.trim() : '';
     if (methodCode) {
       const method = this.ipnMethods(db, app).find((x) => x.code === methodCode) ?? fail(422, 'VALIDATION_FAILED', { message: 'Choose a payment method that is switched on for this business.' });
@@ -2105,7 +2165,14 @@ export class MerchantServer {
   }
 
   private withStatus(db: MerchantDb, m: MerchantRecord): GlobalMerchant {
-    return { ...m, lifecycleStatus: m.lifecycleStatus ?? 'active', lifecycleReason: m.lifecycleReason ?? null, lifecycleUpdatedAt: m.lifecycleUpdatedAt ?? null, lifecycleUpdatedBy: m.lifecycleUpdatedBy ?? null, globalStatus: deriveGlobalStatus(db.applications.filter((a) => a.merchantId === m.id)) };
+    return { ...m, lifecycleStatus: m.lifecycleStatus ?? 'active', lifecycleReason: m.lifecycleReason ?? null, lifecycleUpdatedAt: m.lifecycleUpdatedAt ?? null, lifecycleUpdatedBy: m.lifecycleUpdatedBy ?? null, globalStatus: deriveGlobalStatus(db.applications.filter((a) => a.merchantId === m.id)), suspensionSummary: this.suspensionSummary(db, m.id) };
+  }
+
+  /** Live businesses and how many of them are suspended (staff view). */
+  private suspensionSummary(db: MerchantDb, gmid: string): NonNullable<GlobalMerchant['suspensionSummary']> {
+    const live = db.applications.filter((a) => a.merchantId === gmid && a.status === 'operational');
+    const suspended = live.filter((a) => effectFor(db, gmid, a.country, null).suspended).length;
+    return { live: live.length, suspended, state: !suspended ? 'none' : suspended === live.length ? 'all' : 'partial' };
   }
 
   private summary(db: MerchantDb, a: CountryApplication, m: MerchantRecord): ApplicationSummary {
@@ -2162,6 +2229,7 @@ export class MerchantServer {
       ipnCallbackUrl: str(t.ipnCallbackUrl, 500).trim(),
       sendReceipts: t.sendReceipts === true,
     };
+    if (str(t.ipnCallbackUrlSandbox, 500).trim()) base.transaction.ipnCallbackUrlSandbox = str(t.ipnCallbackUrlSandbox, 500).trim();
     const byMethod = Object.entries(t.ipnByMethod && typeof t.ipnByMethod === 'object' ? (t.ipnByMethod as Record<string, unknown>) : {})
       .map(([k, v]) => [k, str(v, 500).trim()] as const)
       .filter(([k, v]) => /^[a-z0-9_]{1,40}$/.test(k) && !!v);

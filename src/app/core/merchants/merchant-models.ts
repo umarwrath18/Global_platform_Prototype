@@ -1,7 +1,7 @@
 import type { BlockListMatch } from './block-list';
 import type { TerminationEffect, TerminationView } from './terminations';
 import type { DocumentExtraction } from './document-prefill';
-import type { SuspensionEffect, SuspensionView } from './suspensions';
+import type { BusinessHold, SuspensionEffect, SuspensionView } from './suspensions';
 // API contract for Merchant Management & Onboarding (Batch 2).
 // The UI depends only on these shapes; the simulated backend can be replaced by Mobi's
 // real merchant services without changing the screens.
@@ -55,6 +55,8 @@ export interface GlobalMerchant {
   globalStatus: GlobalMerchantStatus;
   lifecycleStatus: MerchantLifecycleStatus;
   lifecycleReason?: string | null;
+  /** How many of the merchant's live businesses are suspended: none, some (partial) or every one (all). Staff only. */
+  suspensionSummary?: { live: number; suspended: number; state: 'none' | 'partial' | 'all' };
   lifecycleUpdatedAt?: number | null;
   lifecycleUpdatedBy?: string | null;
   /** Batch 1 Global Account used for portal login; created on the first country go-live. */
@@ -257,6 +259,8 @@ export interface ApplicationData {
     connectionType: ConnectionType | '';
     /** https only. Required before go-live, not at submission. The default for every payment method. */
     ipnCallbackUrl: string;
+    /** Optional separate callback URL for sandbox testing. The production URL above is the one go-live needs. */
+    ipnCallbackUrlSandbox?: string;
     /**
      * Optional different callback URL per payment method (method code → https URL). A method
      * without one uses ipnCallbackUrl. Absent on older records: every method uses the default.
@@ -340,8 +344,14 @@ export interface WebhookSetting {
   country: string;
   countryName: string;
   live: boolean;
+  /** Set when this business is suspended, paused or under review: the merchant can view it but not change it. */
+  hold: BusinessHold | null;
+  /** Production callback URL (required before go-live; changes need an authenticator code). */
   url: string;
   lastTest: WebhookTest | null;
+  /** Separate sandbox callback URL for testing (optional; no code needed). Empty when not set. */
+  sandboxUrl: string;
+  sandboxLastTest: WebhookTest | null;
   /** The business's switched-on payment methods and where each one's notifications go. */
   methods: IpnMethodView[];
 }
@@ -400,6 +410,8 @@ export interface CountryApplication {
   account?: MerchantAccountInfo | null;
   /** The merchant's last test notification (Merchant Portal → API keys → Webhooks). */
   webhookTest?: WebhookTest | null;
+  /** Last test to the sandbox callback URL. */
+  webhookTestSandbox?: WebhookTest | null;
   /** Last test per payment method that has its own callback URL (method code → result). */
   webhookTests?: Record<string, WebhookTest>;
   id: string;
@@ -534,7 +546,9 @@ export type ReadinessAction =
   | { action: 'generate_keys' }
   | { action: 'confirm_onboarding' }
   | { action: 'start_integration' }
-  | { action: 'set_ipn'; url: string; method?: string }
+  /** Customer Support returns the country to Product & Payment Config before go-live. Needs a reason. */
+  | { action: 'step_back'; reason: string }
+  | { action: 'set_ipn'; url: string; method?: string; environment?: 'production' | 'sandbox' }
   | { action: 'request_go_live' }
   | { action: 'confirm_go_live' };
 
@@ -591,6 +605,7 @@ export interface PortalNotification {
 
 export type MerchantApiErrorCode =
   | 'CONNECTION_TYPE_LOCKED'
+  | 'BUSINESS_ON_HOLD'
   | 'BUSINESS_LIMIT_REACHED'
   | 'SAME_PERSON'
   | 'MERCHANT_TERMINATED'

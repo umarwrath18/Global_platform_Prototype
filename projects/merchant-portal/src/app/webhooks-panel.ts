@@ -53,7 +53,7 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
                   }
                 </div>
               } @else {
-                <span class="wh-label">Default · used by every payment method without its own URL</span>
+                <span class="wh-label">Production · default for every payment method without its own URL</span>
                 <code class="wh-url">{{ w.url || 'Not set' }}</code>
                 @if (w.lastTest; as t) {
                   <p class="wh-test" [class.bad]="!t.ok"><app-icon [name]="t.ok ? 'check-circle' : 'alert-circle'" [size]="14" />Last test {{ dateTime(t.at) }}: {{ t.detail }}</p>
@@ -69,6 +69,29 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
                   }
                 </div>
               }
+              <div class="wh-sandbox">
+                <span class="wh-label">Sandbox callback URL · optional, used only for testing with your sandbox keys. It is separate from the production URL above.</span>
+                @if (sbEditing() === w.applicationId) {
+                  <div class="wh-edit">
+                    <input class="f-input" type="url" placeholder="https://test.your-site.com/payments/mobi-notify" aria-label="Sandbox callback URL" [value]="sbDraft()" (input)="sbDraft.set($any($event.target).value)" [disabled]="busy()" />
+                    <div class="wh-actions">
+                      <button type="button" class="btn sm" (click)="sbEditing.set(null)" [disabled]="busy()">Cancel</button>
+                      <button type="button" class="btn sm primary" (click)="saveSandbox(w)" [disabled]="busy() || sbDraft().trim() === w.sandboxUrl">@if (busy()) {<span class="spinner" aria-hidden="true"></span>}Save</button>
+                    </div>
+                  </div>
+                } @else {
+                  <code class="wh-url">{{ w.sandboxUrl || 'Not set' }}</code>
+                  @if (w.sandboxLastTest; as t) {
+                    <p class="wh-test" [class.bad]="!t.ok"><app-icon [name]="t.ok ? 'check-circle' : 'alert-circle'" [size]="14" />Last test {{ dateTime(t.at) }}: {{ t.detail }}</p>
+                  }
+                  @if (!closure.readOnly() && !w.hold) {
+                    <div class="wh-actions">
+                      <button type="button" class="btn sm" (click)="editSandbox(w)">{{ w.sandboxUrl ? 'Change' : 'Set sandbox URL' }}</button>
+                      @if (w.sandboxUrl) {<button type="button" class="btn sm" (click)="testSandbox(w)" [disabled]="busy()"><app-icon name="send" [size]="14" />Test</button>}
+                    </div>
+                  }
+                }
+              </div>
               @if (w.methods.length) {
                 <div class="wh-methods">
                   <p class="wh-label">Per payment method · the same URL for all, or a different one for any method</p>
@@ -135,6 +158,7 @@ import { fmtDateTime } from '@gp/shared/merchant-ui';
     .wh-sim { margin: 0; padding: 0 20px 18px; font-size: 12px; color: var(--text-muted); }
     .wh-alert { margin: 0 20px 12px; }
     .wh-label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--text-muted); }
+    .wh-sandbox { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
     .wh-methods { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
     .wh-methods ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 10px; }
     .wh-methods li { padding: 0; border: 0; }
@@ -161,6 +185,41 @@ export class WebhooksPanel {
   protected readonly toast = signal<string | null>(null);
   protected readonly codeError = signal<string | null>(null);
   private readonly prompt = viewChild(CodePrompt);
+  protected readonly sbEditing = signal<string | null>(null);
+  protected readonly sbDraft = signal('');
+
+  protected editSandbox(w: WebhookSetting) {
+    this.toast.set(null);
+    this.error.set(null);
+    this.sbDraft.set(w.sandboxUrl);
+    this.sbEditing.set(w.applicationId);
+  }
+
+  protected async saveSandbox(w: WebhookSetting) {
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      this.replace(await this.api.setWebhookUrl(w.applicationId, this.sbDraft().trim(), undefined, undefined, 'sandbox'));
+      this.sbEditing.set(null);
+      this.toast.set(`Sandbox callback URL for ${w.countryName} · ${w.accountName} ${this.sbDraft().trim() ? 'saved. Send a test to check it.' : 'removed.'}`);
+    } catch (e: any) {
+      this.error.set(e?.error?.message ?? 'Something went wrong. Please try again.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  protected async testSandbox(w: WebhookSetting) {
+    this.busy.set(true);
+    this.error.set(null);
+    try {
+      this.replace(await this.api.testWebhook(w.applicationId, undefined, 'sandbox'));
+    } catch (e: any) {
+      this.error.set(e?.error?.message ?? 'Something went wrong. Please try again.');
+    } finally {
+      this.busy.set(false);
+    }
+  }
 
   constructor() {
     void this.load();

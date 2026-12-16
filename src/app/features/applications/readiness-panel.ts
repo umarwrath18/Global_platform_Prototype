@@ -140,6 +140,20 @@ export class ReadinessPanel {
     void this.run({ action: 'set_item', stage, key: item.key, done }, `${stage}:${item.key}`);
   }
 
+  protected readonly stepBackOpen = signal(false);
+  protected readonly stepReason = signal('');
+  /** Customer Support can return to configuration after onboarding is confirmed and before go-live. */
+  protected readonly canStepBack = computed(() => this.canAct() && ['keys_generated', 'integration', 'go_live_verification'].includes(this.application().status));
+  protected readonly currentStageKey = computed(() => ({ keys_generated: 'keys', integration: 'integration', go_live_verification: 'go_live' } as Record<string, string>)[this.application().status] ?? '');
+
+  protected async stepBack() {
+    await this.run({ action: 'step_back', reason: this.stepReason().trim() }, 'step_back', 'Stepped back to Product & Payment Config');
+    if (!this.error()) {
+      this.stepBackOpen.set(false);
+      this.stepReason.set('');
+    }
+  }
+
   /** The stage action whose error shows next to its button. */
   protected readonly errorAt = signal<string | null>(null);
 
@@ -154,7 +168,7 @@ export class ReadinessPanel {
     } catch (e) {
       this.error.set(toMerchantError(e).message ?? "We couldn't save that step. Please try again.");
       // Stage buttons show the problem right below themselves (the top of the panel may be off screen).
-      this.errorAt.set(['confirm_onboarding', 'start_integration', 'request_go_live', 'confirm_go_live'].includes(action.action) ? action.action : null);
+      this.errorAt.set(['confirm_onboarding', 'start_integration', 'request_go_live', 'confirm_go_live', 'step_back'].includes(action.action) ? action.action : null);
     } finally {
       this.busy.set(null);
     }
