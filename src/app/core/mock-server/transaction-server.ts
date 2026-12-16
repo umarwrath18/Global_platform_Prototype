@@ -199,14 +199,6 @@ export class TransactionServer {
     this.cache = null;
   }
 
-  /** Failed and expired transactions with a final outcome now (the error taxonomy's unmapped register). */
-  failures(): ErrorTxn[] {
-    const now = this.now();
-    const out: ErrorTxn[] = [];
-    for (const flow of TXN_FLOWS) for (const t of this.rows(flow)) if (t.outcome !== 'successful' && t.finalAt <= now) out.push(errorTxn(t));
-    return out;
-  }
-
   /** Prototype/QA: the transaction audit log, newest first. */
   auditLog(): TxnAuditEntry[] {
     return [...this.ops().audit].reverse();

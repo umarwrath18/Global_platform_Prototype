@@ -7,27 +7,24 @@
  * - Classification, retriable eligibility and outcome certainty live on the Mobi error only; mappings
  *   inherit them, so the same scenario is classified the same way for every host.
  * - Retriable eligibility is metadata. Nothing in the platform retries or re-routes because of it.
- * - A host error with no mapping stays "Unmapped": its original code and (masked) message are kept and
- *   it is never given a default classification.
+ * - A host error with no mapping is shown as Unclassified on the transaction; it is never given a default classification.
  */
 
 export type ErrorClassification = 'technical' | 'non_technical';
-export type RetriableEligibility = 'yes' | 'no' | 'conditional';
+export type RetriableEligibility = 'yes' | 'no';
 /** Final: the payment definitely did not go through. Unknown: it may have; check status with the host first. */
 export type OutcomeCertainty = 'final' | 'unknown';
 export type ErrorStatus = 'active' | 'inactive';
 export type ErrorFlow = 'payin' | 'payout';
 export type MatchType = 'code' | 'message';
-export type UnmappedStatus = 'new' | 'under_review' | 'mapped' | 'ignored';
 
 /** Errors Mobi raises itself (below minimum, no pricing, suspended, expired) are mapped under this host. */
 export const MOBI_HOST_ID = 'MOBI';
 export const MOBI_HOST_NAME = 'Mobi (raised by Mobi)';
 
 export const CLASSIFICATION_LABEL: Record<ErrorClassification, string> = { technical: 'Technical', non_technical: 'Non-technical' };
-export const RETRIABLE_LABEL: Record<RetriableEligibility, string> = { yes: 'Yes', no: 'No', conditional: 'Conditional' };
+export const RETRIABLE_LABEL: Record<RetriableEligibility, string> = { yes: 'Yes', no: 'No' };
 export const CERTAINTY_LABEL: Record<OutcomeCertainty, string> = { final: 'Final', unknown: 'Unknown' };
-export const UNMAPPED_STATUS_LABEL: Record<UnmappedStatus, string> = { new: 'New', under_review: 'Under review', mapped: 'Mapped', ignored: 'Ignored' };
 export const MATCH_LABEL: Record<MatchType, string> = { code: 'Host code', message: 'Exact host message' };
 
 /** Groups that help Support explain a failure (internal only). */
@@ -41,8 +38,6 @@ export interface MobiError {
   description: string;
   classification: ErrorClassification;
   retriable: RetriableEligibility;
-  /** Required when retriable is Conditional: when another attempt may be appropriate. */
-  retryConditions: string;
   certainty: OutcomeCertainty;
   category: ErrorCategory;
   /** What Support tells or asks the merchant (internal; customer-facing messages are out of scope). */
@@ -94,36 +89,11 @@ export interface MappingView extends HostErrorMapping {
   mobiStatus: ErrorStatus | null;
 }
 
-export interface UnmappedView {
-  id: string;
-  hostId: string | null;
-  hostName: string;
-  /** False when the transaction's provider isn't set up in Partners (no host record to map against). */
-  hostKnown: boolean;
-  country: string;
-  countryName: string;
-  methodCode: string;
-  methodName: string;
-  flow: ErrorFlow;
-  hostCode: string;
-  hostMessage: string;
-  firstSeen: number;
-  lastSeen: number;
-  count: number;
-  sample: { transactionId: string; flow: ErrorFlow };
-  status: UnmappedStatus;
-  note: string | null;
-  statusBy: string | null;
-  statusAt: number | null;
-  /** The mapping that now resolves it (status Mapped). */
-  mappingId: string | null;
-}
-
 export interface ErrorAuditEntry {
   id: string;
   at: number;
   actor: string;
-  entity: 'mobi_error' | 'mapping' | 'unmapped';
+  entity: 'mobi_error' | 'mapping';
   entityId: string;
   action: string;
   changes: { field: string; from: string; to: string }[];
@@ -133,11 +103,10 @@ export interface ErrorAuditEntry {
 export interface ErrorTaxonomyResponse {
   errors: MobiErrorView[];
   mappings: MappingView[];
-  unmapped: UnmappedView[];
   hosts: { id: string; name: string; countries: string[] }[];
   scopes: { country: string; countryName: string; methods: { code: string; name: string; flow: ErrorFlow }[] }[];
-  summary: { errors: number; activeErrors: number; mappings: number; activeMappings: number; unmappedOpen: number };
-  can: { manage: boolean; requestMapping: boolean };
+  summary: { errors: number; activeErrors: number; mappings: number; activeMappings: number };
+  can: { manage: boolean };
   sampleData: true;
 }
 
@@ -146,7 +115,6 @@ export interface MobiErrorInput {
   description: string;
   classification: ErrorClassification | '';
   retriable: RetriableEligibility | '';
-  retryConditions: string;
   certainty: OutcomeCertainty | '';
   category: ErrorCategory | '';
   supportAction: string;
@@ -183,13 +151,11 @@ export interface TxnErrorView {
   hostName: string;
   raisedByMobi: boolean;
   mapped: boolean;
-  mobiError: { code: string; message: string; description: string; classification: ErrorClassification; retriable: RetriableEligibility; retryConditions: string; certainty: OutcomeCertainty; category: string; supportAction: string } | null;
+  mobiError: { code: string; message: string; description: string; classification: ErrorClassification; retriable: RetriableEligibility; certainty: OutcomeCertainty; category: string; supportAction: string } | null;
   mapping: { id: string; version: number; scopeLabel: string; matchType: MatchType } | null;
   resolvedAt: number;
   /** Set when today's mappings would give a different result than the one stored. */
   currentDiffers: { mobiErrorCode: string | null } | null;
-  unmappedId: string | null;
-  unmappedStatus: UnmappedStatus | null;
 }
 
 // ------------------------------------------------------------------ rules

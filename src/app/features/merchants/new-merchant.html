@@ -74,9 +74,13 @@
               <div>
                 <strong>Is this the same business?</strong>
                 {{ e.message }} If it is, add the country to that merchant instead.
+                <label class="fld" style="margin-top: 10px; display: block">
+                  If it is a different business, say why (kept for Risk)
+                  <input class="f-input" type="text" maxlength="300" placeholder="e.g. Shared finance contact for a sister company" [value]="duplicateReason()" (input)="duplicateReason.set($any($event.target).value)" />
+                </label>
                 <div class="alert-actions">
                   <a class="btn sm" [routerLink]="['/merchants/expand']" [queryParams]="{ merchant: e.existingMerchantId }">Add a country to {{ e.existingMerchantId }}</a>
-                  <button type="button" class="btn sm ghost" (click)="create(true)" [disabled]="busy()">No, create a new merchant</button>
+                  <button type="button" class="btn sm ghost" (click)="create(true)" [disabled]="busy() || !reasonOk()">No, create a new merchant</button>
                 </div>
               </div>
             </div>

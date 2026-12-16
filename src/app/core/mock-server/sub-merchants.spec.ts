@@ -58,6 +58,23 @@ describe('Sub-merchants', () => {
 
   afterEach(() => resetCountryConfigs());
 
+  describe('connection type', () => {
+    it('cannot be switched to Direct Merchant while the account has sub-merchants', async () => {
+      await approvedPh();
+      // The parent account is a payment facilitator, so it can host sub-merchants.
+      const d = db();
+      d.applications.find((a) => a.id === 'APP-2026-0007')!.data.transaction.connectionType = 'payfac';
+      storage.setItem(KEY, JSON.stringify(d));
+      const app = (await call<{ application: CountryApplication }>('GET', '/api/applications/APP-2026-0007')).body.application;
+      const res = await call('POST', '/api/applications/APP-2026-0007/changes', { section: 'transaction', value: { ...app.data.transaction, connectionType: 'direct' }, reason: 'Merchant now sells directly.' }, 'cs');
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ code: 'CONNECTION_TYPE_LOCKED' });
+      // A different non-Direct type is still allowed.
+      const other = await call('POST', '/api/applications/APP-2026-0007/changes', { section: 'transaction', value: { ...app.data.transaction, connectionType: 'marketplace' }, reason: 'Re-classified as a marketplace.' }, 'cs');
+      expect(other.status).not.toBe(409);
+    });
+  });
+
   describe('creation', () => {
     it('creates a lightweight child of the parent with its registration details', async () => {
       const plain = await create('GM-100101', { country: 'MY', displayName: 'Tanjung Outlet KL', email: 'kl@tanjung.test', website: 'https://kl.tanjung.example', tradingLicenseUrl: 'https://license.example/kl' });

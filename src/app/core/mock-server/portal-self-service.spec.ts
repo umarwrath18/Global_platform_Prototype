@@ -42,7 +42,7 @@ describe('Merchant Portal self-service: invitation, API keys, sub-merchants', ()
 
   /** A new merchant with a Malaysia application approved by Risk (the first approval). */
   async function approvedMerchant() {
-    const m = (await call<GlobalMerchant>('POST', '/api/merchants', { legalName: 'Acme Learning Sdn Bhd', registrationCountry: 'MY', registrationNumber: '202401000001', primaryContact: { name: 'Ana Lee', email: 'ana@acme.test', phone: '+60 12 345 6789' } })).body;
+    const m = (await call<GlobalMerchant>('POST', '/api/merchants', { legalName: 'Acme Learning Sdn Bhd', registrationCountry: 'MY', registrationNumber: '202401000001', primaryContact: { name: 'Ana Lee', email: 'ana@acme.test', phone: '+60 19 700 6789' } })).body;
     const id = (await call<CountryApplication>('POST', `/api/merchants/${m.id}/applications`, { country: 'MY' })).body.id;
     await call('PUT', `/api/applications/${id}`, { data: completeApplicationData('MY', m.legalName) });
     await call('POST', `/api/applications/${id}/submit`, {});
@@ -104,6 +104,17 @@ describe('Merchant Portal self-service: invitation, API keys, sub-merchants', ()
       // The link works once.
       const used = await auth.handle('POST', '/api/auth/invite/accept', { token: tokenOf(invite.link!), password: 'Another-Pass-9911!', confirmPassword: 'Another-Pass-9911!' }, null);
       expect((used.body as any).code).toBe('INVITE_USED');
+    });
+
+    it('does not send or resend an invitation while the merchant is suspended', async () => {
+      // GM-100101 is live (operational) in the seed, so it can be suspended.
+      expect((await call('POST', '/api/merchants/GM-100101/lifecycle', { action: 'suspend', reason: 'Risk hold while checking.' }, 'risk')).status).toBe(200);
+      const res = await call('POST', '/api/merchants/GM-100101/portal-access/invite', {});
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ code: 'MERCHANT_SUSPENDED' });
+      expect(JSON.stringify(res.body)).not.toMatch(/Risk hold/); // the reason stays internal
+      expect((await call('POST', '/api/merchants/GM-100101/lifecycle', { action: 'reactivate', reason: 'Cleared by Risk.' }, 'risk')).status).toBe(200);
+      expect((await call('POST', '/api/merchants/GM-100101/portal-access/invite', {})).body).not.toMatchObject({ code: 'MERCHANT_SUSPENDED' });
     });
 
     it('expires after 72 hours; Customer Support resends a new link and the old one stops working', async () => {

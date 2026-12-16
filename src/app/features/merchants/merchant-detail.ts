@@ -152,7 +152,7 @@ export class MerchantDetailPage {
     const ab = this.addBiz();
     const d = this.detail();
     const name = this.bizNameDraft().trim();
-    if (!ab || !d || name.length < 2 || this.bizBusy()) return;
+    if (!ab || !d || name.length < 3 || this.bizBusy()) return;
     this.bizBusy.set(true);
     this.bizError.set(null);
     try {

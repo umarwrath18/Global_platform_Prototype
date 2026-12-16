@@ -17,8 +17,6 @@ import {
   sameRule,
   scopeLabel,
   TxnErrorView,
-  UnmappedStatus,
-  UnmappedView,
 } from '../errors/error-taxonomy';
 import { hostMethods, methodName } from '../hosts/hosts';
 import { countryName } from '../merchants/onboarding-config';
@@ -29,15 +27,13 @@ import { countryName } from '../merchants/onboarding-config';
  * - Every internal team except Security Admin can view. Only Tech Ops (or the prototype admin acting
  *   as Tech Ops) can add, change, activate / deactivate or import; each change needs a reason and is
  *   audited with old and new values. No approval step (product decision).
- * - The unmapped register is built from failed transactions whose host error has no mapping today.
- *   Statuses (Under review, Ignored) are kept; an entry becomes Mapped once a mapping resolves it.
  * - A transaction's result is stored the first time it is resolved (mapping ID + version), so later
  *   mapping changes never rewrite what an older transaction showed (FR-13).
  * - Classification and retriable eligibility are metadata only: nothing here retries or re-routes.
  */
 
 const KEY = 'mobi.gp.errordb';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // 2: retriable is Yes/No only; unmapped register removed
 
 interface Reply {
   status: number;
@@ -76,16 +72,7 @@ export interface ErrorServerOptions {
   storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
   auth: { authenticate(token: string | null, portal?: 'internal' | 'merchant'): Promise<{ ok: true; caller: ErrorCaller } | { ok: false; response: Reply }> };
   hosts: () => ErrorHostSnapshot;
-  /** Failed and expired transactions visible now (for the unmapped register). */
-  failures: () => ErrorTxn[];
   now?: () => number;
-}
-
-interface UnmappedState {
-  status: UnmappedStatus;
-  note: string | null;
-  by: string | null;
-  at: number | null;
 }
 
 interface Snapshot {
@@ -103,7 +90,6 @@ interface ErrorDb {
   errors: MobiError[];
   mappings: HostErrorMapping[];
   audit: ErrorAuditEntry[];
-  unmapped: Record<string, UnmappedState>;
   resolved: Record<string, Snapshot>;
 }
 
@@ -119,7 +105,6 @@ const fail = (status: number, code: string, message?: string, errors?: { field: 
 
 interface Who {
   manage: boolean;
-  requestMapping: boolean;
   label: string;
 }
 
@@ -144,7 +129,7 @@ export class ErrorServer {
       const who = this.who(auth.caller, roleHeader);
       const [rawPath, rawQuery] = path.split('?');
       const q = new URLSearchParams(rawQuery ?? '');
-      const [, , a, b, c] = rawPath.split('/').filter(Boolean);
+      const [, , a, b] = rawPath.split('/').filter(Boolean);
       const m = method.toUpperCase();
       if (m === 'GET' && !a) return ok(this.overview(who));
       if (m === 'GET' && a === 'audit') return ok(this.auditFor(q.get('entity'), q.get('id')));
@@ -153,9 +138,6 @@ export class ErrorServer {
       if (m === 'POST' && a === 'mappings' && b === 'import') return ok(this.importMappings(this.manager(who), body));
       if (m === 'POST' && a === 'mappings' && !b) return ok(this.createMapping(this.manager(who), body), 201);
       if (m === 'PUT' && a === 'mappings' && b) return ok(this.updateMapping(this.manager(who), b, body));
-      if (m === 'POST' && a === 'unmapped' && b && c === 'request') return ok(this.requestMapping(who, b, body));
-      if (m === 'POST' && a === 'unmapped' && b && c === 'ignore') return ok(this.setUnmapped(this.manager(who), b, 'ignored', body, 'Ignored'));
-      if (m === 'POST' && a === 'unmapped' && b && c === 'reopen') return ok(this.setUnmapped(this.manager(who), b, 'new', body, 'Reopened'));
       return fail(404, 'NOT_FOUND');
     } catch (e) {
       if (e instanceof ErrorFail) return { status: e.status, body: e.body };
@@ -183,19 +165,16 @@ export class ErrorServer {
       this.save(db);
     }
     const err = stored.mobiErrorCode ? db.errors.find((e) => e.code === stored.mobiErrorCode) : null;
-    const unmapped = !stored.mobiErrorCode ? this.unmappedFor(db, t) : null;
     return {
       hostCode: t.code,
       hostMessage: t.message ? maskHostText(t.message) : null,
       hostName: t.raisedByMobi ? MOBI_HOST_NAME : (snap.hosts.find((h) => h.id === t.hostId)?.name ?? `${t.providerName} (not set up in Hosts)`),
       raisedByMobi: t.raisedByMobi,
       mapped: !!stored.mobiErrorCode,
-      mobiError: err ? { code: err.code, message: err.message, description: err.description, classification: err.classification, retriable: err.retriable, retryConditions: err.retryConditions, certainty: err.certainty, category: err.category, supportAction: err.supportAction } : null,
+      mobiError: err ? { code: err.code, message: err.message, description: err.description, classification: err.classification, retriable: err.retriable, certainty: err.certainty, category: err.category, supportAction: err.supportAction } : null,
       mapping: stored.mappingId ? { id: stored.mappingId, version: stored.mappingVersion ?? 1, scopeLabel: stored.scopeLabel ?? '', matchType: stored.matchType ?? 'code' } : null,
       resolvedAt: stored.resolvedAt,
       currentDiffers: current.mobiErrorCode !== stored.mobiErrorCode || current.mappingId !== stored.mappingId ? { mobiErrorCode: current.mobiErrorCode } : null,
-      unmappedId: unmapped?.id ?? null,
-      unmappedStatus: unmapped?.status ?? null,
     };
   }
 
@@ -207,7 +186,7 @@ export class ErrorServer {
     const team = own === 'admin' && roleHeader ? roleHeader : own;
     if (!VIEW_TEAMS.includes(team)) fail(403, 'ROLE_NOT_PERMITTED', 'Your team has no access to error codes.');
     const techOps = team === 'techops';
-    return { manage: techOps && !caller.readOnly, requestMapping: !techOps && !caller.readOnly, label: `${caller.name} (${TEAM_LABEL[team] ?? 'Mobi'})` };
+    return { manage: techOps && !caller.readOnly, label: `${caller.name} (${TEAM_LABEL[team] ?? 'Mobi'})` };
   }
 
   private manager(who: Who): Who {
@@ -220,7 +199,6 @@ export class ErrorServer {
   private overview(who: Who): ErrorTaxonomyResponse {
     const db = this.load();
     const snap = this.opts.hosts();
-    const unmapped = this.register(db, snap);
     const errors: MobiErrorView[] = db.errors
       .map((e) => ({ ...e, mappings: db.mappings.filter((m) => m.mobiErrorCode === e.code).length, activeMappings: db.mappings.filter((m) => m.mobiErrorCode === e.code && m.status === 'active').length }))
       .sort((x, y) => x.code.localeCompare(y.code));
@@ -231,7 +209,6 @@ export class ErrorServer {
     return {
       errors,
       mappings,
-      unmapped,
       hosts,
       scopes: countries.map((c) => ({ country: c, countryName: countryName(c), methods: hostMethods(c).map((x) => ({ code: x.code, name: x.name, flow: x.flow as ErrorFlow })) })),
       summary: {
@@ -239,9 +216,8 @@ export class ErrorServer {
         activeErrors: errors.filter((e) => e.status === 'active').length,
         mappings: mappings.length,
         activeMappings: mappings.filter((m) => m.status === 'active').length,
-        unmappedOpen: unmapped.filter((u) => u.status === 'new' || u.status === 'under_review').length,
       },
-      can: { manage: who.manage, requestMapping: who.requestMapping },
+      can: { manage: who.manage },
       sampleData: true,
     };
   }
@@ -273,7 +249,7 @@ export class ErrorServer {
     };
   }
 
-  // ------------------------------------------------------------- resolution and the unmapped register
+  // ------------------------------------------------------------- resolution
 
   private resolveNow(db: ErrorDb, t: ErrorTxn): Snapshot {
     const snap = this.opts.hosts();
@@ -281,103 +257,6 @@ export class ErrorServer {
     const m = resolveMapping({ hostId, country: t.country, methodCode: t.methodCode, flow: t.flow, hostCode: t.code, hostMessage: t.message }, db.mappings, db.errors);
     if (!m) return { mobiErrorCode: null, mappingId: null, mappingVersion: null, scopeLabel: null, matchType: null, resolvedAt: this.now() };
     return { mobiErrorCode: m.mobiErrorCode, mappingId: m.id, mappingVersion: m.version, scopeLabel: this.mappingView(db, snap, m).scopeLabel, matchType: m.matchType, resolvedAt: this.now() };
-  }
-
-  /** One register entry per host + country + method + flow + host code + message. */
-  private signature(t: ErrorTxn) {
-    const host = t.raisedByMobi ? MOBI_HOST_ID : (t.hostId ?? `provider:${t.providerName}`);
-    return [host, t.country, t.methodCode, t.flow, (t.code ?? '').toUpperCase(), normaliseMessage(maskHostText(t.message ?? ''))].join('|');
-  }
-
-  private unmappedFor(db: ErrorDb, t: ErrorTxn): UnmappedView | null {
-    const sig = this.signature(t);
-    return this.register(db, this.opts.hosts()).find((u) => u.id === idOf(sig)) ?? null;
-  }
-
-  private register(db: ErrorDb, snap: ErrorHostSnapshot): UnmappedView[] {
-    const groups = new Map<string, { t: ErrorTxn; first: number; last: number; count: number; sample: ErrorTxn; mappingId: string | null }>();
-    for (const t of this.opts.failures()) {
-      const sig = this.signature(t);
-      const g = groups.get(sig);
-      if (g) {
-        g.count++;
-        g.first = Math.min(g.first, t.createdAt);
-        if (t.createdAt > g.last) {
-          g.last = t.createdAt;
-          g.sample = t;
-        }
-        continue;
-      }
-      const res = this.resolveNow(db, t);
-      groups.set(sig, { t, first: t.createdAt, last: t.createdAt, count: 1, sample: t, mappingId: res.mappingId });
-    }
-    let changed = false;
-    const out: UnmappedView[] = [];
-    for (const [sig, g] of groups) {
-      let state = db.unmapped[sig];
-      if (!g.mappingId && !state) {
-        state = db.unmapped[sig] = { status: 'new', note: null, by: null, at: null };
-        changed = true;
-      }
-      if (!state) continue; // mapped from the start: never in the register
-      const t = g.t;
-      const host = t.raisedByMobi ? { name: MOBI_HOST_NAME } : snap.hosts.find((h) => h.id === t.hostId);
-      out.push({
-        id: idOf(sig),
-        hostId: t.raisedByMobi ? MOBI_HOST_ID : t.hostId,
-        hostName: host?.name ?? `${t.providerName} (not set up in Hosts)`,
-        hostKnown: !!host,
-        country: t.country,
-        countryName: countryName(t.country),
-        methodCode: t.methodCode,
-        methodName: methodName(t.country, t.methodCode),
-        flow: t.flow,
-        hostCode: t.code ?? '',
-        hostMessage: maskHostText(t.message ?? ''),
-        firstSeen: g.first,
-        lastSeen: g.last,
-        count: g.count,
-        sample: { transactionId: g.sample.id, flow: g.sample.flow },
-        status: g.mappingId ? 'mapped' : state.status === 'mapped' ? 'new' : state.status,
-        note: state.note,
-        statusBy: state.by,
-        statusAt: state.at,
-        mappingId: g.mappingId,
-      });
-    }
-    if (changed) this.save(db);
-    const order: Record<UnmappedStatus, number> = { new: 0, under_review: 1, ignored: 2, mapped: 3 };
-    return out.sort((x, y) => order[x.status] - order[y.status] || y.count - x.count || y.lastSeen - x.lastSeen);
-  }
-
-  private findUnmapped(db: ErrorDb, id: string): { sig: string; view: UnmappedView } {
-    const view = this.register(db, this.opts.hosts()).find((u) => u.id === id) ?? fail(404, 'NOT_FOUND', 'Unmapped error not found.');
-    const sig = Object.keys(db.unmapped).find((s) => idOf(s) === id)!;
-    return { sig, view };
-  }
-
-  private requestMapping(who: Who, id: string, body: any) {
-    if (!who.requestMapping) fail(403, 'ROLE_NOT_PERMITTED', 'Tech Ops maps errors directly.');
-    const db = this.load();
-    const { sig, view } = this.findUnmapped(db, id);
-    if (view.status === 'mapped') fail(409, 'ALREADY_MAPPED', 'This error is already mapped.');
-    const note = String(body?.note ?? '').trim();
-    if (note.length < 5) fail(422, 'VALIDATION_FAILED', 'Check the highlighted fields.', [{ field: 'note', message: 'Say what you saw (at least 5 characters), e.g. the merchant and what they were told.' }]);
-    db.unmapped[sig] = { status: 'under_review', note: note.slice(0, 500), by: who.label, at: this.now() };
-    this.audit(db, who, 'unmapped', id, 'Mapping requested', [{ field: 'Status', from: label(view.status), to: 'Under review' }], note);
-    this.save(db);
-    return this.register(db, this.opts.hosts()).find((u) => u.id === id);
-  }
-
-  private setUnmapped(who: Who, id: string, status: UnmappedStatus, body: any, action: string) {
-    const db = this.load();
-    const { sig, view } = this.findUnmapped(db, id);
-    if (view.status === 'mapped') fail(409, 'ALREADY_MAPPED', 'This error is already mapped.');
-    const reason = this.reason(body);
-    db.unmapped[sig] = { status, note: reason, by: who.label, at: this.now() };
-    this.audit(db, who, 'unmapped', id, action, [{ field: 'Status', from: label(view.status), to: label(status) }], reason);
-    this.save(db);
-    return this.register(db, this.opts.hosts()).find((u) => u.id === id);
   }
 
   // ------------------------------------------------------------- Mobi errors
@@ -390,7 +269,6 @@ export class ErrorServer {
       description: s('description', 600),
       classification: s('classification', 20),
       retriable: s('retriable', 20),
-      retryConditions: s('retryConditions', 400),
       certainty: s('certainty', 20),
       category: s('category', 40),
       supportAction: s('supportAction', 400),
@@ -400,8 +278,7 @@ export class ErrorServer {
     else if (db.errors.some((e) => e.code !== existing?.code && e.status === 'active' && normaliseMessage(e.message) === normaliseMessage(input.message))) errors.push({ field: 'message', message: `${db.errors.find((e) => e.code !== existing?.code && normaliseMessage(e.message) === normaliseMessage(input.message))!.code} already uses this message. One scenario, one Mobi error.` });
     if (input.description.length < 10) errors.push({ field: 'description', message: 'Describe the scenario (at least 10 characters).' });
     if (!['technical', 'non_technical'].includes(input.classification)) errors.push({ field: 'classification', message: 'Choose Technical or Non-technical.' });
-    if (!['yes', 'no', 'conditional'].includes(input.retriable)) errors.push({ field: 'retriable', message: 'Choose Yes, No or Conditional.' });
-    if (input.retriable === 'conditional' && input.retryConditions.length < 10) errors.push({ field: 'retryConditions', message: 'Conditional needs the conditions (at least 10 characters).' });
+    if (!['yes', 'no'].includes(input.retriable)) errors.push({ field: 'retriable', message: 'Choose Yes or No.' });
     if (!['final', 'unknown'].includes(input.certainty)) errors.push({ field: 'certainty', message: 'Choose Final or Unknown.' });
     if (!(ERROR_CATEGORIES as readonly string[]).includes(input.category)) errors.push({ field: 'category', message: 'Choose a category.' });
     if (!['active', 'inactive'].includes(input.status)) errors.push({ field: 'status', message: 'Choose Active or Inactive.' });
@@ -412,7 +289,7 @@ export class ErrorServer {
       if (active.length) errors.push({ field: 'status', message: `${active.length} active mapping${active.length === 1 ? '' : 's'} use${active.length === 1 ? 's' : ''} ${existing.code} (${active.map((m) => m.id).join(', ')}). Deactivate or re-point ${active.length === 1 ? 'it' : 'them'} first.` });
     }
     if (errors.length) fail(422, 'VALIDATION_FAILED', 'Check the highlighted fields.', errors);
-    return { ...input, classification: input.classification as MobiError['classification'], retriable: input.retriable as MobiError['retriable'], certainty: input.certainty as MobiError['certainty'], category: input.category as MobiError['category'], retryConditions: input.retriable === 'conditional' ? input.retryConditions : input.retryConditions, reason };
+    return { ...input, classification: input.classification as MobiError['classification'], retriable: input.retriable as MobiError['retriable'], certainty: input.certainty as MobiError['certainty'], category: input.category as MobiError['category'], reason };
   }
 
   private createError(who: Who, body: any): MobiErrorView {
@@ -601,8 +478,8 @@ export class ErrorServer {
   private seed(): ErrorDb {
     const at = this.now() - 21 * 86_400_000;
     const by = 'Tech Ops (initial catalogue)';
-    const errors: MobiError[] = SEED_ERRORS.map(([n, message, description, classification, retriable, retryConditions, certainty, category, supportAction, status]) => ({
-      code: `ME-${n}`, message, description, classification, retriable, retryConditions, certainty, category, supportAction, status: status ?? 'active', version: 1, createdBy: by, createdAt: at, updatedBy: by, updatedAt: at,
+    const errors: MobiError[] = SEED_ERRORS.map(([n, message, description, classification, retriable, certainty, category, supportAction, status]) => ({
+      code: `ME-${n}`, message, description, classification, retriable, certainty, category, supportAction, status: status ?? 'active', version: 1, createdBy: by, createdAt: at, updatedBy: by, updatedAt: at,
     }));
     const snap = this.opts.hosts();
     const idOfHost = (code: string) => (code === MOBI_HOST_ID ? MOBI_HOST_ID : (snap.hosts.find((h) => h.hostCode === code)?.id ?? null));
@@ -616,41 +493,41 @@ export class ErrorServer {
       ...errors.map((e, i) => ({ id: `EA-${i + 1}`, at, actor: by, entity: 'mobi_error' as const, entityId: e.code, action: 'Created', changes: [], reason: 'Initial catalogue agreed by Product and Engineering (sample).' })),
       ...mappings.map((m, i) => ({ id: `EA-${errors.length + i + 1}`, at, actor: by, entity: 'mapping' as const, entityId: m.id, action: 'Created', changes: [{ field: 'Maps to', from: '', to: m.mobiErrorCode }], reason: 'Initial host error inventory (sample).' })),
     ];
-    return { version: DB_VERSION, seq: { error: 1000 + SEED_ERRORS.length, mapping: mappings.length, audit: audit.length }, errors, mappings, audit, unmapped: {}, resolved: {} };
+    return { version: DB_VERSION, seq: { error: 1000 + SEED_ERRORS.length, mapping: mappings.length, audit: audit.length }, errors, mappings, audit, resolved: {} };
   }
 }
 
 // ------------------------------------------------------------------ sample catalogue
 
-type SeedError = [number, string, string, MobiError['classification'], MobiError['retriable'], string, MobiError['certainty'], MobiError['category'], string, ErrorStatus?];
+type SeedError = [number, string, string, MobiError['classification'], MobiError['retriable'], MobiError['certainty'], MobiError['category'], string, ErrorStatus?];
 
 /** Sample definitions (Phase 1 inventory). Not an agreed catalogue. */
 const SEED_ERRORS: SeedError[] = [
-  [1001, 'Insufficient funds', "The customer's card or account didn't have enough funds for the amount.", 'non_technical', 'conditional', 'Only as a new payment after the customer adds funds or uses another method. Never repeat the same request automatically.', 'final', 'Funds', 'Tell the merchant the customer had insufficient funds; the customer can pay again with another method.'],
-  [1002, 'Declined by card issuer', 'The issuing bank declined the card without a specific reason (e.g. "do not honour").', 'non_technical', 'no', '', 'final', 'Card / account', 'The customer should contact their bank or use another card. Mobi cannot override an issuer decline.'],
-  [1003, 'Expired card', 'The card used has passed its expiry date.', 'non_technical', 'no', '', 'final', 'Card / account', 'The customer needs to use a valid card.'],
-  [1004, 'Customer authentication failed', "The customer didn't complete card authentication (3-D Secure) or it failed.", 'non_technical', 'conditional', 'The customer may try again and complete authentication. No automatic retry.', 'final', 'Authentication', 'Ask the merchant to let the customer try again and finish the bank verification step.'],
-  [1005, "Declined by customer's bank", "The customer's bank or wallet provider declined the payment.", 'non_technical', 'no', '', 'final', 'Card / account', "The customer should check with their bank or use another method."],
-  [1006, 'Insufficient wallet balance', "The customer's e-wallet balance was too low.", 'non_technical', 'conditional', 'Only as a new payment after the customer tops up the wallet.', 'final', 'Funds', 'The customer can top up and pay again.'],
-  [1007, 'Customer cancelled', 'The customer cancelled on the host or bank payment page.', 'non_technical', 'yes', '', 'final', 'Customer action', 'Nothing failed on our side; the customer can start a new payment.'],
-  [1008, 'Host system error', 'The host reported an internal error. The payment may or may not have been processed.', 'technical', 'conditional', 'Only after the status is confirmed with the host as not processed. The payment may have gone through; retrying could charge twice.', 'unknown', 'System', 'Check the status with Tech Ops before telling the merchant to retry. Do not advise a retry until the status is known.'],
-  [1009, 'Host timeout', 'No answer from the host in time. The request may have reached the host and been processed.', 'technical', 'conditional', 'Only after a status check with the host shows it was not processed (idempotency and duplicate-payment checks apply).', 'unknown', 'Timeout', 'Ask Tech Ops to confirm the final status first. Never advise a retry on a timeout without it.'],
-  [1010, 'Host unavailable', 'The host refused the request because it is down or under maintenance. Nothing was processed.', 'technical', 'conditional', 'After the host is available again.', 'final', 'Host unavailable', 'Temporary problem with the payment provider; the merchant can try again later.'],
-  [1011, 'Invalid beneficiary account', 'The payout beneficiary account number is not valid at the receiving bank.', 'non_technical', 'no', '', 'final', 'Validation', 'The merchant must correct the beneficiary account details before sending again.'],
-  [1012, 'Beneficiary bank unavailable', "The beneficiary's bank could not be reached. The payout was not credited.", 'technical', 'conditional', 'After the beneficiary bank is available again.', 'final', 'Host unavailable', 'Temporary bank problem; the merchant can send the payout again later.'],
-  [1013, 'Wallet account not found', 'The payout e-wallet account does not exist or is closed.', 'non_technical', 'no', '', 'final', 'Validation', 'The merchant must check the wallet ID or phone number with the recipient.'],
-  [1014, 'Invalid request parameters', 'The request had missing or invalid fields (amount, currency, reference).', 'non_technical', 'no', '', 'final', 'Validation', 'The merchant needs to fix the request; share the field named in the error.'],
-  [1015, 'Below minimum transaction value', "The amount is below the merchant's minimum transaction value. Mobi did not send it.", 'non_technical', 'no', '', 'final', 'Business rule', 'Explain the minimum transaction value set for the MID.'],
-  [1016, 'No pricing in effect', 'No pricing was in effect for this payment method and date, so Mobi stopped the payment.', 'non_technical', 'no', '', 'final', 'Business rule', 'Raise with Customer Support pricing; the method needs active pricing.'],
-  [1017, 'Merchant suspended', 'The merchant or sub-merchant was suspended, so Mobi stopped the payment.', 'non_technical', 'no', '', 'final', 'Business rule', 'Do not discuss the suspension reason; refer to the account manager.'],
-  [1018, 'Payment expired', "The customer didn't pay within the validity window.", 'non_technical', 'yes', '', 'final', 'Customer action', 'The merchant can create a new payment request.'],
-  [1019, 'Payout limit exceeded', "The payout is above the host's or beneficiary bank's limit.", 'non_technical', 'conditional', 'Only with a lower amount or after the limit resets.', 'final', 'Business rule', 'The merchant can split the payout or send it after the limit resets.'],
-  [1020, 'Duplicate request (legacy)', 'Old definition kept for history; duplicate references are now rejected by Mobi before sending.', 'non_technical', 'no', '', 'final', 'Validation', 'Not used for new transactions.', 'inactive'],
+  [1001, 'Insufficient funds', "The customer's card or account didn't have enough funds for the amount.", 'non_technical', 'no', 'final', 'Funds', 'Tell the merchant the customer had insufficient funds; the customer can pay again with another method.'],
+  [1002, 'Declined by card issuer', 'The issuing bank declined the card without a specific reason (e.g. "do not honour").', 'non_technical', 'no', 'final', 'Card / account', 'The customer should contact their bank or use another card. Mobi cannot override an issuer decline.'],
+  [1003, 'Expired card', 'The card used has passed its expiry date.', 'non_technical', 'no', 'final', 'Card / account', 'The customer needs to use a valid card.'],
+  [1004, 'Customer authentication failed', "The customer didn't complete card authentication (3-D Secure) or it failed.", 'non_technical', 'no', 'final', 'Authentication', 'Ask the merchant to let the customer try again and finish the bank verification step.'],
+  [1005, "Declined by customer's bank", "The customer's bank or wallet provider declined the payment.", 'non_technical', 'no', 'final', 'Card / account', "The customer should check with their bank or use another method."],
+  [1006, 'Insufficient wallet balance', "The customer's e-wallet balance was too low.", 'non_technical', 'no', 'final', 'Funds', 'The customer can top up and pay again.'],
+  [1007, 'Customer cancelled', 'The customer cancelled on the host or bank payment page.', 'non_technical', 'yes', 'final', 'Customer action', 'Nothing failed on our side; the customer can start a new payment.'],
+  [1008, 'Host system error', 'The host reported an internal error. The payment may or may not have been processed.', 'technical', 'no', 'unknown', 'System', 'Check the status with Tech Ops before telling the merchant to retry. Do not advise a retry until the status is known.'],
+  [1009, 'Host timeout', 'No answer from the host in time. The request may have reached the host and been processed.', 'technical', 'no', 'unknown', 'Timeout', 'Ask Tech Ops to confirm the final status first. Never advise a retry on a timeout without it.'],
+  [1010, 'Host unavailable', 'The host refused the request because it is down or under maintenance. Nothing was processed.', 'technical', 'no', 'final', 'Host unavailable', 'Temporary problem with the payment provider; the merchant can try again later.'],
+  [1011, 'Invalid beneficiary account', 'The payout beneficiary account number is not valid at the receiving bank.', 'non_technical', 'no', 'final', 'Validation', 'The merchant must correct the beneficiary account details before sending again.'],
+  [1012, 'Beneficiary bank unavailable', "The beneficiary's bank could not be reached. The payout was not credited.", 'technical', 'no', 'final', 'Host unavailable', 'Temporary bank problem; the merchant can send the payout again later.'],
+  [1013, 'Wallet account not found', 'The payout e-wallet account does not exist or is closed.', 'non_technical', 'no', 'final', 'Validation', 'The merchant must check the wallet ID or phone number with the recipient.'],
+  [1014, 'Invalid request parameters', 'The request had missing or invalid fields (amount, currency, reference).', 'non_technical', 'no', 'final', 'Validation', 'The merchant needs to fix the request; share the field named in the error.'],
+  [1015, 'Below minimum transaction value', "The amount is below the merchant's minimum transaction value. Mobi did not send it.", 'non_technical', 'no', 'final', 'Business rule', 'Explain the minimum transaction value set for the MID.'],
+  [1016, 'No pricing in effect', 'No pricing was in effect for this payment method and date, so Mobi stopped the payment.', 'non_technical', 'no', 'final', 'Business rule', 'Raise with Customer Support pricing; the method needs active pricing.'],
+  [1017, 'Merchant suspended', 'The merchant or sub-merchant was suspended, so Mobi stopped the payment.', 'non_technical', 'no', 'final', 'Business rule', 'Do not discuss the suspension reason; refer to the account manager.'],
+  [1018, 'Payment expired', "The customer didn't pay within the validity window.", 'non_technical', 'yes', 'final', 'Customer action', 'The merchant can create a new payment request.'],
+  [1019, 'Payout limit exceeded', "The payout is above the host's or beneficiary bank's limit.", 'non_technical', 'no', 'final', 'Business rule', 'The merchant can split the payout or send it after the limit resets.'],
+  [1020, 'Duplicate request (legacy)', 'Old definition kept for history; duplicate references are now rejected by Mobi before sending.', 'non_technical', 'no', 'final', 'Validation', 'Not used for new transactions.', 'inactive'],
 ];
 
 type SeedMapping = [string, string | null, string | null, ErrorFlow | null, HostErrorMapping['matchType'], string, string, number];
 
-/** Sample mappings. A few host errors are deliberately left out so the unmapped register has entries. */
+/** Sample mappings. A few host errors are deliberately left out for illustration. */
 const SEED_MAPPINGS: SeedMapping[] = [
   // Public Bank (Malaysia): cards, FPX and payouts.
   ['PBB', 'MY', 'cards', 'payin', 'code', '51', 'Insufficient funds', 1001],
@@ -695,7 +572,6 @@ const ERROR_FIELDS: [keyof MobiError, string][] = [
   ['description', 'Description'],
   ['classification', 'Classification'],
   ['retriable', 'Retriable'],
-  ['retryConditions', 'Retry conditions'],
   ['certainty', 'Outcome certainty'],
   ['category', 'Category'],
   ['supportAction', 'Suggested Support action'],
@@ -721,20 +597,6 @@ function diff<T>(before: T, after: Partial<T>, fields: [keyof T, string][]) {
     if (a !== b) out.push({ field: labelText, from: a, to: b });
   }
   return out;
-}
-
-function label(s: UnmappedStatus) {
-  return { new: 'New', under_review: 'Under review', mapped: 'Mapped', ignored: 'Ignored' }[s];
-}
-
-/** Stable short ID for a register entry. */
-function idOf(sig: string) {
-  let h = 2166136261;
-  for (let i = 0; i < sig.length; i++) {
-    h ^= sig.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return `UE-${(h >>> 0).toString(36).toUpperCase().padStart(7, '0')}`;
 }
 
 function ok(body: unknown, status = 200): Reply {

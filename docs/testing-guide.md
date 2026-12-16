@@ -28,7 +28,7 @@ same way real staff will. To see another team's view, sign in with that team's l
 | `MOBI-CS`        | Customer Support (Mei Ling Wong) | Register merchants, submit applications, setup and go-live, pricing changes, sub-merchants, portal access; **User security**: unblock and reset merchant users |
 | `TANJUNG-ADMIN`  | FinOps                     | Approve or reject pricing changes in **Approvals**                        |
 | `MOBI-SECURITY`  | Security Admin (Tech)      | **User security**: unblock and reset **Mobi staff**; see all security alerts and the audit log |
-| `MOBI-TECHOPS`   | Tech Ops                   | **Partners** and **Routing**: add and set up partners, set credentials and cost pricing (FinOps approves), switch partners and methods on / off, set routes and overrides; **Error codes**: Mobi errors, host mappings, import, map unmapped errors |
+| `MOBI-TECHOPS`   | Tech Ops                   | **Partners** and **Routing**: add and set up partners, set credentials and cost pricing (FinOps approves), switch partners and methods on / off, set routes and overrides; **Error codes**: view Mobi errors and host mappings, import mappings |
 | `MOBI-ADMIN`     | Prototype admin            | Switch teams with **View as** to review any screen                      |
 | `TANJUNG-VIEWER` | Viewer (Customer Support)  | Check read-only access                                                 |
 
@@ -225,12 +225,19 @@ file. Review the values, choose **Fill N fields**, and check the *From document*
 to see *Changed after pre-fill*, then open **Preview** to see what Risk will see. In Malaysia,
 **Upload SSM profile** shows the (simulated) SSM reading.
 
+## Onboarding rules added in Batch 1
+- **Duplicate contacts:** as `MOBI-CS` → **New merchant**. Using an existing contact email (for example `farah.ismail@tanjungtrading.example`) or phone shows "Is this the same business?". It never blocks: enter a reason (5+ characters) to continue. Risk sees the shared contact, and your reason, in the application's duplicate warnings. The same registration number in the same country is still a hard block.
+- **Business names:** 3 to 100 characters, unique per merchant and country ignoring case, spaces, punctuation and accents ("Café Shop" = "cafe shop"). A merchant can have at most 20 businesses.
+- **Malaysia time:** "today" for the incorporation date is the Malaysian date, wherever the user is.
+- **Direct connection:** an account that has sub-merchants can't be switched to Direct Merchant.
+- **Portal invitation:** can't be sent or resent while the merchant is suspended or terminated.
+
 ## Error codes (error taxonomy)
-- Sign in as `MOBI-TECHOPS` → **Error codes**. Open a Mobi error, **Edit** (a reason is required), and see the change in that sheet's **History**.
-- **Host mappings → Import**: **Use the sample rows** → **Check rows** → add a reason → **Import**.
-- **Unmapped**: open an entry for a host set up in Partners → **Map now** → choose a Mobi error → **Add mapping**. Its status becomes Mapped.
-- Sign in as `MOBI-CS` or `MOBI-RISK` → **Error codes → Unmapped** → open one → **Request mapping** with a note (status Under review).
-- **Transactions** → filter Failed → open one: the **Error** section shows the host code and message, the Mobi error, classification, retriable and outcome certainty, or Unclassified with a link to the register.
+- Sign in as `MOBI-TECHOPS` → **Error codes**. **Mobi errors** and **Host mappings** are read-only tables: rows don't open a side sheet, and there are no Add or Edit buttons.
+- **Mobi errors** columns: Code, Message, Description, Classification, Retriable (Yes or No only), Status, Last updated.
+- **Host mappings → Import** (Tech Ops only; other teams don't see the button): **Use the sample rows** → **Check rows** → add a reason → **Import**.
+- There is no Unmapped tab. `/error-codes?tab=unmapped` opens Mobi errors.
+- **Transactions** → filter Failed → open one: the **Error** section shows the host code and message, the Mobi error, classification, retriable and outcome certainty, or Unclassified when no mapping matched.
 - `MOBI-SECURITY` has no access.
 
 ## What isn't real

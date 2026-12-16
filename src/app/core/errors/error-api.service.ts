@@ -2,7 +2,7 @@ import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { StaffRoleService } from '../merchants/staff-role.service';
-import { ErrorAuditEntry, ErrorTaxonomyResponse, ImportRowResult, MappingInput, MappingView, MobiErrorInput, MobiErrorView, UnmappedView } from './error-taxonomy';
+import { ErrorAuditEntry, ErrorTaxonomyResponse, ImportRowResult, MappingInput, MappingView, MobiErrorInput, MobiErrorView } from './error-taxonomy';
 
 export { toHostError as toErrorApiError } from '../hosts/host-api.service';
 
@@ -34,18 +34,6 @@ export class ErrorTaxonomyApi {
 
   importMappings(rows: Record<string, string>[], commit: boolean, reason = '') {
     return firstValueFrom(this.http.post<{ rows: ImportRowResult[]; saved: number; committed: boolean }>('/api/errors/mappings/import', { rows, commit, reason }, { headers: this.headers }));
-  }
-
-  requestMapping(id: string, note: string) {
-    return firstValueFrom(this.http.post<UnmappedView>(`/api/errors/unmapped/${encodeURIComponent(id)}/request`, { note }, { headers: this.headers }));
-  }
-
-  ignore(id: string, reason: string) {
-    return firstValueFrom(this.http.post<UnmappedView>(`/api/errors/unmapped/${encodeURIComponent(id)}/ignore`, { reason }, { headers: this.headers }));
-  }
-
-  reopen(id: string, reason: string) {
-    return firstValueFrom(this.http.post<UnmappedView>(`/api/errors/unmapped/${encodeURIComponent(id)}/reopen`, { reason }, { headers: this.headers }));
   }
 }
 

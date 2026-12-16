@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ErrorTaxonomyResponse, MappingView, MobiErrorView, resolveMapping, UnmappedView } from '../errors/error-taxonomy';
+import { ErrorTaxonomyResponse, MappingView, MobiErrorView, resolveMapping } from '../errors/error-taxonomy';
 import { AuthServer } from './auth-server';
 import { ErrorHostSnapshot, ErrorServer, ErrorTxn } from './error-server';
 import { FlakyStorage } from './testing/merchant-test-data';
 import { signIn } from './testing/sign-in';
 
-// Error taxonomy (FR-01 … FR-13): Mobi errors, host mappings, the unmapped register and the
+// Error taxonomy (FR-01 … FR-13): Mobi errors, host mappings and the
 // per-transaction snapshot. Classification and retriable are reference data only.
 
 const SNAP: ErrorHostSnapshot = {
@@ -30,7 +30,6 @@ describe('Error taxonomy', () => {
   let storage: FlakyStorage;
   let auth: AuthServer;
   let server: ErrorServer;
-  let failures: ErrorTxn[];
   const tokens = new Map<string, string>();
 
   const as = async (login: string) => {
@@ -50,19 +49,18 @@ describe('Error taxonomy', () => {
     now = Date.UTC(2026, 11, 1, 9);
     tokens.clear();
     storage = new FlakyStorage();
-    failures = [];
     auth = new AuthServer({ storage, now: () => now, pbkdf2Iterations: 1000, sendEmail: () => {} });
-    server = new ErrorServer({ storage, auth, now: () => now, hosts: () => SNAP, failures: () => failures });
+    server = new ErrorServer({ storage, auth, now: () => now, hosts: () => SNAP });
   });
 
-  it('seeds a sample catalogue and gives Tech Ops manage, other teams request-only, Security none', async () => {
+  it('seeds a sample catalogue and gives Tech Ops manage, other teams view-only, Security none', async () => {
     const t = await overview();
     expect(t.errors.length).toBe(20);
     expect(t.errors.find((e) => e.code === 'ME-1020')!.status).toBe('inactive');
-    expect(t.can).toEqual({ manage: true, requestMapping: false });
+    expect(t.can).toEqual({ manage: true });
     expect(t.sampleData).toBe(true);
-    expect((await overview('MOBI-CS')).can).toEqual({ manage: false, requestMapping: true });
-    expect((await overview('MOBI-RISK')).can).toEqual({ manage: false, requestMapping: true });
+    expect((await overview('MOBI-CS')).can).toEqual({ manage: false });
+    expect((await overview('MOBI-RISK')).can).toEqual({ manage: false });
     expect((await call('GET', '/api/errors', null, 'MOBI-SECURITY')).status).toBe(403);
     expect((await call('POST', '/api/errors/mappings', mapping({}), 'MOBI-CS')).status).toBe(403);
   });
@@ -88,11 +86,11 @@ describe('Error taxonomy', () => {
     expect(resolveMapping({ hostId: 'PTR-MY-001', country: 'MY', methodCode: 'cards', flow: 'payin', hostCode: 'PRV-96', hostMessage: '' }, t2.mappings, t2.errors)?.mobiErrorCode).toBe('ME-1008');
   });
 
-  it('validates Mobi errors: conditional needs conditions, one active message per scenario, reason required', async () => {
-    const bad = await call('POST', '/api/errors/mobi', { message: 'Insufficient funds', description: 'Duplicate of an existing one.', classification: 'non_technical', retriable: 'conditional', retryConditions: '', certainty: 'final', category: 'Funds', reason: 'x' });
+  it('validates Mobi errors: retriable is Yes or No, one active message per scenario, reason required', async () => {
+    const bad = await call('POST', '/api/errors/mobi', { message: 'Insufficient funds', description: 'Duplicate of an existing one.', classification: 'non_technical', retriable: 'conditional', certainty: 'final', category: 'Funds', reason: 'x' });
     expect(bad.status).toBe(422);
     const fields = (bad.body as any).errors.map((e: any) => e.field);
-    expect(fields).toEqual(expect.arrayContaining(['message', 'retryConditions', 'reason']));
+    expect(fields).toEqual(expect.arrayContaining(['message', 'retriable', 'reason']));
 
     const good = await call<MobiErrorView>('POST', '/api/errors/mobi', { message: 'Card blocked', description: 'The issuer has blocked the card.', classification: 'non_technical', retriable: 'no', certainty: 'final', category: 'Card / account', reason: 'New scenario from PBB spec.' });
     expect(good.status).toBe(201);
@@ -144,37 +142,11 @@ describe('Error taxonomy', () => {
     expect((await overview()).mappings.length).toBe(before + 1);
   });
 
-  it('collects unmapped host errors into the register: request, ignore, reopen, then mapped', async () => {
-    failures = [
-      txn({ id: 'T-10', country: 'MY', methodCode: 'duitnow_qr', hostId: 'PTR-MY-002', providerName: 'CIMB Collect', code: 'PRV-96', message: 'Provider system error ref 1234567890' }),
-      txn({ id: 'T-11', country: 'MY', methodCode: 'duitnow_qr', hostId: 'PTR-MY-002', providerName: 'CIMB Collect', code: 'PRV-96', message: 'Provider system error ref 1234567890', createdAt: now + 1000 }),
-      txn({ id: 'T-12' }), // mapped: not in the register
-    ];
-    let u = (await overview()).unmapped;
-    expect(u.length).toBe(1);
-    expect(u[0]).toMatchObject({ status: 'new', count: 2, hostKnown: true, hostCode: 'PRV-96' });
-    expect(u[0].hostMessage).not.toContain('1234567890');
-    const id = u[0].id;
-
-    expect((await call('POST', `/api/errors/unmapped/${id}/request`, { note: 'Tanjung asked about it.' }, 'MOBI-TECHOPS')).status).toBe(403);
-    const req = await call<UnmappedView>('POST', `/api/errors/unmapped/${id}/request`, { note: 'Tanjung asked about it.' }, 'MOBI-CS');
-    expect(req.body.status).toBe('under_review');
-    expect((await call<UnmappedView>('POST', `/api/errors/unmapped/${id}/ignore`, { reason: 'Host test code only.' })).body.status).toBe('ignored');
-    expect((await call<UnmappedView>('POST', `/api/errors/unmapped/${id}/reopen`, { reason: 'Seen in production.' })).body.status).toBe('new');
-
-    await call('POST', '/api/errors/mappings', mapping({}));
-    u = (await overview()).unmapped;
-    expect(u.find((x) => x.id === id)!.status).toBe('mapped');
-    expect((await overview()).summary.unmappedOpen).toBe(0);
-  });
-
   it('stores the result on the transaction; later mapping changes show alongside, never instead', async () => {
     const t = txn({ id: 'T-20', country: 'MY', methodCode: 'duitnow_qr', hostId: 'PTR-MY-002', code: 'PRV-96', message: 'Provider system error' });
-    failures = [t];
     const first = server.resolveTransaction(t);
     expect(first.mapped).toBe(false);
     expect(first.mobiError).toBeNull();
-    expect(first.unmappedId).toMatch(/^UE-/);
 
     await call('POST', '/api/errors/mappings', mapping({}));
     const again = server.resolveTransaction(t);
@@ -182,9 +154,16 @@ describe('Error taxonomy', () => {
     expect(again.currentDiffers).toEqual({ mobiErrorCode: 'ME-1008' });
 
     const mapped = server.resolveTransaction(txn({ id: 'T-21' }));
-    expect(mapped.mobiError).toMatchObject({ code: 'ME-1001', classification: 'non_technical', retriable: 'conditional', certainty: 'final' });
+    expect(mapped.mobiError).toMatchObject({ code: 'ME-1001', classification: 'non_technical', retriable: 'no', certainty: 'final' });
     expect(mapped.mapping?.version).toBe(1);
     expect(mapped.currentDiffers).toBeNull();
+  });
+
+  it('seeds every Mobi error with retriable Yes or No (no Conditional)', async () => {
+    const t = await overview();
+    expect(new Set(t.errors.map((e) => e.retriable))).toEqual(new Set(['yes', 'no']));
+    expect(t.errors.every((e) => !('retryConditions' in e))).toBe(true);
+    expect(t).not.toHaveProperty('unmapped');
   });
 
   it('marks Mobi-raised failures with the Mobi host and maps them through MOBI mappings', () => {
@@ -194,7 +173,7 @@ describe('Error taxonomy', () => {
   });
 
   it('retriable is metadata only: the API has no retry or re-route action', async () => {
-    for (const p of ['/api/errors/retry', '/api/errors/mappings/HM-0001/retry', '/api/errors/unmapped/UE-1/retry']) {
+    for (const p of ['/api/errors/retry', '/api/errors/mappings/HM-0001/retry']) {
       expect((await call('POST', p, {})).status).toBe(404);
     }
   });

@@ -59,6 +59,8 @@ export interface GlobalMerchant {
   lifecycleUpdatedBy?: string | null;
   /** Batch 1 Global Account used for portal login; created on the first country go-live. */
   linkedAccountId: string | null;
+  /** Set when CS created this merchant after a possible-duplicate warning (name, email or phone). Shown to Risk. */
+  duplicateOverride?: { reason: string; by: string; at: number; matches: string[] } | null;
   /** Merchant category code of the parent merchant (sub-merchants use this one). Absent: not captured. */
   mcc?: MerchantMcc | null;
   createdAt: number;
@@ -72,8 +74,25 @@ export interface CreateMerchantRequest {
   registrationCountry: string;
   registrationNumber: string;
   primaryContact: PrimaryContact;
-  /** Set after the user has seen a possible name match and confirmed it is a different organisation. */
+  /** Set after the user has seen a possible name, email or phone match and confirmed it is a different organisation. */
   confirmNotDuplicate?: boolean;
+  /** Why it is not a duplicate (at least 5 characters). Required with confirmNotDuplicate; kept for Risk. */
+  duplicateReason?: string;
+}
+
+/** Most businesses (country applications that are not rejected) one Global Merchant can have in the MVP. */
+export const MAX_BUSINESSES_PER_MERCHANT = 20;
+export const BUSINESS_NAME_MIN = 3;
+export const BUSINESS_NAME_MAX = 100;
+
+/** Names compare equal ignoring case, accents, punctuation and extra spaces ("Café  Ltd." = "cafe ltd"). */
+export function normaliseBusinessName(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 export type UpdateMerchantRequest = Partial<CreateMerchantRequest>;
@@ -571,6 +590,8 @@ export interface PortalNotification {
 }
 
 export type MerchantApiErrorCode =
+  | 'CONNECTION_TYPE_LOCKED'
+  | 'BUSINESS_LIMIT_REACHED'
   | 'SAME_PERSON'
   | 'MERCHANT_TERMINATED'
   | 'ACCOUNT_CLOSED'
@@ -622,6 +643,8 @@ export interface MerchantApiError {
   message?: string;
   existingMerchantId?: string;
   existingApplicationId?: string;
+  /** On POSSIBLE_DUPLICATE: what matched (name, email or phone) and the other merchant. */
+  matches?: { kind: 'name' | 'email' | 'phone'; merchantId: string; legalName: string; status: string }[];
   errors?: FieldIssue[];
 }
 

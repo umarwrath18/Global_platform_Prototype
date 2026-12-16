@@ -61,6 +61,21 @@ export function accountOfSub(db: MerchantDb, sub: MerchantEntity): CountryApplic
   return parent && sub.country ? parentApplication(db, parent, sub.country, sub.applicationId) : undefined;
 }
 
+/** Sub-merchants that trade under this account (any that isn't rejected). */
+export function liveSubMerchantsOf(db: MerchantDb, app: CountryApplication): MerchantEntity[] {
+  return (db.entities ?? []).filter((e) => e.kind === 'sub' && e.gmid === app.merchantId && e.status !== 'rejected' && accountOfSub(db, e)?.id === app.id);
+}
+
+/** An account that has sub-merchants can't be switched to Direct: their routing and settlement hang off it. */
+export function assertConnectionChangeAllowed(db: MerchantDb, app: CountryApplication, to: string) {
+  const from = app.data.transaction.connectionType;
+  if (to !== 'direct' || !from || from === 'direct') return;
+  const subs = liveSubMerchantsOf(db, app);
+  if (subs.length) {
+    fail(409, 'CONNECTION_TYPE_LOCKED', { message: `This account has ${subs.length} sub-merchant${subs.length === 1 ? '' : 's'} (${subs.slice(0, 3).map((x) => x.displayName ?? x.id).join(', ')}${subs.length > 3 ? ', …' : ''}), so it can't be switched to Direct Merchant. Close or move them first.` });
+  }
+}
+
 export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: any): SubMerchantView {
   const merchant = ctx.db.merchants.find((m) => m.id === gmid) ?? fail(404, 'NOT_FOUND', { message: `No Global Merchant ${gmid}.` });
   const parent = parentEntityOf(ctx.db.entities ?? [], gmid) ?? fail(409, 'INVALID_TRANSITION', { message: 'This merchant has no parent entity yet. Reload and try again.' });

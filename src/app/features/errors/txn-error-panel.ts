@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
-import { RouterLink } from '@angular/router';
-import { CERTAINTY_LABEL, CLASSIFICATION_LABEL, RETRIABLE_LABEL, TxnErrorView, UNMAPPED_STATUS_LABEL } from '../../core/errors/error-taxonomy';
+import { CERTAINTY_LABEL, CLASSIFICATION_LABEL, RETRIABLE_LABEL, TxnErrorView } from '../../core/errors/error-taxonomy';
 import { Icon } from '../../shared/icon';
 
 /**
@@ -11,7 +10,7 @@ import { Icon } from '../../shared/icon';
 @Component({
   selector: 'app-txn-error',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, RouterLink],
+  imports: [Icon],
   styleUrls: ['./errors.scss'],
   template: `
     @let e = error();
@@ -24,12 +23,11 @@ import { Icon } from '../../shared/icon';
         @if (e.mobiError; as m) {
           <div><dt>Mobi error</dt><dd><strong class="mono">{{ m.code }}</strong> {{ m.message }}<span class="sub-line">{{ m.description }}</span></dd></div>
           <div><dt>Classification</dt><dd><span class="er-class" [class.tech]="m.classification === 'technical'">{{ classLabel[m.classification] }}</span></dd></div>
-          <div><dt>Retriable</dt><dd><span [class]="'er-retry r-' + m.retriable">{{ retryLabel[m.retriable] }}</span>@if (m.retryConditions) {<p class="er-cond">{{ m.retryConditions }}</p>}</dd></div>
+          <div><dt>Retriable</dt><dd><span [class]="'er-retry r-' + m.retriable">{{ retryLabel[m.retriable] }}</span></dd></div>
           <div><dt>Outcome certainty</dt><dd>@if (m.certainty === 'unknown') {<span class="status warning">{{ certLabel[m.certainty] }}</span><p class="er-cond">The payment may have gone through. Confirm the status with the host before advising another attempt.</p>} @else {{{ certLabel[m.certainty] }}}</dd></div>
           @if (m.supportAction) {<div><dt>Suggested Support action</dt><dd>{{ m.supportAction }}</dd></div>}
         } @else {
-          <div><dt>Mobi error</dt><dd><span class="status warning">Unclassified</span><p class="er-cond">No mapping matched this host error when the transaction failed.@if (e.unmappedStatus) { Register status: {{ statusLabel[e.unmappedStatus] }}.}</p>
-            @if (e.unmappedId) {<a class="link-button" routerLink="/error-codes" [queryParams]="{ tab: 'unmapped', id: e.unmappedId }">Open in the unmapped register</a>}</dd></div>
+          <div><dt>Mobi error</dt><dd><span class="status warning">Unclassified</span><p class="er-cond">No mapping matched this host error when the transaction failed.</p></dd></div>
         }
         @if (e.mapping; as mp) {
           <div><dt>Resolved by</dt><dd><span class="mono">{{ mp.id }}</span> · version {{ mp.version }} · {{ mp.scopeLabel }}</dd></div>
@@ -48,5 +46,4 @@ export class TxnErrorPanel {
   protected readonly classLabel = CLASSIFICATION_LABEL;
   protected readonly retryLabel = RETRIABLE_LABEL;
   protected readonly certLabel = CERTAINTY_LABEL;
-  protected readonly statusLabel = UNMAPPED_STATUS_LABEL;
 }

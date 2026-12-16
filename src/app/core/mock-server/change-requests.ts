@@ -1,4 +1,5 @@
 import { stampUploads } from './documents';
+import { assertConnectionChangeAllowed } from './sub-merchants';
 import { suspensionApprovals } from './suspensions';
 import { validateApplication, validateRegistrationNumber } from '../merchants/application-rules';
 import {
@@ -178,6 +179,7 @@ function readCountrySection(ctx: ChangeContext, app: CountryApplication, section
   // The IPN callback URL is changed directly (CS or Sales / Operations), never through Risk.
   if (section === 'transaction') value = { ...(raw ?? {}), ipnCallbackUrl: app.data.transaction.ipnCallbackUrl, ipnByMethod: app.data.transaction.ipnByMethod };
   const data = ctx.readData(app.country, { ...app.data, [section]: value });
+  if (section === 'transaction') assertConnectionChangeAllowed(ctx.db, app, data.transaction.connectionType);
   const issues = validateApplication(app.country, data, merchant).filter((i) => i.section === section);
   if (issues.length) fail(422, 'VALIDATION_FAILED', { errors: issues, message: `${issues.length} item${issues.length === 1 ? '' : 's'} must be fixed.` });
   if (section === 'documents') return stampUploads(knownDocs, data.documents, ctx.caller.name, ctx.role);

@@ -56,8 +56,8 @@ export class MockBackend {
   readonly transactions: TransactionServer = new TransactionServer({ storage: localStorage, auth: this.server, sources: () => this.merchants.transactionSources(), hosts: () => this.hosts.snapshot(), agents: () => this.agents.snapshot(), errors: { resolveTransaction: (t) => this.errors.resolveTransaction(t) } });
   /** Agent Fees (Pricing Engine Epic 3): sample agents; CS submits, FinOps approves. */
   readonly agents: AgentServer = new AgentServer({ storage: localStorage, auth: this.server, sources: () => this.merchants.transactionSources(), report: (f) => this.transactions.agentReport(f) });
-  /** Error taxonomy: Mobi Error Master, host error mappings and the unmapped register (fed by failed transactions). */
-  readonly errors: ErrorServer = new ErrorServer({ storage: localStorage, auth: this.server, hosts: () => this.hosts.snapshot(), failures: () => this.transactions.failures() });
+  /** Error taxonomy: Mobi Error Master, host error mappings. */
+  readonly errors: ErrorServer = new ErrorServer({ storage: localStorage, auth: this.server, hosts: () => this.hosts.snapshot() });
 
   /** Merchant-facing portal (Dashboard, My Transactions; see merchant-portal-server.ts). */
   readonly merchantPortal = new MerchantPortalServer({ storage: localStorage, auth: this.server, profile: (id) => this.merchants.portalProfile(id), transactions: this.transactions });
