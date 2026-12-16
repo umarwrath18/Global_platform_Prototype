@@ -249,3 +249,11 @@ uploaded from (IndexedDB); seeded documents have no file. The exchange rates use
 sample rates. API keys are generated in the browser and don't work with any real API; only their last
 4 characters are stored. Sub-merchant documents record only the file name and size. SSM profile reading is simulated; the
 Mobi application form PDF is read for real.
+
+## Onboarding rules added in Batch 2
+
+- **CS step back (D2):** on an application in keys generated, integration or go-live verification, CS can use *Step back* with a reason (5+ characters). Status returns to Product & Payment Config, integration and go-live checks reopen, sandbox keys are kept.
+- **Sandbox callback URL (D5):** sandbox and production URLs are separate. Sandbox must be https and needs no authenticator code; production still does. The Merchant Portal Webhooks panel has a sandbox block with its own test.
+- **Suspended business (B5):** the business stays visible but read-only. Callback URL changes, webhook tests and key roll/revoke are refused with a message pointing to support@mobi.xyz. The portal shows a banner per business on hold; staff see "X of Y businesses suspended" on the merchant list and detail. Fraud/compliance holds use the neutral review wording.
+- **Company change warning (D8):** when a business switches between the merchant's company and a different company, existing directors, bank details and documents are kept and a warning is shown on the Registered company name field. Nothing is auto-cleared.
+- **Rename (after approval):** CS requests a *Business name* change (3-100 characters, unique per merchant and country ignoring case, spaces and accents). Risk approves it in Approvals.

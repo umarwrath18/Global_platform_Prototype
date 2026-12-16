@@ -52,4 +52,32 @@ describe('Onboarding Batch 2 rules', () => {
     expect(res.body.data.transaction.ipnCallbackUrl).toBe(prod);
     expect((await ready(id, { action: 'set_ipn', url: 'http://insecure.example.com', environment: 'sandbox' })).status).toBeGreaterThanOrEqual(400);
   });
+
+  it('rename after approval goes through Risk, with the 3-100 and unique-name rules', async () => {
+    const id = 'APP-2026-0007';
+    const cur = (await call<any>('GET', `/api/applications/${id}`)).body.application;
+    const ask = (name: string) => call<any>('POST', `/api/applications/${id}/changes`, { section: 'businessName', value: { name }, reason: 'Brand renamed this year' });
+    expect((await ask('ab')).status).toBe(422);
+    const made = await ask('Renamed Vietnam Store');
+    expect(made.status).toBe(201);
+    expect(made.body.changes[0]).toMatchObject({ label: 'Business name', to: 'Renamed Vietnam Store' });
+    expect((await ask('Another Name Here')).status).toBe(409); // one pending at a time
+    expect((await call('POST', `/api/changes/${made.body.id}/decision`, { decision: 'approve' }, 'cs')).status).toBe(403);
+    expect((await call('POST', `/api/changes/${made.body.id}/decision`, { decision: 'approve' }, 'risk')).status).toBe(200);
+    const after = (await call<any>('GET', `/api/applications/${id}`)).body.application;
+    expect(after.account?.name ?? after.data.business.tradingName).toBe('Renamed Vietnam Store');
+    expect(cur.id).toBe(after.id);
+  });
+
+  it('warns, without clearing anything, when a business switches company (D8)', async () => {
+    const app = (await call<any>('POST', '/api/merchants/GM-100101/applications', { country: 'ID', accountName: 'Second brand' })).body;
+    const data = (await call<any>('GET', `/api/applications/${app.id}`)).body.application.data;
+    data.directors = [{ id: 'd1', name: 'Budi', idNumber: '123', nationality: 'ID', dateOfBirth: '1980-01-01', ownershipPercent: 50 }];
+    data.business.legalName = 'Other Company PT';
+    data.business.localRegistrationNumber = '9999999999999';
+    const saved = (await call<any>('PUT', `/api/applications/${app.id}`, { data })).body;
+    expect(saved.account.legalEntity).toBeTruthy();
+    expect(saved.companyChangeWarning).toContain('directors');
+    expect(saved.data.directors.length).toBe(1);
+  });
 });

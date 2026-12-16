@@ -6,7 +6,10 @@ import { MerchantApi, toMerchantError } from '../../core/merchants/merchant-api.
 import {
   APPROVAL_PRIORITIES,
   APPROVAL_PRIORITY_LABEL,
+  accountName,
   ApplicationData,
+  BUSINESS_NAME_MAX,
+  BUSINESS_NAME_MIN,
   CONNECTION_TYPE_LABEL,
   CONNECTION_TYPES,
   CountryApplication,
@@ -21,7 +24,7 @@ import { INDUSTRIES, ONBOARDING_COUNTRIES } from '../../core/merchants/onboardin
 import { Icon } from '../../shared/icon';
 
 type CountrySection = Exclude<ChangeSection, 'identity'>;
-const SECTIONS: CountrySection[] = ['business', 'bank', 'transaction', 'directors', 'documents'];
+const SECTIONS: CountrySection[] = ['businessName', 'business', 'bank', 'transaction', 'directors', 'documents'];
 let uid = 0;
 const newId = () => `c${Date.now().toString(36)}${uid++}`;
 
@@ -54,6 +57,9 @@ export class ChangeRequestForm implements OnInit {
   protected readonly priorityLabel = APPROVAL_PRIORITY_LABEL;
   protected readonly section = signal<CountrySection>('bank');
   protected readonly draft = signal<ApplicationData>(null!);
+  /** Business name section: the proposed new name. */
+  protected readonly newName = signal('');
+  protected readonly nameMax = BUSINESS_NAME_MAX;
   protected readonly reason = signal('');
   protected readonly attempted = signal(false);
   protected readonly saving = signal(false);
@@ -69,9 +75,15 @@ export class ChangeRequestForm implements OnInit {
   private readonly composed = computed<ApplicationData>(() => {
     const d = this.draft();
     const current = this.application().data;
-    return { ...current, [this.section()]: this.section() === 'bank' ? { ...d.bank, accountNumber: d.bank['accountNumber']?.trim() || current.bank['accountNumber'] || '' } : d[this.section()] };
+    if (this.section() === 'businessName') return current;
+    return { ...current, [this.section()]: this.section() === 'bank' ? { ...d.bank, accountNumber: d.bank['accountNumber']?.trim() || current.bank['accountNumber'] || '' } : d[this.section() as Exclude<CountrySection, 'businessName'>] };
   });
   protected readonly issues = computed(() => {
+    if (this.section() === 'businessName') {
+      const n = this.newName().trim();
+      const local = n.length < BUSINESS_NAME_MIN || n.length > BUSINESS_NAME_MAX ? [{ section: 'business' as const, field: 'businessName', message: `Use ${BUSINESS_NAME_MIN} to ${BUSINESS_NAME_MAX} characters.` }] : [];
+      return [...local, ...this.serverIssues()];
+    }
     const local = validateApplication(this.application().country, this.composed(), this.merchant()).filter((i) => i.section === this.section());
     return [...local, ...this.serverIssues().filter((s) => !local.some((l) => l.field === s.field))];
   });
@@ -86,7 +98,8 @@ export class ChangeRequestForm implements OnInit {
   }
 
   private sectionJson() {
-    return JSON.stringify(this.draft()[this.section()]);
+    if (this.section() === 'businessName') return this.newName();
+    return JSON.stringify(this.draft()[this.section() as Exclude<CountrySection, 'businessName'>]);
   }
 
   /** Starts the chosen section from the current (approved) values. */
@@ -95,6 +108,7 @@ export class ChangeRequestForm implements OnInit {
     d.bank = { ...d.bank, accountNumber: '' };
     this.draft.set(d);
     this.section.set(section);
+    this.newName.set(accountName(this.application()));
     this.baseline = this.sectionJson();
     this.reason.set('');
     this.attempted.set(false);
@@ -219,7 +233,7 @@ export class ChangeRequestForm implements OnInit {
     this.saving.set(true);
     try {
       const s = this.section();
-      const r = await this.api.requestCountryChange(this.application().id, { section: s, value: this.draft()[s], reason: this.reason().trim() });
+      const r = await this.api.requestCountryChange(this.application().id, { section: s, value: s === 'businessName' ? { name: this.newName().trim() } : this.draft()[s], reason: this.reason().trim() });
       this.submitted.emit(`${r.id} sent to Risk`);
     } catch (e) {
       const err = toMerchantError(e);

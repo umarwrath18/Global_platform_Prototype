@@ -965,6 +965,10 @@ export class MerchantServer {
       app.account = { name: app.account?.name ?? '', ...app.account, legalEntity: { legalName: name, registrationNumber: reg } };
     }
     const after = app.account?.legalEntity?.legalName ?? null;
+    if (before !== after) {
+      const carried = [app.data.directors?.length ? 'directors' : '', app.data.bank && Object.values(app.data.bank).some(Boolean) ? 'bank details' : '', app.data.documents?.length ? 'documents' : ''].filter(Boolean);
+      app.companyChangeWarning = carried.length ? `The company changed. Check that the ${carried.join(', ')} already entered belong to ${after ?? merchant.legalName}. Nothing was cleared.` : null;
+    }
     if (before !== after) this.event(app, caller, role, after ? `Different company: ${after} (full KYB)` : `Company set to ${merchant.legalName} (the merchant's)`, null, null);
   }
 

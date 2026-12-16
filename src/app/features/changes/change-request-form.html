@@ -18,6 +18,13 @@
   </div>
 
   @switch (section()) {
+    @case ('businessName') {
+      <div class="f-field">
+        <label for="newBusinessName">Business name <span class="req">*</span></label>
+        <input id="newBusinessName" class="f-input" [class.invalid]="err('businessName')" [attr.maxlength]="nameMax" [value]="newName()" (input)="newName.set($any($event.target).value)" />
+        @if (err('businessName'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else {<p class="f-hint">Shown to the merchant and on reports. Must be unique among this merchant’s businesses in the country. Risk approves the rename.</p>}
+      </div>
+    }
     @case ('business') {
       <div class="f-grid">
         <div class="f-field"><label for="cr-priority">Approval priority</label>

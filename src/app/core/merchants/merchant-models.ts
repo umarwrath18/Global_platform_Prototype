@@ -408,6 +408,8 @@ export interface CountryApplication {
   blockListMatch?: BlockListMatch | null;
   /** Account name, company and MCC (several accounts per country). */
   account?: MerchantAccountInfo | null;
+  /** Warn-only: the company just changed, so directors, bank details and documents may belong to the other company. Never auto-cleared. */
+  companyChangeWarning?: string | null;
   /** The merchant's last test notification (Merchant Portal → API keys → Webhooks). */
   webhookTest?: WebhookTest | null;
   /** Last test to the sandbox callback URL. */

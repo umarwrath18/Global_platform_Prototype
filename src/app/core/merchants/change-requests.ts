@@ -9,11 +9,12 @@ import { mccLabel, type MccRef } from './mcc';
 // and the MCC together. Products and pricing keep their own flows.
 
 export type ChangeScope = 'merchant_profile' | 'country_details';
-export type ChangeSection = 'identity' | 'business' | 'bank' | 'transaction' | 'directors' | 'documents';
+export type ChangeSection = 'identity' | 'businessName' | 'business' | 'bank' | 'transaction' | 'directors' | 'documents';
 export type ChangeStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
 
 export const CHANGE_SECTION_LABEL: Record<ChangeSection, string> = {
   identity: 'Profile change',
+  businessName: 'Business name',
   business: 'Business details',
   bank: 'Bank / settlement account',
   transaction: 'Transaction settings',
@@ -34,7 +35,8 @@ export interface FieldChange {
 export type IdentityValue = Pick<GlobalMerchant, 'legalName' | 'registrationCountry' | 'registrationNumber'>;
 /** The Risk-controlled profile fields: legal identity plus the MCC (present only when it changes). */
 export type ProfileValue = IdentityValue & { mcc?: MccRef | null };
-export type SectionValue = ProfileValue | ApplicationData['business'] | ApplicationData['bank'] | ApplicationData['transaction'] | Director[] | DocumentRecord[];
+export type BusinessNameValue = { name: string };
+export type SectionValue = ProfileValue | BusinessNameValue | ApplicationData['business'] | ApplicationData['bank'] | ApplicationData['transaction'] | Director[] | DocumentRecord[];
 
 /** A change request as the server stores it. `proposed` (the full new value) is never sent to the browser. */
 export interface ChangeRequestRecord {
@@ -143,6 +145,8 @@ export function describeChange(section: ChangeSection, before: SectionValue, aft
     add('registrationCountry', 'Registration country', countryName(a.registrationCountry), countryName(b.registrationCountry));
     add('registrationNumber', 'Registration number', a.registrationNumber, b.registrationNumber);
     if (b.mcc !== undefined) add('mcc', 'MCC', mccLabel(a.mcc ?? null), mccLabel(b.mcc));
+  } else if (section === 'businessName') {
+    add('businessName', 'Business name', (before as BusinessNameValue).name, (after as BusinessNameValue).name);
   } else if (section === 'business') {
     const a = before as ApplicationData['business'];
     const b = after as ApplicationData['business'];
