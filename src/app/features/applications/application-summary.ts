@@ -95,6 +95,11 @@ export class ApplicationSummaryView {
     return this.d().bank[key] || '—';
   }
 
+  /** National ID / passport numbers are masked on summary screens (last 4 only), like bank accounts. */
+  protected maskId(v: string) {
+    return v.length > 4 ? `•••• ${v.slice(-4)}` : v;
+  }
+
   protected maskAccount(v: string | undefined) {
     if (!v) return '—';
     return v.length > 4 ? `•••• ${v.slice(-4)}` : v;

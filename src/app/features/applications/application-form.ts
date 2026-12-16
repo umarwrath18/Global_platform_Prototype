@@ -346,7 +346,7 @@ export class ApplicationForm implements OnInit {
     this.saving.set(true);
     this.message.set(null);
     try {
-      const app = await this.api.saveDraft(this.application().id, this.data());
+      const app = await this.api.saveDraft(this.application().id, this.data(), this.application().updatedAt);
       this.savedJson.set(JSON.stringify(this.data()));
       this.message.set({ tone: 'success', text: 'Draft saved. You can come back to it any time.' });
       this.saved.emit({ application: app, submitted: false });
@@ -383,7 +383,7 @@ export class ApplicationForm implements OnInit {
     this.submitting.set(true);
     this.message.set(null);
     try {
-      const app = await this.api.submit(this.application().id, this.data(), this.resubmitNote());
+      const app = await this.api.submit(this.application().id, this.data(), this.resubmitNote(), this.application().updatedAt);
       this.savedJson.set(JSON.stringify(this.data()));
       this.confirmOpen.set(false);
       this.saved.emit({ application: app, submitted: true });

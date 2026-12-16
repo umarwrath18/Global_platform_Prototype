@@ -69,7 +69,7 @@ const NAV: { label: string; icon: IconName; link: string }[] = [
 
         <nav class="nav">
           <ul>
-            @for (item of nav; track item.link) {
+            @for (item of nav(); track item.link) {
               <li>
                 <a [routerLink]="item.link" routerLinkActive="active" [title]="item.label" (click)="mobileOpen.set(false)">
                   <app-icon [name]="item.icon" [size]="18" />
@@ -176,7 +176,8 @@ export class MerchantShell {
   private readonly el = inject(ElementRef<HTMLElement>);
 
   protected readonly session = this.auth.session;
-  protected readonly nav = NAV;
+  private readonly subMerchants = signal(true);
+  protected readonly nav = computed(() => NAV.filter((n) => n.link !== '/sub-merchants' || this.subMerchants()));
   protected readonly menuOpen = signal(false);
   protected readonly mobileOpen = signal(false);
   private readonly self = inject(MerchantSelfApi);
@@ -200,6 +201,7 @@ export class MerchantShell {
       (o) => {
         // A terminated merchant is never "in sandbox": show the closure instead.
         this.sandbox.set(o.live || o.closure ? null : o.countries.length ? ` (${o.countries.map((c) => `${c.name} · ${c.accountName}: ${c.label}`).join('; ')})` : '');
+        this.subMerchants.set(o.subMerchantsEnabled !== false);
         this.holds.set(o.countries.filter((c) => c.hold).map((c) => ({ name: `${c.name} · ${c.accountName}`, title: c.hold!.title.replace(/\.$/, ''), message: c.hold!.message })));
         this.closure.closure.set(o.closure ?? null);
         this.closure.parts.set(o.closedParts ?? []);

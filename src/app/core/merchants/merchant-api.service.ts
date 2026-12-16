@@ -165,12 +165,12 @@ export class MerchantApi {
     return this.run(this.http.post<{ history: HistoryEvent[] }>(`/api/applications/${encodeURIComponent(applicationId)}/documents/${encodeURIComponent(documentId)}/access`, { action }, { headers: this.headers }));
   }
 
-  saveDraft(id: string, data: ApplicationData) {
-    return this.run(this.http.put<CountryApplication>(`/api/applications/${encodeURIComponent(id)}`, { data }, { headers: this.headers }));
+  saveDraft(id: string, data: ApplicationData, expectedVersion?: number) {
+    return this.run(this.http.put<CountryApplication>(`/api/applications/${encodeURIComponent(id)}`, { data, ...(expectedVersion === undefined ? {} : { expectedVersion }) }, { headers: this.headers }));
   }
 
-  submit(id: string, data: ApplicationData, comment: string) {
-    return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/submit`, { data, comment }, { headers: this.headers }), true);
+  submit(id: string, data: ApplicationData, comment: string, expectedVersion?: number) {
+    return this.run(this.http.post<CountryApplication>(`/api/applications/${encodeURIComponent(id)}/submit`, { data, comment, ...(expectedVersion === undefined ? {} : { expectedVersion }) }, { headers: this.headers }), true);
   }
 
   /** `expectedVersion` is the application's updatedAt when it was loaded; the server refuses if it changed since. */

@@ -506,7 +506,10 @@ export function buildSeedAdditions(now: number): { merchants: MerchantRecord[]; 
 export function addDemoSubMerchants(db: MerchantDb, now: number) {
   const parent = (db.entities ?? []).find((e) => e.gmid === 'GM-109001' && e.kind === 'parent');
   const app = db.applications.find((a) => a.id === 'APP-2026-9001');
-  if (!parent || !app || (db.entities ?? []).some((e) => e.kind === 'sub' && e.gmid === 'GM-109001')) return;
+  if (!parent || !app) return;
+  // A Direct Merchant connection doesn't use sub-merchants: this account is a marketplace.
+  if (app.data.transaction.connectionType === 'direct') app.data.transaction.connectionType = 'marketplace';
+  if ((db.entities ?? []).some((e) => e.kind === 'sub' && e.gmid === 'GM-109001')) return;
   const created = now - 60 * DAY;
   db.seq.entity ??= 1;
   const sub = (displayName: string, email: string): MerchantEntity => ({

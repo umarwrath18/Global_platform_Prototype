@@ -66,6 +66,9 @@ export function liveSubMerchantsOf(db: MerchantDb, app: CountryApplication): Mer
   return (db.entities ?? []).filter((e) => e.kind === 'sub' && e.gmid === app.merchantId && e.status !== 'rejected' && accountOfSub(db, e)?.id === app.id);
 }
 
+/** A Direct Merchant connection does not use sub-merchants. */
+export const isDirect = (app: CountryApplication) => app.data.transaction.connectionType === 'direct';
+
 /** An account that has sub-merchants can't be switched to Direct: their routing and settlement hang off it. */
 export function assertConnectionChangeAllowed(db: MerchantDb, app: CountryApplication, to: string) {
   const from = app.data.transaction.connectionType;
@@ -94,6 +97,8 @@ export function createSubMerchant(ctx: SubMerchantContext, gmid: string, body: a
   if (!parentApplication(ctx.db, parent, country)) fail(422, 'VALIDATION_FAILED', { message: `${merchant.legalName} has no application in ${cfg.name}, so it can't have sub-merchants there.` });
   const applicationId = str(body?.applicationId, 30) || null;
   if (applicationId && parentApplication(ctx.db, parent, country, applicationId)?.id !== applicationId) fail(422, 'VALIDATION_FAILED', { message: `Choose one of ${merchant.legalName}'s accounts in ${cfg.name}.` });
+  const underAccount = parentApplication(ctx.db, parent, country, applicationId);
+  if (underAccount && isDirect(underAccount)) fail(409, 'SUB_MERCHANT_ROUTE_NOT_ALLOWED', { message: 'This account is a Direct Merchant, so it does not use sub-merchants. Change its connection type first.' });
 
   const errors: { section: 'business'; field: string; message: string }[] = [];
   const displayName = str(body?.displayName, 200).trim();
@@ -313,6 +318,7 @@ export function portalSubMerchantOptions(db: MerchantDb, gmid: string): PortalSu
   const parent = parentEntityOf(db.entities ?? [], gmid);
   const countries = db.applications
     .filter((a) => a.merchantId === gmid && a.status === 'operational' && subMerchantRoutes(ONBOARDING_COUNTRIES[a.country]).parentInitiated)
+    .filter((a) => !isDirect(a))
     .filter((a) => !parent || entityOfApplication(db.entities ?? [], a)?.id === parent.id)
     .sort((a, b) => a.createdAt - b.createdAt)
     .map((a) => {
