@@ -175,7 +175,7 @@
                 <div><strong>Shared details</strong>@for (w of d.accountContext!.duplicates; track w) {<span class="sw-line">{{ w }}</span>}</div>
               </div>
             }
-            <app-review-panel [application]="a" (decided)="onDecided($event)" />
+            <app-review-panel [application]="a" (decided)="onDecided($event)" (claimChanged)="onClaim($event)" />
             @if (d.accountContext?.siblings?.length) {
               <section class="panel-card acct-ctx" aria-label="Other businesses">
                 <div class="panel-head"><div><h2>Other businesses of {{ m.legalName }}</h2><p>The merchant's other applications, for comparison.</p></div></div>

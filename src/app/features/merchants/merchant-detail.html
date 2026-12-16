@@ -22,6 +22,7 @@
         <p class="sub">
           <span class="id">{{ d.merchant.id }}</span>
           <app-status [globalStatus]="d.merchant.globalStatus" [suspended]="d.merchant.lifecycleStatus === 'suspended'" [lifecycle]="d.merchant.lifecycleStatus" />
+@if (d.merchant.suspensionSummary?.state === 'partial') {<span class="muted"> · {{ d.merchant.suspensionSummary!.suspended }} of {{ d.merchant.suspensionSummary!.suspended + d.merchant.suspensionSummary!.live }} businesses suspended</span>}
         </p>
       </div>
       <div class="actions header-actions">

@@ -81,6 +81,7 @@
               </label>
               <input id="businessName" class="f-input" [class.invalid]="err('business.legalName')" [value]="d.business.legalName ?? ''" (input)="setBusiness('legalName', $any($event.target).value)" (blur)="touch('business.legalName')" aria-describedby="businessName-hint" />
               @if (err('business.legalName'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>}
+              @else if (application().companyChangeWarning; as w) {<p class="f-hint" id="businessName-hint"><span class="tag warn">Check</span> {{ w }}</p>}
               @else {<p class="f-hint" id="businessName-hint">{{ differentCompany() ? 'Not ' + merchant().legalName + ': Risk reviews this company in full (its own documents and directors).' : 'The merchant’s company. Change it if this business is a separate company.' }}</p>}
             </div>
             <div class="f-field">

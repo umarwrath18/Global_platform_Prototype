@@ -22,6 +22,7 @@ export class ReviewPanel {
 
   readonly application = input.required<CountryApplication>();
   readonly decided = output<CountryApplication>();
+  readonly claimChanged = output<CountryApplication>();
 
   /** The MCC captured when the application was submitted (applications submitted before MCC was required may have none). */
   protected readonly submittedMcc = computed(() => this.application().submittedProfile?.mcc ?? null);
@@ -95,13 +96,24 @@ export class ReviewPanel {
         comment: this.comment().trim(),
         sections: [...this.sections()],
         evidenceReviewed: this.reviewed(),
-      });
+      }, this.application().updatedAt);
       this.decided.emit(app);
     } catch (e) {
       const err = toMerchantError(e);
       this.error.set(('errors' in err && err.errors?.[0]?.message) || err.message || "We couldn't save your decision. Please try again.");
     } finally {
       this.busy.set(false);
+    }
+  }
+
+  /** Claim, release or take over the review so two reviewers don't decide the same application. */
+  protected async claim(act: 'claim' | 'takeover' | 'release') {
+    this.error.set(null);
+    try {
+      const id = this.application().id;
+      this.claimChanged.emit(act === 'release' ? await this.api.releaseReview(id) : await this.api.claimReview(id, act === 'takeover'));
+    } catch (e) {
+      this.error.set(toMerchantError(e).message ?? "We couldn't update the claim.");
     }
   }
 }

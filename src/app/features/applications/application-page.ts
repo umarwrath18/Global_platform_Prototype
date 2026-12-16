@@ -174,6 +174,10 @@ export class ApplicationPage implements HasUnsavedChanges {
     if (e.submitted) this.flash(e.application.submissionCount > 1 ? 'Resubmitted for Risk review' : 'Submitted for Risk review');
   }
 
+  protected onClaim(app: CountryApplication) {
+    this.replace(app);
+  }
+
   protected onDecided(app: CountryApplication) {
     this.replace(app);
     this.flash(app.status === 'risk_approved' ? 'Approved. Customer Support has been notified.' : app.status === 'returned' ? 'Returned to Customer Support' : 'Application rejected');

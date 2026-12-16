@@ -16,7 +16,7 @@ import {
   SectionValue,
 } from '../merchants/change-requests';
 import { MccRef } from '../merchants/mcc';
-import { ApplicationData, CountryApplication, DocumentRecord, FieldIssue, READINESS_STATUSES, StaffRole } from '../merchants/merchant-models';
+import { accountName, ApplicationData, BUSINESS_NAME_MAX, BUSINESS_NAME_MIN, CountryApplication, normaliseBusinessName, DocumentRecord, FieldIssue, READINESS_STATUSES, StaffRole } from '../merchants/merchant-models';
 import { countryName, ONBOARDING_COUNTRIES, REGISTRATION_COUNTRIES } from '../merchants/onboarding-config';
 import { CHARGE_KIND_LABEL, chargeSummary, fmtDay, pricingSummary } from '../merchants/products';
 import type { Caller, MerchantDb, MerchantRecord } from './merchant-server';
@@ -43,7 +43,7 @@ export interface ChangeContext {
   mcc?: { check: (merchantId: string, code: string) => { mcc: MccRef; restrictedIn: string[] }; assign: (merchant: MerchantRecord, code: string, requestId: string) => void; legacyPending: (merchantId: string) => string | null };
 }
 
-const COUNTRY_SECTIONS: ChangeSection[] = ['business', 'bank', 'transaction', 'directors', 'documents'];
+const COUNTRY_SECTIONS: ChangeSection[] = ['businessName', 'business', 'bank', 'transaction', 'directors', 'documents'];
 const normReg = (s: string) => s.replace(/[^a-z0-9]/gi, '').toUpperCase();
 const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.slice(0, max) : '');
 
@@ -157,7 +157,8 @@ export function requestCountryChange(ctx: ChangeContext, applicationId: string, 
 
   const proposed = readCountrySection(ctx, app, section, body?.value);
   const cfg = ONBOARDING_COUNTRIES[app.country];
-  const changes = describeChange(section, app.data[section as keyof ApplicationData] as SectionValue, proposed, cfg);
+  const before = section === 'businessName' ? { name: accountName(app) } : (app.data[section as keyof ApplicationData] as SectionValue);
+  const changes = describeChange(section, before, proposed, cfg);
   if (!changes.length) fail(422, 'VALIDATION_FAILED', { message: 'There are no changes to request.' });
   requireNoPending(ctx.db, (r) => r.applicationId === app.id && r.section === section, CHANGE_SECTION_LABEL[section]);
   const reason = readReason(body);
@@ -174,10 +175,18 @@ export function requestCountryChange(ctx: ChangeContext, applicationId: string, 
  */
 function readCountrySection(ctx: ChangeContext, app: CountryApplication, section: ChangeSection, raw: any, knownDocs: DocumentRecord[] = app.data.documents): SectionValue {
   const merchant = findMerchant(ctx.db, app.merchantId);
+  if (section === 'businessName') {
+    const name = str(raw?.name, BUSINESS_NAME_MAX + 50).trim();
+    const issue = (message: string): never => fail(422, 'VALIDATION_FAILED', { errors: [{ section: 'business', field: 'businessName', message }], message });
+    if (name.length < BUSINESS_NAME_MIN || name.length > BUSINESS_NAME_MAX) issue(`Use ${BUSINESS_NAME_MIN} to ${BUSINESS_NAME_MAX} characters.`);
+    const clash = ctx.db.applications.find((a) => a.id !== app.id && a.merchantId === app.merchantId && a.country === app.country && a.status !== 'rejected' && normaliseBusinessName(accountName(a)) === normaliseBusinessName(name));
+    if (clash) fail(409, 'ACCOUNT_EXISTS', { existingApplicationId: clash.id, message: `${merchant.legalName} already has a business called “${accountName(clash)}” in ${countryName(app.country)}.` });
+    return { name };
+  }
   let value = raw;
   if (section === 'bank') value = { ...(raw ?? {}), accountNumber: str(raw?.accountNumber, 120).trim() || app.data.bank['accountNumber'] || '' };
   // The IPN callback URL is changed directly (CS or Sales / Operations), never through Risk.
-  if (section === 'transaction') value = { ...(raw ?? {}), ipnCallbackUrl: app.data.transaction.ipnCallbackUrl, ipnByMethod: app.data.transaction.ipnByMethod };
+  if (section === 'transaction') value = { ...(raw ?? {}), ipnCallbackUrl: app.data.transaction.ipnCallbackUrl, ipnCallbackUrlSandbox: app.data.transaction.ipnCallbackUrlSandbox, ipnByMethod: app.data.transaction.ipnByMethod };
   const data = ctx.readData(app.country, { ...app.data, [section]: value });
   if (section === 'transaction') assertConnectionChangeAllowed(ctx.db, app, data.transaction.connectionType);
   const issues = validateApplication(app.country, data, merchant).filter((i) => i.section === section);
@@ -211,6 +220,11 @@ export function decideChange(ctx: ChangeContext, id: string, body: any): ChangeR
         ctx.mcc!.assign(m, proposed.mcc.code, r.id);
       }
       Object.assign(m, value, { updatedAt: ctx.now });
+    } else if (r.section === 'businessName') {
+      const { name } = readCountrySection(ctx, app!, 'businessName', r.proposed) as { name: string };
+      if (app!.account) app!.account = { ...app!.account, name };
+      else app!.data.business.tradingName = name;
+      app!.updatedAt = ctx.now;
     } else {
       // Files keep the uploader recorded when the request was made.
       const value = readCountrySection(ctx, app!, r.section, r.proposed, [...app!.data.documents, ...(r.section === 'documents' ? (r.proposed as DocumentRecord[]) : [])]);
