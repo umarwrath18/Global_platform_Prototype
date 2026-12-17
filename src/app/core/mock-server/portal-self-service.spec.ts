@@ -253,7 +253,14 @@ describe('Merchant Portal self-service: invitation, API keys, sub-merchants', ()
       expect(approved.body.portalStatus).toBe('approved');
     });
 
-    it('Customer Support can still create sub-merchants internally', async () => {
+    it('Customer Support can still create sub-merchants internally, but not under a Direct Merchant account', async () => {
+      // The seeded Tanjung accounts are Direct Merchants: no sub-merchants.
+      const direct = await call('POST', '/api/merchants/GM-100101/sub-merchants', { country: 'MY', displayName: 'Tanjung Outlet', email: 'o@t.test', website: 'https://o.example' });
+      expect(direct.status).toBe(409);
+      expect(direct.body.message).toMatch(/Direct Merchant/);
+      const db = JSON.parse(storage.getItem('mobi.gp.merchantdb')!);
+      for (const a of db.applications) if (a.merchantId === 'GM-100101') a.data.transaction.connectionType = 'payfac';
+      storage.setItem('mobi.gp.merchantdb', JSON.stringify(db));
       const r = await call('POST', '/api/merchants/GM-100101/sub-merchants', { country: 'MY', displayName: 'Tanjung Outlet', email: 'o@t.test', website: 'https://o.example' });
       expect(r.status).toBe(201);
     });

@@ -367,7 +367,7 @@ export class MerchantServer {
         if (id && sub === 'mcc-requests' && subId && action === 'decision' && m === 'POST') return ok(this.decideMccChange(id, subId, body, caller, role));
       }
       if (resource === 'applications') {
-        if (id && m !== 'GET') this.checkVersion(id, sub, body);
+        if (id && m !== 'GET') this.checkVersion(id, sub, body, m, caller);
         if (id && sub === 'claim' && m === 'POST') return ok(this.claim(id, body, caller, role));
         if (id && sub === 'release' && m === 'POST') return ok(this.release(id, caller, role));
         if (!id && m === 'GET') return ok(this.listApplications(query));
@@ -1601,6 +1601,8 @@ export class MerchantServer {
       closure: t ? { holdEndsAt: t.holdEndsAt } : null,
       closedParts,
       live: apps.some((a) => a.status === 'operational'),
+      // Direct Merchant connections don't use sub-merchants: the portal hides that section.
+      subMerchantsEnabled: apps.some((a) => a.data.transaction.connectionType !== 'direct'),
       countries: apps.map((a) => ({ code: a.country, applicationId: a.id, accountName: accountNameOf(a), name: ONBOARDING_COUNTRIES[a.country]?.name ?? a.country, status: a.status, label: APPLICATION_STATUS_LABEL[a.status], live: a.status === 'operational', hold: a.status === 'operational' ? businessHold(db, gmid, a.country) : null })),
     };
   }
@@ -2243,10 +2245,18 @@ export class MerchantServer {
    * A client that sends `expectedVersion` (the application's updatedAt it last loaded) is refused if
    * the application changed since. Callers that send none are not checked.
    */
-  private checkVersion(id: string, sub: string | undefined, body: any) {
+  private checkVersion(id: string, sub: string | undefined, body: any, method: string, caller: Caller) {
     const expected = body?.expectedVersion;
     if (typeof expected !== 'number') return;
-    const guarded = sub === 'submit' || sub === 'review' || sub === 'ipn' || (sub === 'readiness' && ['request_go_live', 'confirm_go_live', 'set_ipn'].includes(body?.action));
+    // Draft saves and submit: refused only when someone ELSE changed the application since this screen
+    // loaded. The user's own other actions (uploads, MCC, pre-fill) don't count as a conflict.
+    if (sub === 'submit' || (!sub && method === 'PUT')) {
+      const app = this.findApplication(this.load(), id);
+      const other = app.history.find((h) => h.at > expected && h.by !== caller.name && h.by !== 'System');
+      if (other) fail(409, 'STALE_VERSION', { message: `${other.by} changed this application since you opened it. Reload to see their changes before you ${sub === 'submit' ? 'submit' : 'save'}.` });
+      return;
+    }
+    const guarded = sub === 'review' || sub === 'ipn' || (sub === 'readiness' && ['request_go_live', 'confirm_go_live', 'set_ipn'].includes(body?.action));
     if (!guarded) return;
     const app = this.findApplication(this.load(), id);
     if (app.updatedAt !== expected) fail(409, 'STALE_VERSION', { message: `${id} was changed by someone else since you opened it. Reload to see the latest, then try again.` });

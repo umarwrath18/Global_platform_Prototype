@@ -121,7 +121,7 @@
             <div class="f-field">
               <label for="website">Website URL@if (prefilled().get('business.website'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>
               <input id="website" class="f-input" type="url" placeholder="https://" [class.invalid]="err('business.website')" [value]="d.business.website" (input)="setBusiness('website', $any($event.target).value)" (blur)="touch('business.website')" />
-              @if (err('business.website'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else {<p class="f-hint">Required for online businesses.</p>}
+              @if (err('business.website'); as m) {<p class="f-error"><app-icon name="alert-circle" [size]="16" />{{ m }}</p>} @else {<p class="f-hint">Optional. Risk may ask for it for online businesses.</p>}
             </div>
             <div class="f-field">
               <label for="industry">Nature of business <span class="req">*</span>@if (prefilled().get('business.industry'); as src) {<span class="tag prefill" [class.warn]="src.startsWith('Changed')">{{ src }}</span>}</label>

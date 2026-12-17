@@ -121,7 +121,7 @@
               <td [class.missing]="miss('directors.' + i + '.name')">{{ p.name || 'Missing' }}</td>
               <td [class.missing]="miss('directors.' + i + '.contactNumber')">{{ p.contactNumber || 'Missing' }}</td>
               <td [class.missing]="miss('directors.' + i + '.nationality')">{{ p.nationality || 'Missing' }}</td>
-              <td [class.missing]="miss('directors.' + i + '.idNumber')">{{ p.idNumber || 'Missing' }}</td>
+              <td [class.missing]="miss('directors.' + i + '.idNumber')">{{ p.idNumber ? maskId(p.idNumber) : 'Missing' }}</td>
               <td>{{ p.profileUrl || '—' }}</td>
             </tr>
           }

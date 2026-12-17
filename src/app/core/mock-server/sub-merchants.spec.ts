@@ -54,6 +54,10 @@ describe('Sub-merchants', () => {
     call = callOn(server);
     token = await signIn(auth, '123');
     await call('GET', '/api/merchants');
+    // Direct Merchant accounts don't use sub-merchants: these tests need payment-facilitator parents.
+    const seeded = db();
+    for (const a of seeded.applications) if (a.data.transaction?.connectionType === 'direct') a.data.transaction.connectionType = 'payfac';
+    storage.setItem(KEY, JSON.stringify(seeded));
   });
 
   afterEach(() => resetCountryConfigs());

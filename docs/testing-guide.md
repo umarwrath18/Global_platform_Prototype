@@ -265,3 +265,10 @@ Mobi application form PDF is read for real.
 - **Callback URL on a live business:** when CS sets a new production URL, the current URL stays live and the merchant sees the proposal in Portal → Webhooks. They send a test, then confirm with an authenticator code (or decline). Confirm is refused until a test passes. CS sees a note on the Go-live panel while it is waiting.
 - **First live transaction:** go-live puts the business in "Live · awaiting first transaction". CS confirms it from the Go-live panel once the first real payment is seen. Businesses live before this change have no such state.
 - **Environments:** see `docs/environments.md`.
+
+## QA re-walk fixes (FC_004, FC_034, FC_082, FC_072)
+
+- **FC_004:** a Direct Merchant connection doesn't use sub-merchants. The Merchant Portal hides the Sub-merchants section when every business is Direct, and the server refuses sub-merchant creation (CS or portal) under a Direct account (409). The demo's Nusantara Home Retail account is now a marketplace so its sub-merchants still make sense.
+- **FC_034:** director NRIC / passport numbers are masked (last 4) on the application summary and Preview, like bank accounts. The edit form still shows the full value to the person typing it.
+- **FC_082:** the Website hint now reads "Optional. Risk may ask for it for online businesses." It never blocks submission.
+- **FC_072:** a draft save or submit is refused (409 `STALE_VERSION`) if a different person changed the application since this screen loaded. Your own other actions (uploads, MCC, pre-fill) don't trigger it.

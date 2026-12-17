@@ -10,6 +10,8 @@ export interface SelfOverview {
   merchant: { id: string; name: string };
   /** False until the first country goes live: the portal is sandbox only. */
   live: boolean;
+  /** False when every business is a Direct Merchant: no Sub-merchants section. */
+  subMerchantsEnabled?: boolean;
   countries: { code: string; applicationId: string; accountName: string; name: string; status: ApplicationStatus; label: string; live: boolean; hold: BusinessHold | null }[];
   /** The merchant is terminated: the portal is view-only until the final payment after the holding period. */
   closure?: { holdEndsAt: number | null } | null;

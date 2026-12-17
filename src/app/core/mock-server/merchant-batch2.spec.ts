@@ -21,14 +21,17 @@ class MemoryStorage {
 describe('Onboarding Batch 2 rules', () => {
   let server: MerchantServer;
   let token: string;
+  let token2: string;
+  let now = Date.UTC(2026, 9, 25);
   const call = <T = any>(method: string, path: string, body: unknown = null, role: StaffRole = 'cs') => server.handle(method, path, body, token, role) as Promise<{ status: number; body: T }>;
   const ready = (id: string, action: object) => call<CountryApplication>('POST', `/api/applications/${id}/readiness`, action, 'cs');
 
   beforeEach(async () => {
     const storage = new MemoryStorage();
-    const auth = new AuthServer({ storage, now: () => Date.UTC(2026, 9, 25), pbkdf2Iterations: 1000, sendEmail: () => {} });
-    server = new MerchantServer({ storage, now: () => Date.UTC(2026, 9, 25), auth });
+    const auth = new AuthServer({ storage, now: () => now, pbkdf2Iterations: 1000, sendEmail: () => {} });
+    server = new MerchantServer({ storage, now: () => now, auth });
     token = await signIn(auth, '123');
+    token2 = await signIn(auth, 'MOBI-CS');
   });
 
   it('CS steps back from go-live verification to configuration with a reason, reopening the checks', async () => {
@@ -79,5 +82,25 @@ describe('Onboarding Batch 2 rules', () => {
     expect(saved.account.legalEntity).toBeTruthy();
     expect(saved.companyChangeWarning).toContain('directors');
     expect(saved.data.directors.length).toBe(1);
+  });
+
+  it('refuses a draft save or submit when someone else changed the application since it was opened', async () => {
+    const as = (t: string, method: string, path: string, body: unknown = null) => server.handle(method, path, body, t, 'cs') as Promise<{ status: number; body: any }>;
+    const app = (await as(token, 'POST', '/api/merchants/GM-100101/applications', { country: 'ID', accountName: 'Version test shop' })).body;
+    const opened = (await as(token, 'GET', `/api/applications/${app.id}`)).body.application;
+    now += 60_000;
+    expect((await as(token2, 'PUT', `/api/applications/${app.id}`, { data: opened.data })).status).toBe(200); // a colleague saves
+    now += 60_000;
+    const stale = await as(token, 'PUT', `/api/applications/${app.id}`, { data: opened.data, expectedVersion: opened.updatedAt });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('STALE_VERSION');
+    expect((await as(token, 'POST', `/api/applications/${app.id}/submit`, { data: opened.data, expectedVersion: opened.updatedAt })).status).toBe(409);
+    const fresh = (await as(token, 'GET', `/api/applications/${app.id}`)).body.application;
+    expect((await as(token, 'PUT', `/api/applications/${app.id}`, { data: fresh.data, expectedVersion: fresh.updatedAt })).status).toBe(200);
+  });
+
+  it('does not allow sub-merchants under a Direct Merchant account', async () => {
+    const res = await server.handle('POST', '/api/merchants/GM-100101/sub-merchants', { country: 'MY', displayName: 'Outlet', email: 'o@x.test', website: 'https://o.example' }, token, 'cs');
+    expect(res.status).toBe(409);
   });
 });
